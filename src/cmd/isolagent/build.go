@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/kipinasoftware/isolagent/internal/flavor"
+	"github.com/kipinasoftware/isolagent/internal/image"
+)
+
+// imageBuild builds a flavor directory's Dockerfile into an ext4 image:
+// isolagent image build [flags] <flavor-dir>
+func imageBuild(args []string) int {
+	fs := flag.NewFlagSet("image build", flag.ExitOnError)
+	setUsage(fs)
+	root := repoRoot()
+	out := fs.String("o", "", "output image (default <repo>/images/<flavor-dir name>.ext4)")
+	kernel := fs.String("kernel", filepath.Join(root, "assets/vmlinux"), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
+	initrd := fs.String("initrd", filepath.Join(root, ".out/initrd.cpio"), "builder initramfs (needs e2fsprogs and GNU tar)")
+	agentd := fs.String("agentd", filepath.Join(root, "bin/agentd"), "Linux agentd binary to install in the image")
+	cpus := fs.Uint("cpus", 4, "builder vCPUs")
+	memMiB := fs.Uint64("mem", 4096, "builder memory in MiB")
+	diskGiB := fs.Int64("disk", 8, "image disk size in GiB (sparse)")
+	_ = fs.Parse(args)
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: isolagent image build [flags] <flavor-dir>")
+		return 2
+	}
+
+	dockerfile, output, err := buildPaths(root, fs.Arg(0), *out, *kernel, *initrd, *agentd)
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+		log.Print(err)
+		return 1
+	}
+
+	// shortcut: Ctrl-C leaves <output>.building behind (sparse); the next build overwrites it.
+	consoleLog := filepath.Join(os.TempDir(), fmt.Sprintf("isolagent-build-%d.log", os.Getpid()))
+	start := time.Now()
+	err = image.BuildImage(context.Background(), output,
+		image.VMConfig{Kernel: *kernel, Initrd: *initrd, CPUs: *cpus, MemoryMiB: *memMiB, DiskGiB: *diskGiB, ConsoleLog: consoleLog},
+		image.Options{Dockerfile: dockerfile, Agentd: *agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout})
+	if err != nil {
+		if _, statErr := os.Stat(consoleLog); statErr == nil {
+			log.Printf("build failed: %v (builder console log: %s)", err, consoleLog)
+		} else {
+			log.Printf("build failed: %v", err) // failed before a VM started
+		}
+		return 1
+	}
+	_ = os.Remove(consoleLog)
+	fmt.Printf("==> Built %s in %v\n", output, time.Since(start).Round(time.Second))
+	return 0
+}
+
+// buildPaths finds the Dockerfile in dir and decides the output image path,
+// and checks the build's inputs exist, and the flavor name is valid, before
+// a VM is started for it.
+func buildPaths(root, dir, out string, inputs ...string) (dockerfile, output string, err error) {
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", "", err
+	}
+	dockerfile = filepath.Join(dir, "Dockerfile")
+	if _, err := os.Stat(dockerfile); err != nil {
+		return "", "", fmt.Errorf("no Dockerfile in %s", dir)
+	}
+	var missing []error
+	for _, p := range inputs {
+		if _, err := os.Stat(p); err != nil {
+			missing = append(missing, fmt.Errorf("missing %s", p))
+		}
+	}
+	if len(missing) > 0 {
+		return "", "", fmt.Errorf("%w\nrun make all in %s first", errors.Join(missing...), root)
+	}
+	output = out
+	if output == "" {
+		// run finds the flavor by the image's name: check it now, not after
+		// a build that couldn't be used.
+		name := filepath.Base(dir)
+		if err := flavor.CheckName(name); err != nil {
+			return "", "", err
+		}
+		output = filepath.Join(root, "images", name+".ext4")
+	}
+	return dockerfile, output, nil
+}

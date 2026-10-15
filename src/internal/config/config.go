@@ -1,0 +1,252 @@
+// Package config reads isolagent's settings, ~/.config/isolagent/config.toml.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Config holds every setting; all keys but flavors_dir are optional.
+type Config struct {
+	// FlavorsDir holds the flavor directories (claude-sandbox/, opencode-sandbox/),
+	// each with its Dockerfile and isolagent.toml. Required:
+	// isolagent ships no flavors.
+	FlavorsDir    string `toml:"flavors_dir"`
+	HostClaudeDir string `toml:"host_claude_dir"` // CLAUDE.md and settings mirrored into the sandbox
+	P10kFile      string `toml:"p10k_file"`
+	CPUs          uint   `toml:"cpus"`
+	MemoryMiB     uint64 `toml:"memory_mib"`
+	// TunnelPorts are Mac localhost ports reachable in the guest as proxy:<port>
+	// (typically SSM port forwards); no other Mac port is.
+	TunnelPorts []int `toml:"tunnel_ports"`
+	// Vertex, when set, makes Claude Code use Vertex AI. Without it, Claude
+	// Code uses its own login (/login, or ANTHROPIC_API_KEY).
+	Vertex *Vertex `toml:"vertex"`
+	// AWS, when set, gives the sandbox temporary credentials for each account,
+	// from assuming RoleName on the Mac with Profile.
+	AWS *AWS `toml:"aws"`
+	// Bedrock, when set, makes the agent use Amazon Bedrock instead of its
+	// own login. Not together with Vertex.
+	Bedrock *Bedrock `toml:"bedrock"`
+}
+
+// Bedrock is the [bedrock] table. Account picks the mode: with it, role
+// credentials for that [aws] account; without it, a Bedrock API key that the
+// egress gate adds on the way out.
+type Bedrock struct {
+	Region  string        `toml:"region"`  // required: it decides where requests go and which models exist
+	Account string        `toml:"account"` // an [aws] account id or alias; empty for API-key mode
+	Models  BedrockModels `toml:"models"`  // optional: which Bedrock ids the agents use
+}
+
+// BedrockModels is [bedrock.models]. Claude Code works with three model
+// slots, opus, sonnet and haiku (background work runs on haiku when that slot
+// has an id; on Bedrock without one, Claude Code uses sonnet for it, since
+// Haiku may not be enabled). On Bedrock each slot needs an explicit id, an
+// inference profile like us.anthropic.claude-haiku-5-5, because the defaults may not exist in
+// your region or account. Opus, Sonnet and Haiku say what each slot means;
+// Start says which slot (or id) the agent starts on. opencode has no slots:
+// it starts on Start resolved through the slots, or on Opencode when set,
+// since it can run any Bedrock model, and uses Haiku as its small model.
+type BedrockModels struct {
+	Start    string `toml:"start"` // a slot name (opus, sonnet, haiku) or a model id; unset: the agent's default
+	Opus     string `toml:"opus"`  // the id behind each slot
+	Sonnet   string `toml:"sonnet"`
+	Haiku    string `toml:"haiku"`    // also opencode's small model
+	Opencode string `toml:"opencode"` // opencode's main model when it differs from Start: a slot or an id
+}
+
+// AWS is the [aws] table.
+type AWS struct {
+	Profile  string   `toml:"profile"` // the Mac profile used to assume the role (e.g. an SSO profile)
+	Region   string   `toml:"region"`
+	RoleName string   `toml:"role_name"` // the same role in every account
+	Accounts []string `toml:"accounts"`  // "id:alias" or "id"; the first is the default profile
+}
+
+// Vertex is the [vertex] table.
+type Vertex struct {
+	ProjectID string `toml:"project_id"`
+	Region    string `toml:"region"`
+}
+
+// Path is where the config file lives.
+func Path(home string) string { return filepath.Join(home, ".config", "isolagent", "config.toml") }
+
+// Load reads the config file at path, filling in defaults. A missing file
+// reads as empty, which fails for want of flavors_dir; a key isolagent
+// doesn't know is an error, so a typo can't be silently ignored.
+func Load(path, home string) (*Config, error) {
+	c := &Config{}
+	md, err := toml.DecodeFile(path, c)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err == nil {
+		if err := unknownKeys(md); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if err := c.fill(home); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// fill applies defaults, expands ~, and checks values.
+func (c *Config) fill(home string) error {
+	if c.FlavorsDir == "" {
+		return errors.New("flavors_dir isn't set: point it at your flavor directories (README: Getting started)")
+	}
+	defaults := []struct {
+		field *string
+		value string
+	}{
+		{&c.FlavorsDir, ""}, // required, checked above; listed for ~ expansion
+		{&c.HostClaudeDir, "~/.claude"},
+		{&c.P10kFile, "~/.p10k.zsh"},
+	}
+	for _, d := range defaults {
+		if *d.field == "" {
+			*d.field = d.value
+		}
+		p, err := ExpandPath(*d.field, home)
+		if err != nil {
+			return err
+		}
+		*d.field = p
+	}
+	if c.CPUs == 0 {
+		c.CPUs = 4
+	}
+	if c.MemoryMiB == 0 {
+		c.MemoryMiB = 4096
+	}
+	if c.TunnelPorts == nil {
+		c.TunnelPorts = []int{55432, 63799, 44443, 8080} // typical SSM port forwards (databases, caches)
+	}
+	if err := checkTunnelPorts(c.TunnelPorts); err != nil {
+		return err
+	}
+	if c.CPUs > 64 {
+		return fmt.Errorf("cpus = %d: too many", c.CPUs)
+	}
+	if c.MemoryMiB < 512 {
+		return fmt.Errorf("memory_mib = %d: at least 512", c.MemoryMiB)
+	}
+	if a := c.AWS; a != nil {
+		if len(a.Accounts) == 0 {
+			return errors.New("[aws] needs accounts, like [\"111111111111:prod\"]")
+		}
+		if a.Profile == "" {
+			a.Profile = "default"
+		}
+		if a.Region == "" {
+			a.Region = "us-east-1"
+		}
+		if a.RoleName == "" {
+			a.RoleName = "sandbox-readonly-role"
+		}
+	}
+	if c.Vertex != nil {
+		if c.Vertex.ProjectID == "" {
+			return errors.New("[vertex] needs project_id")
+		}
+		if c.Vertex.Region == "" {
+			c.Vertex.Region = "global"
+		}
+	}
+	if c.Bedrock != nil {
+		if err := c.checkBedrock(); err != nil {
+			return fmt.Errorf("[bedrock]: %w", err)
+		}
+	}
+	return nil
+}
+
+// awsRegion is what an AWS region looks like. The region becomes part of host
+// names (the gate's rules and, with an API key, its CA's name constraints), so
+// nothing else may get through.
+var awsRegion = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
+
+func (c *Config) checkBedrock() error {
+	b := c.Bedrock
+	if c.Vertex != nil {
+		return errors.New("use [bedrock] or [vertex], not both")
+	}
+	if b.Region == "" {
+		return errors.New(`needs region, like "eu-north-1"`)
+	}
+	if !awsRegion.MatchString(b.Region) {
+		return fmt.Errorf("region %q: not an AWS region", b.Region)
+	}
+	if b.Account != "" && !c.awsAccount(b.Account) {
+		return fmt.Errorf("account %q isn't one of [aws] accounts (by id or alias)", b.Account)
+	}
+	ms := b.Models
+	for _, m := range []struct{ key, value string }{{"start", ms.Start}, {"opus", ms.Opus}, {"sonnet", ms.Sonnet}, {"haiku", ms.Haiku}, {"opencode", ms.Opencode}} {
+		if strings.ContainsFunc(m.value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return fmt.Errorf("models.%s = %q: a model id has no spaces or control characters", m.key, m.value)
+		}
+	}
+	return nil
+}
+
+// awsAccount reports whether name is the id or alias of an [aws] account
+// ("id:alias" or "id"). creds.ParseAccounts checks their format.
+func (c *Config) awsAccount(name string) bool {
+	if c.AWS == nil {
+		return false
+	}
+	for _, e := range c.AWS.Accounts {
+		id, alias, _ := strings.Cut(e, ":")
+		if name == id || (alias != "" && name == alias) {
+			return true
+		}
+	}
+	return false
+}
+
+// unknownKeys makes keys isolagent doesn't know an error, so a typo can't be silently ignored.
+func unknownKeys(md toml.MetaData) error {
+	unknown := md.Undecoded()
+	if len(unknown) == 0 {
+		return nil
+	}
+	var keys []string
+	for _, k := range unknown {
+		keys = append(keys, k.String())
+	}
+	sort.Strings(keys)
+	return fmt.Errorf("unknown keys: %s", strings.Join(keys, ", "))
+}
+
+func checkTunnelPorts(ports []int) error {
+	for _, p := range ports {
+		if p < 1 || p > 65535 || p == 3128 || p == 3129 || p == 8181 {
+			return fmt.Errorf("tunnel_ports: %d isn't usable (1-65535, and not isolagent's own 3128, 3129 or 8181)", p)
+		}
+	}
+	return nil
+}
+
+// ExpandPath turns ~/x into an absolute path under home; other paths must be
+// absolute. It's the rule for every path in config.toml, so isolagent init
+// checks --flavors-dir with it before writing one.
+func ExpandPath(p, home string) (string, error) {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, p[1:]), nil
+	}
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("%q: use an absolute path or one starting with ~/", p)
+	}
+	return filepath.Clean(p), nil
+}

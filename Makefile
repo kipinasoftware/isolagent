@@ -1,0 +1,108 @@
+# All Go code lives in src/ (its own module root); go -C src runs from there.
+.PHONY: all assets agentd initrd vmbench isolagent install uninstall vmexec bench test test-guest clean
+
+# The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
+# UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
+UNAME_S ?= $(shell uname -s)
+ifeq ($(UNAME_S),Linux)
+GOARCH_GUEST = amd64
+KATA_ARCH = amd64
+ALPINE_ARCH = x86_64
+else
+GOARCH_GUEST = arm64
+KATA_ARCH = arm64
+ALPINE_ARCH = aarch64
+endif
+
+KERNEL_VERSION = 6.18.35-202
+KATA_VERSION = 4.2.0
+ALPINE_ROOTFS = alpine-minirootfs-3.24.2-$(ALPINE_ARCH).tar.gz
+# Extra Alpine packages in the initrd, for the image builder: mkfs.ext4 and GNU
+# tar, with their libraries. Pinned versions from the v3.24 main repo.
+ALPINE_PKGS = e2fsprogs-1.47.4-r0 e2fsprogs-libs-1.47.4-r0 libblkid-2.42.3-r1 libcom_err-1.47.4-r0 \
+	libeconf-0.8.3-r0 libuuid-2.42.3-r1 tar-1.35-r5 acl-libs-2.3.2-r1
+APK_FILES = $(ALPINE_PKGS:%=assets/apk/%.apk)
+INITRD_INPUTS = -rootfs $(CURDIR)/assets/$(ALPINE_ROOTFS) $(APK_FILES:%=-rootfs $(CURDIR)/%) -init $(CURDIR)/bin/agentd
+
+# vmbench (Virtualization.framework) is Mac-only; on Linux isolagent isn't signed.
+ifeq ($(UNAME_S),Linux)
+all: isolagent initrd
+else
+all: vmbench isolagent initrd
+endif
+
+# Guest kernel: the arm64 Image (macOS) or amd64 vmlinux (Linux) from the Kata
+# Containers static release (virtio-pci, vsock, virtio-fs, ext4, overlayfs all
+# built in, no modules). Streams the ~620 MiB tarball and keeps only the kernel.
+assets/vmlinux:
+	mkdir -p assets
+	curl -fsSL https://github.com/kata-containers/kata-containers/releases/download/$(KATA_VERSION)/kata-static-$(KATA_VERSION)-$(KATA_ARCH).tar.zst \
+		| tar -x --zstd -f - -C assets --strip-components 5 \
+			./opt/kata/share/kata-containers/vmlinux-$(KERNEL_VERSION) \
+			./opt/kata/share/kata-containers/config-$(KERNEL_VERSION)
+	ln -sf vmlinux-$(KERNEL_VERSION) assets/vmlinux
+
+assets/$(ALPINE_ROOTFS):
+	mkdir -p assets
+	curl -fsSL -o $@ https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/$(ALPINE_ARCH)/$(ALPINE_ROOTFS)
+
+assets/apk/%.apk:
+	mkdir -p assets/apk
+	curl -fsSL -o $@ https://dl-cdn.alpinelinux.org/alpine/v3.24/main/$(ALPINE_ARCH)/$*.apk
+
+assets: assets/vmlinux assets/$(ALPINE_ROOTFS) $(APK_FILES)
+
+agentd:
+	GOOS=linux GOARCH=$(GOARCH_GUEST) CGO_ENABLED=0 go -C src build -trimpath -ldflags='-s -w' -o $(CURDIR)/bin/agentd ./guest/agentd
+
+initrd: agentd assets
+	mkdir -p .out
+	go -C src run ./cmd/mkinitrd $(INITRD_INPUTS) -o $(CURDIR)/.out/initrd.cpio
+
+# Virtualization.framework refuses to run without this entitlement; an ad-hoc
+# signature is enough for local use.
+vmbench:
+	go -C src build -o $(CURDIR)/bin/vmbench ./cmd/vmbench
+	codesign --force --sign - --entitlements vz.entitlements bin/vmbench
+
+isolagent:
+	go -C src build -o $(CURDIR)/bin/isolagent ./cmd/isolagent
+ifneq ($(UNAME_S),Linux)
+	codesign --force --sign - --entitlements vz.entitlements bin/isolagent
+endif
+
+# Puts isolagent on your PATH as a symlink (not a copy): the binary finds the
+# kernel, initrd and images in this repo through the link. BINDIR=... to change.
+BINDIR ?= $(HOME)/.local/bin
+
+install: isolagent
+	mkdir -p $(BINDIR)
+	ln -sfn $(CURDIR)/bin/isolagent $(BINDIR)/isolagent
+
+# Removes the link only if it points into this repo.
+uninstall:
+	@if [ "$$(readlink $(BINDIR)/isolagent)" = "$(CURDIR)/bin/isolagent" ]; then rm $(BINDIR)/isolagent && echo "removed $(BINDIR)/isolagent"; else echo "$(BINDIR)/isolagent isn't this repo's link: left alone"; fi
+
+vmexec:
+	go -C src build -o $(CURDIR)/bin/vmexec ./cmd/vmexec
+ifneq ($(UNAME_S),Linux)
+	codesign --force --sign - --entitlements vz.entitlements bin/vmexec
+endif
+
+bench: all
+	./bin/vmbench $(ARGS)
+
+test:
+	go -C src test ./...
+
+# agentd's tests built for Linux and run inside a VM as root, where Linux-only
+# behavior (ptys, chroot, switching users) is real. Plain `make test` runs
+# them on the Mac, where those parts behave differently or skip.
+test-guest: agentd vmexec assets
+	mkdir -p .out/console
+	GOOS=linux GOARCH=$(GOARCH_GUEST) CGO_ENABLED=0 go -C src test -c -o $(CURDIR)/bin/agentd.test ./guest/agentd
+	go -C src run ./cmd/mkinitrd $(INITRD_INPUTS) -add $(CURDIR)/bin/agentd.test:agentd.test -o $(CURDIR)/.out/initrd-test.cpio
+	./bin/vmexec -initrd .out/initrd-test.cpio /agentd.test -test.v -test.count=1
+
+clean:
+	rm -rf bin .out

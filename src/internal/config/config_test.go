@@ -1,0 +1,167 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// flavors is the one required line, for tests about the other keys.
+const flavors = "flavors_dir = \"~/flavors\"\n"
+
+func load(t *testing.T, body string) (*Config, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(path, "/Users/me")
+}
+
+func TestDefaults(t *testing.T) {
+	c, err := load(t, flavors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.FlavorsDir != "/Users/me/flavors" || c.HostClaudeDir != "/Users/me/.claude" || c.P10kFile != "/Users/me/.p10k.zsh" ||
+		c.CPUs != 4 || c.MemoryMiB != 4096 || fmt.Sprint(c.TunnelPorts) != "[55432 63799 44443 8080]" {
+		t.Errorf("got %+v", *c)
+	}
+	if c.Vertex != nil {
+		t.Error("vertex configured by default")
+	}
+}
+
+// A missing file is an empty config: the error says which file needs flavors_dir.
+func TestMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.toml")
+	if _, err := Load(path, "/Users/me"); err == nil || !strings.Contains(err.Error(), path+": flavors_dir isn't set") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestFullFile(t *testing.T) {
+	c, err := load(t, `
+flavors_dir = "~/src/sandboxes"
+host_claude_dir = "/opt/claude-config"
+p10k_file = "~/.config/p10k.zsh"
+cpus = 6
+memory_mib = 8192
+
+[vertex]
+project_id = "my-gcp-project"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.FlavorsDir != "/Users/me/src/sandboxes" || c.HostClaudeDir != "/opt/claude-config" || c.P10kFile != "/Users/me/.config/p10k.zsh" || c.CPUs != 6 || c.MemoryMiB != 8192 {
+		t.Errorf("got %+v", c)
+	}
+	if c.Vertex == nil || c.Vertex.ProjectID != "my-gcp-project" || c.Vertex.Region != "global" {
+		t.Errorf("vertex %+v, want the project and the default region", c.Vertex)
+	}
+}
+
+func TestRejects(t *testing.T) {
+	tests := []struct{ name, body, want string }{
+		{"no flavors_dir", "cpus = 4\n", "flavors_dir isn't set"},
+		{"unknown key", "cpu = 4\n", "unknown keys: cpu"},
+		{"unknown key in a table", flavors + "[vertex]\nproject_id = \"p\"\nzone = \"x\"\n", "unknown keys: vertex.zone"},
+		{"wrong type", flavors + "cpus = \"four\"\n", "cpus"},
+		{"relative path", "flavors_dir = \"git/sandboxes\"\n", "absolute path"},
+		{"vertex without project", flavors + "[vertex]\nregion = \"us-east5\"\n", "needs project_id"},
+		{"too little memory", flavors + "memory_mib = 256\n", "at least 512"},
+		{"tunnel port out of range", flavors + "tunnel_ports = [70000]\n", "isn't usable"},
+		{"tunnel port taken by isolagent", flavors + "tunnel_ports = [3128]\n", "isn't usable"},
+		{"not TOML", "this is = = not toml\n", "config.toml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := load(t, tt.body); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTunnelPorts(t *testing.T) {
+	c, err := load(t, flavors+"tunnel_ports = [5432]\n")
+	if err != nil || fmt.Sprint(c.TunnelPorts) != "[5432]" {
+		t.Errorf("got %v, %v", c.TunnelPorts, err)
+	}
+	c, err = load(t, flavors+"tunnel_ports = []\n") // explicitly none
+	if err != nil || len(c.TunnelPorts) != 0 {
+		t.Errorf("empty list: got %v, %v", c.TunnelPorts, err)
+	}
+}
+
+func TestAWS(t *testing.T) {
+	c, err := load(t, flavors+"[aws]\naccounts = [\"111111111111:prod\", \"222222222222\"]\nprofile = \"my-sso\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.AWS
+	if a == nil || a.Profile != "my-sso" || a.Region != "us-east-1" || a.RoleName != "sandbox-readonly-role" || len(a.Accounts) != 2 {
+		t.Errorf("got %+v", a)
+	}
+	if _, err := load(t, flavors+"[aws]\nprofile = \"x\"\n"); err == nil || !strings.Contains(err.Error(), "needs accounts") {
+		t.Errorf("no accounts: %v", err)
+	}
+}
+
+func TestBedrock(t *testing.T) {
+	const aws = "[aws]\naccounts = [\"111111111111:prod\", \"222222222222\"]\n"
+	tests := []struct {
+		name, body string
+		want       Bedrock // when err is ""
+		err        string
+	}{
+		{"API-key mode", "[bedrock]\nregion = \"eu-north-1\"\n", Bedrock{Region: "eu-north-1"}, ""},
+		{"role mode, by alias", aws + "[bedrock]\nregion = \"eu-north-1\"\naccount = \"prod\"\n",
+			Bedrock{Region: "eu-north-1", Account: "prod"}, ""},
+		{"role mode, by id", aws + "[bedrock]\nregion = \"eu-north-1\"\naccount = \"222222222222\"\n",
+			Bedrock{Region: "eu-north-1", Account: "222222222222"}, ""},
+		{"model pins", "[bedrock]\nregion = \"us-gov-west-1\"\n[bedrock.models]\nopus = \"us-gov.anthropic.claude-opus-4-8\"\nhaiku = \"arn:aws:bedrock:us-gov-west-1:111111111111:application-inference-profile/abc\"\n",
+			Bedrock{Region: "us-gov-west-1", Models: BedrockModels{Opus: "us-gov.anthropic.claude-opus-4-8", Haiku: "arn:aws:bedrock:us-gov-west-1:111111111111:application-inference-profile/abc"}}, ""},
+		{"start: a slot", "[bedrock]\nregion = \"eu-north-1\"\n[bedrock.models]\nstart = \"sonnet\"\n", Bedrock{Region: "eu-north-1", Models: BedrockModels{Start: "sonnet"}}, ""},
+		{"opencode's own model", "[bedrock]\nregion = \"us-east-1\"\n[bedrock.models]\nstart = \"opus\"\nopencode = \"us.openai.gpt-6.1-sol\"\n",
+			Bedrock{Region: "us-east-1", Models: BedrockModels{Start: "opus", Opencode: "us.openai.gpt-6.1-sol"}}, ""},
+		{"opencode model with a space", "[bedrock]\nregion = \"us-east-1\"\n[bedrock.models]\nopencode = \"gpt 6\"\n", Bedrock{}, "models.opencode = "},
+		{"start: an id", "[bedrock]\nregion = \"eu-north-1\"\n[bedrock.models]\nstart = \"eu.anthropic.claude-sonnet-x\"\n",
+			Bedrock{Region: "eu-north-1", Models: BedrockModels{Start: "eu.anthropic.claude-sonnet-x"}}, ""},
+		{"start with a space", "[bedrock]\nregion = \"eu-north-1\"\n[bedrock.models]\nstart = \"son net\"\n", Bedrock{}, "models.start = "},
+		{"the old flat keys", "[bedrock]\nregion = \"eu-north-1\"\nmodel = \"opus\"\nopus = \"x\"\n", Bedrock{}, "unknown keys: bedrock.model, bedrock.opus"},
+		{"no region", "[bedrock]\naccount = \"prod\"\n", Bedrock{}, "needs region"},
+		{"region with spaces", "[bedrock]\nregion = \"eu north 1\"\n", Bedrock{}, "not an AWS region"},
+		{"region in capitals", "[bedrock]\nregion = \"EU-NORTH-1\"\n", Bedrock{}, "not an AWS region"},
+		{"region with a host name", "[bedrock]\nregion = \"eu-north-1.evil.com\"\n", Bedrock{}, "not an AWS region"},
+		{"account without [aws]", "[bedrock]\nregion = \"eu-north-1\"\naccount = \"prod\"\n", Bedrock{}, "isn't one of [aws] accounts"},
+		{"account not in [aws]", aws + "[bedrock]\nregion = \"eu-north-1\"\naccount = \"staging\"\n", Bedrock{}, "isn't one of [aws] accounts"},
+		{"with vertex", "[vertex]\nproject_id = \"p\"\n[bedrock]\nregion = \"eu-north-1\"\n", Bedrock{}, "not both"},
+		{"model with a space", "[bedrock]\nregion = \"eu-north-1\"\n[bedrock.models]\nopus = \"eu.anthropic x\"\n", Bedrock{}, "models.opus"},
+		{"model with a newline", "[bedrock]\nregion = \"eu-north-1\"\n[bedrock.models]\nsonnet = \"eu.anthropic\\n\"\n", Bedrock{}, "models.sonnet"},
+		{"unknown key", "[bedrock]\nregoin = \"eu-north-1\"\n", Bedrock{}, "unknown keys: bedrock.regoin"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := load(t, flavors+tt.body)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Errorf("got %v, want an error containing %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Bedrock == nil || *c.Bedrock != tt.want {
+				t.Errorf("got %+v, want %+v", c.Bedrock, tt.want)
+			}
+		})
+	}
+	if c, err := load(t, flavors); err != nil || c.Bedrock != nil {
+		t.Errorf("bedrock configured by default: %+v, %v", c.Bedrock, err)
+	}
+}

@@ -1,0 +1,27 @@
+# Flavor settings: what every sandbox of this flavor gets, on any host. Every key is optional;
+# an unknown key is an error. The allow list is the egress policy: everything else is denied
+# and logged. Edits apply to the next request, no restart.
+
+allow = [
+    # opencode: its model catalogue, and the provider SDKs it installs from npm at start
+    "models.dev",
+    ".opencode.ai",
+    "registry.npmjs.org",
+
+    # Model access: opencode has no login of its own. With [vertex] in config.toml:
+    # "aiplatform.googleapis.com",
+    # With [bedrock], isolagent adds the Bedrock hosts itself. With a provider API key in
+    # opencode's own config, add that provider's API host here.
+
+    # GitHub: git, gh, raw files
+    ".github.com",
+    ".githubusercontent.com",
+
+    # Add what the Dockerfile's tools reach, e.g.:
+    # "pypi.org", "files.pythonhosted.org",       # pip, uv
+    # ".docker.io", ".docker.com",                # Docker Hub, with rootless Docker in the image
+    # "!gist.github.com",                         # a deny: wins over any allow
+]
+
+# tunnel_ports = [5432]      # host localhost ports, on top of config.toml's, reachable as proxy:<port>
+# setup = ["npm ci"]         # run in /work as the agent user before the agent starts, in order

@@ -1,0 +1,802 @@
+# isolagent
+
+**Isolated agents.** isolagent runs coding agents (Claude Code, opencode) on macOS (Apple Silicon)
+or Linux (x86_64), each in its own lightweight Linux **microVM** with its own kernel. The VM has
+**no network card**: its only way out is an egress gate on the host that allows listed domains and
+logs every request. Your tokens stay on the host, and the agent never gets root.
+
+```sh
+cd ~/git/my-project
+isolagent run                 # Claude Code in a fresh microVM, the project as /work
+```
+
+- **A kernel per agent.** Apple Virtualization.framework via [`Code-Hex/vz`](https://github.com/Code-Hex/vz)
+  on a Mac, KVM with [Cloud Hypervisor](https://www.cloudhypervisor.org/) on Linux. A VM is ready in
+  about 120 ms (measured on a Mac).
+- **Deny by default.** No NIC; HTTP(S) only through the gate, by domain; every decision logged.
+- **Credentials stay on the host.** The sandbox gets a placeholder `GH_TOKEN`; the gate adds the
+  real token on the way to GitHub only.
+- **Images from your Dockerfile, without Docker.** isolagent has its own Dockerfile builder,
+  which runs in a builder VM.
+- **Containers inside, still no root.** Rootless Docker, so testcontainers and `docker build` work
+  in the sandbox.
+
+---
+
+## Contents
+
+- [Getting started](#getting-started) · the [FAQ](FAQ.md) answers the "why does it do that" questions
+- [Commands](#commands)
+- [How it works](#how-it-works)
+- [Security model](#security-model)
+- [Egress: rules, log and runtime changes](#egress-rules-log-and-runtime-changes)
+- [Credentials](#credentials)
+- [Amazon Bedrock](#amazon-bedrock)
+- [Host ports: tunnels and publishing](#host-ports-tunnels-and-publishing)
+- [Docker inside the sandbox](#docker-inside-the-sandbox)
+- [Configuration: which file holds what](#configuration-which-file-holds-what)
+- [Settings: a flavor's `isolagent.toml`, a project's `.isolagent.toml`](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml)
+- [Flavors and images](#flavors-and-images)
+  - [Writing a flavor](#writing-a-flavor)
+- [Files on the host](#files-on-the-host)
+- [Development](#development)
+- [Performance](#performance)
+- [Limitations and known gaps](#limitations-and-known-gaps)
+- [Maintainer and license](#maintainer-and-license)
+
+---
+
+## Getting started
+
+isolagent ships no agent images: you describe them yourself, as a Dockerfile per agent (a
+**flavor**). So a first setup has four parts: build isolagent, let `isolagent init` write the
+config and the example flavors, adjust them, build the image. After that, using it is `cd` into a
+project and `isolagent run`.
+
+### 1. Check the requirements
+
+**macOS**
+
+- A Mac with **Apple Silicon** and a recent macOS.
+- **Go 1.26** and Xcode's command line tools (`xcode-select --install`), for cgo and `codesign`.
+
+**Linux**
+
+- An **x86_64** machine with **KVM**: `/dev/kvm` must be usable by your user (usually by being in
+  the `kvm` group).
+- **`cloud-hypervisor`** and **`virtiofsd`**. On Arch: `virtiofsd` from `extra`, and
+  `cloud-hypervisor-bin` from the AUR. On Ubuntu: `virtiofsd` from apt, and Cloud Hypervisor's
+  static release binary from GitHub (it isn't packaged). On Fedora: `sudo dnf install virtiofsd`,
+  and the same static binary (`cloud-hypervisor-static` from the GitHub releases, saved as
+  `cloud-hypervisor` somewhere on your `PATH`, such as `~/.local/bin`). Arch's `cloud-hypervisor-static`,
+  `/usr/lib/virtiofsd` and `/usr/libexec/virtiofsd` are found automatically. For other locations,
+  set `ISOLAGENT_CLOUD_HYPERVISOR` and `ISOLAGENT_VIRTIOFSD` to the full paths.
+- **Unprivileged user namespaces** and `newuidmap` (the `uidmap` package on Debian and Ubuntu),
+  which `virtiofsd` uses to sandbox itself. The default on Arch and Fedora (`newuidmap` comes with
+  `shadow-utils` there); Ubuntu 24.04 and later restrict
+  them, see [Ubuntu and AppArmor](#ubuntu-and-apparmor).
+- **Go 1.26**, `make`, `curl`, GNU `tar` and `zstd`, for `make assets` and `make all`. On Fedora:
+  `sudo dnf install golang make curl tar zstd`.
+- Linear, Anthropic and Bedrock keys come from environment variables, else from the Secret Service
+  keyring through `secret-tool` (`libsecret-tools` on Ubuntu, `libsecret` on Arch and Fedora);
+  see [Credentials](#credentials).
+
+**Both, optional:** `gh auth login` (GitHub inside the sandbox, without your token entering it) and
+`git config --global user.name` / `user.email` (the commit author inside).
+
+No Docker, Homebrew packages or root are needed.
+
+#### Ubuntu and AppArmor
+
+`virtiofsd` sandboxes itself in unprivileged user namespaces. Ubuntu 24.04 and later confine those
+with AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`), and `virtiofsd` 1.10 there also
+needs `newuidmap`. What I saw on Ubuntu 24.04.5 with `virtiofsd` 1.10.0, as a normal user:
+
+- Without the `uidmap` package, `virtiofsd` stops with `failed to execute newuidmap`. Install it:
+  `sudo apt install uidmap virtiofsd`.
+- Ubuntu's `virtiofsd` package ships an AppArmor profile that allows user namespaces for
+  `/usr/libexec/virtiofsd`. With that binary (isolagent looks there) nothing else is needed.
+- A `virtiofsd` at any other path (built from source, `/usr/local/bin`, `~/.cargo/bin`) is refused:
+  it prints `Error entering sandbox: CleanMount(... Permission denied)`, and the kernel log has
+  `apparmor="DENIED" operation="mount" profile="unprivileged_userns"`. Give that one binary a
+  profile, modelled on the one Ubuntu ships, with its real path:
+
+  ```
+  # /etc/apparmor.d/isolagent-virtiofsd
+  abi <abi/4.0>,
+  include <tunables/global>
+
+  profile isolagent-virtiofsd /usr/local/bin/virtiofsd flags=(unconfined) {
+    userns,
+  }
+  ```
+
+  then `sudo apparmor_parser -r /etc/apparmor.d/isolagent-virtiofsd`, and set
+  `ISOLAGENT_VIRTIOFSD` to the path if it isn't on `PATH`. The profile allows user namespaces for
+  that binary only (other programs stay restricted, and it adds no confinement of its own), and
+  it is loaded again when AppArmor restarts. Don't turn the sysctl off: that weakens every
+  program on the system.
+
+isolagent's own error says which of the two failed. Both cases, and a full `isolagent run` with
+each fix, were checked on Ubuntu 24.04.5.
+
+### 2. Build and install isolagent
+
+```sh
+git clone git@github.com:kipinasoftware/isolagent.git ~/git/isolagent
+cd ~/git/isolagent
+make assets      # one-time downloads: the guest kernel (arm64 on macOS, x86_64 on Linux), Alpine minirootfs + a few pinned apks
+make all         # bin/isolagent (codesigned on the Mac), bin/agentd, the builder initrd, bin/vmbench (Mac only)
+make install     # a symlink in ~/.local/bin (BINDIR=... to change); make uninstall removes it
+```
+
+`~/.local/bin` must be on your `PATH`. Check with `isolagent ps`: it should complain that
+`flavors_dir` isn't set, which steps 3 and 4 fix. On Ubuntu and Debian, `~/.profile` adds
+`~/.local/bin` to `PATH` only if it exists when you log in, so right after the first
+`make install` the shell you're in says `isolagent: command not found`: run `source ~/.profile`
+(or log in again) once.
+
+On the Mac, the binary must stay codesigned with `vz.entitlements` (Virtualization.framework
+refuses to run without it), so always build with `make`, not `go build`. On Linux nothing is
+signed, and `make all` doesn't build `vmbench`. Either way, it finds the kernel, initrd and images
+next to itself, in this repository (`assets/`, `.out/`, `images/`).
+
+### 3. `isolagent init`
+
+```sh
+isolagent init                       # or: isolagent init --flavors-dir ~/somewhere/else
+```
+
+It writes `~/.config/isolagent/config.toml` with every setting present and commented out except
+the required `flavors_dir`, and copies the example flavors into `~/isolagent-flavors/`: a minimal
+Claude Code image and a minimal opencode image (Debian, git, zsh, the agent). It never overwrites
+what exists, so it's safe to run again. `isolagent init --project` writes a commented
+`.isolagent.toml` into a project.
+
+```
+~/isolagent-flavors/
+  claude-sandbox/                 # the flavor's name: "claude" picks the agent
+    Dockerfile                    # what's installed in the sandbox
+    entrypoint.sh                 # copies your own CLAUDE.md and settings in, then runs the agent
+    isolagent.toml                # the flavor's settings: what the sandbox may reach (Anthropic and GitHub)
+```
+
+Keep it outside this repository, since it's yours to change. Add the tools your projects need
+to the `Dockerfile`, and the domains they reach to the `allow` list in `isolagent.toml`. For a second flavor
+of the same agent, copy it again under another `claude-…` name ([how names work](#flavors-and-images)).
+[Writing a flavor](#writing-a-flavor) has what isolagent expects from either agent.
+
+### 4. Adjust the config
+
+Open `~/.config/isolagent/config.toml` and uncomment what you use: `[vertex]` or `[bedrock]` for
+model access (with neither, Claude Code's own `/login`), `[aws]` for role credentials. Every key
+is explained in the file and in [Configuration](#configuration-which-file-holds-what).
+
+### 5. Build the image
+
+```sh
+isolagent image build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> images/claude-sandbox.ext4
+```
+
+Rebuild after changing the Dockerfile, or after pulling a new isolagent (agentd lives in the image).
+
+### 6. Run it
+
+```sh
+cd ~/git/my-project
+isolagent run                  # Claude Code in a fresh microVM, the project as /work
+```
+
+The first time, log in inside Claude Code (`/login`). The login is kept on the host and reused by
+every later sandbox of that flavor.
+
+In a second terminal:
+
+```sh
+isolagent exec                 # a zsh in the same sandbox
+isolagent egress-log           # watch what it reaches, live, in color
+isolagent ps                   # running sandboxes
+isolagent down                 # stop it (or just quit the agent)
+```
+
+**Something can't connect?** `isolagent egress-log --summary` shows the denied domain;
+`isolagent allow <domain>` lets this sandbox reach it until it stops, and adding it to the flavor's
+`isolagent.toml` lets every sandbox reach it, with no restart (see [Egress](#egress-rules-log-and-runtime-changes)).
+
+## Commands
+
+All commands that take `[dir|name]` act on the sandbox for the current directory by default. You
+can also give a project directory or an instance name from `isolagent ps`. `--flavor` narrows a
+lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
+
+| Command | What it does |
+|---|---|
+| `isolagent init [--flavors-dir dir]` | Write `config.toml` with every key commented, and the example flavors. `--project [dir]` writes a project's `.isolagent.toml`. Never overwrites. |
+| `isolagent run [flags] [dir]` | Start the flavor's agent in a sandbox for `dir` (default: here). If one is already running for `dir`, join it instead. |
+| `isolagent exec [dir\|name]` | A second terminal (zsh) in a running sandbox. |
+| `isolagent ps` | List running sandboxes: name, project, supervisor PID, uptime. |
+| `isolagent down [dir\|name]` | Stop a sandbox. |
+| `isolagent allow [dir\|name] <host>` | Let one running sandbox reach `host` (or `.domain`) until it stops, without touching the shared rules. |
+| `isolagent ports [dir\|name] [-p host:guest]...` | Publish sandbox ports on the host's `127.0.0.1`; with no `-p`, list them. |
+| `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
+| `isolagent image build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
+| `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
+| `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
+| `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). |
+
+**`run` flags**
+
+| Flag | Meaning |
+|---|---|
+| `--flavor name` | Which flavor in `flavors_dir` (default `claude-sandbox`). |
+| `-c` | Continue the newest agent session. |
+| `-s <id>` | Resume the agent session with this id. |
+| `--shell` | Start zsh instead of the agent. |
+| `-p host:guest` | Publish a guest port on the host's `127.0.0.1` (repeatable; `-p 3000` means `3000:3000`). |
+| `--cpus N`, `--mem MiB` | VM size (default 4 vCPUs and 4096 MiB, or the config's values). |
+| `--image file` | Boot another image than `images/<flavor>.ext4`. |
+
+## How it works
+
+```
+ Host (isolagent supervisor, one per sandbox)                microVM (Linux, no NIC)
+ ───────────────────────────────────────────                 ──────────────────────────────────────
+ terminal  ◀── sessions (vsock 1026, framed pty) ──────────▶ agentd (PID 1) ─▶ claude / zsh as "claude"
+ egress gate ◀─ "proxy" (vsock 1027) ◀──────────────────────  127.0.0.1:3128  ◀─ HTTP(S)_PROXY
+ credential endpoint ◀─ "creds" (vsock 1027) ◀──────────────  127.0.0.1:8181  ◀─ GCE metadata / AWS creds
+ Host localhost:<port> ◀─ "tunnel <port>" (vsock 1027) ◀────  127.0.0.1:<port> (configured ports only)
+ 127.0.0.1:<host> ── "<guest port>" (vsock 1028) ──────────▶ 127.0.0.1:<guest>  (published ports)
+ control (vsock 1025, JSON lines): exec, tunnels, clock, docker
+ virtio-fs: project → /work, agent state → ~/.claude-data, a worktree's main .git
+```
+
+- **Boot.** Each start makes an instant copy-on-write clone (APFS on macOS; a reflink, or else a sparse copy, on Linux) of the flavor's ext4 image and boots it with
+  the Kata Containers kernel and `init=/sbin/agentd`. The clone is deleted on exit, so the system is
+  fresh every time; only `/work` and the agent state persist.
+- **agentd** is a small Go program that runs as PID 1. It mounts the basics and brings up loopback.
+  It runs sessions with a pty as the image's user (never root by accident), reaps orphans, opens
+  the forwarders above, keeps the clock in step with the host (the VM pauses while the host sleeps),
+  and starts rootless Docker.
+- **The supervisor** is the first `isolagent run` for a project. It owns the VM, the egress gate
+  and a control socket; later `run`/`exec`/`down`/`allow`/`ports` for the same project talk to it.
+- **Image builds** boot a builder VM (Alpine initrd, with network only at build time: through NAT
+  on macOS, through a proxy over vsock on Linux). It pulls the base image with go-containerregistry,
+  merges the layers on the host, and runs each Dockerfile step in a chroot. The result is an ext4 disk with the image's `USER`, `ENV`,
+  `WORKDIR`, `ENTRYPOINT` and `CMD` saved in `/etc/isolagent/image.json`.
+
+## Security model
+
+| Boundary | How |
+|---|---|
+| Agent ↔ host | A separate kernel in a hardware-virtualized VM. The host shares only the project folder, the flavor's agent state folder and (for git worktrees) the main repository's `.git`. A few host files are copied in, owned by root and read-only for the agent (`CLAUDE.md`, settings, `.p10k.zsh`). |
+| Network | No network card at runtime. Programs reach the internet only through the egress gate on the host: domain rules, HTTPS (`CONNECT`) only to port 443, plain HTTP only to port 80, no IP addresses. Every decision is logged with the rule that made it. |
+| Host ports | The guest reaches only the host ports listed in `tunnel_ports`. Published ports listen on the host's `127.0.0.1` only. |
+| Credentials | `GH_TOKEN`, `LINEAR_API_KEY` and a Bedrock API key never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
+| Root | The agent runs as a non-root user with no `sudo`, so it can't change the managed policy in `/etc/claude-code` or the trust store. Sessions are accepted only from the host's vsock address, so a guest process can't open a root session. Docker inside is rootless: root in a container is not root in the VM. |
+| Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. |
+
+What it doesn't protect against: anything the agent may legitimately do with the project folder and
+the allowed domains (it can push to allowed GitHub repos with your token, for example). Choose your
+allowlist and the repository's branch protection with that in mind.
+
+**On Linux** the same boundaries hold, with different parts under them:
+
+- The VM runs on KVM under Cloud Hypervisor, as your user, with no network card (not even for
+  image builds, which use a proxy instead; see [Flavors and images](#flavors-and-images)).
+  Cloud Hypervisor puts its own seccomp filters on its worker threads. It isn't otherwise jailed:
+  no chroot or jailer, so a bug in it would run with your user's rights.
+- The shared folders are served by `virtiofsd`, the host process that handles the guest's file
+  requests. Each share has its own `virtiofsd`, run unprivileged with `--sandbox=namespace`: its
+  own user, mount, pid and network namespaces with the shared folder as its root, under a seccomp
+  filter, with a single uid mapped. A bug in it reaches the shared folder and nothing else of
+  yours, and files the guest creates belong to your user. (On the Mac the equivalent file server
+  is part of Apple's sandboxed VM process.)
+
+## Egress: rules, log and runtime changes
+
+**Rules** are the `allow` list in the flavor's `isolagent.toml`
+([Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml)):
+
+```toml
+allow = [
+    "pypi.org",          # exactly this host
+    ".github.com",       # the domain and all its subdomains
+    "!gist.github.com",  # deny: wins over any allow, in any order
+]
+```
+
+- **Live reload.** The file is checked on every request; an edit applies to the next one with no
+  restart. A broken edit keeps the previous rules (and says so once); a deleted file, or one
+  without `allow`, denies everything.
+- **`isolagent allow <host>`** adds a rule to one running sandbox's gate only, until it stops.
+  Deny rules still win.
+- **Per project:** `allow = [...]` in the project's own `.isolagent.toml`.
+
+**The log** is per sandbox (`instances/<name>/egress.log`):
+
+```
+2026-10-11T15:43:05.123Z ALLOW CONNECT pypi.org:443 rule=pypi.org
+2026-10-11T15:43:05.456Z DENY  CONNECT example.com:443 reason="no rule matches example.com"
+```
+
+`isolagent egress-log` follows it in color. `--summary` counts it by destination, verdict and rule:
+the quickest way to find a blocked service and the domain to add.
+
+## Credentials
+
+Read on the host when a sandbox starts:
+
+| What | From | In the sandbox |
+|---|---|---|
+| Git author | `$GIT_USER_NAME`/`$GIT_USER_EMAIL`, else `git config --global` | `GIT_AUTHOR_*`, `GIT_COMMITTER_*` |
+| GitHub | `$GH_TOKEN`, else `gh auth token` | A placeholder `GH_TOKEN`; the gate injects the real one for `.github.com` (also inside git's Basic auth) |
+| Linear | `$LINEAR_API_KEY`, else the keychain item `linear-api-key` (Linux: Secret Service, see below) | A placeholder; injected for `mcp.linear.app`, `api.linear.app` |
+| Anthropic API key (optional) | `$ANTHROPIC_API_KEY`, else the keychain item `anthropic-api-key` (Linux: Secret Service) | `ANTHROPIC_API_KEY` (plain); without it, Claude Code uses its own `/login` |
+| Bedrock API key | Only with `[bedrock]` and no `account`: `$AWS_BEARER_TOKEN_BEDROCK`, else the keychain item `bedrock-api-key` (Linux: Secret Service) | A placeholder `AWS_BEARER_TOKEN_BEDROCK`; injected for `bedrock.<region>.amazonaws.com` and `bedrock-runtime.<region>.amazonaws.com` only (see [Amazon Bedrock](#amazon-bedrock)) |
+| Vertex AI | `[vertex]` in the config + `gcloud` on the host | A GCE metadata emulation at `127.0.0.1:8181` (`GCE_METADATA_HOST`): Google's auth libraries take it for the real one and get an access token minted on the host with `gcloud auth application-default print-access-token`. No credentials file, and the refresh token never leaves the host. The token is renewed in the background every 30 minutes, since gcloud can take 10 s or more and the libraries wait 3 s at most. |
+| AWS | `[aws]` in the config + `aws` on the host | `~/.aws/config` with a profile per account id and alias (the first account also as `default`), each with a `credential_process` helper that asks the host. Roles are assumed on demand with `aws sts assume-role` and cached until 5 minutes before expiry. |
+
+**Keeping the keys in a keyring (Linux).** Where macOS has the keychain, Linux has the Secret Service
+(GNOME Keyring, KWallet, KeePassXC), which isolagent reads with `secret-tool` from `libsecret`. The
+items are the same three, found by the attribute `service`; an environment variable still wins:
+
+```sh
+secret-tool store --label=isolagent-linear service linear-api-key       # asks for the key on stdin
+secret-tool store --label=isolagent-anthropic service anthropic-api-key
+secret-tool store --label=isolagent-bedrock service bedrock-api-key
+```
+
+Nothing is asked of the keyring if the variable is set, and a missing `secret-tool`, a locked
+keyring you don't unlock, or a missing item just means "no key", with a note at start saying where
+isolagent looked. On a headless machine without a session keyring, use the environment variables.
+
+When a token can be injected, the sandbox trusts the isolagent CA: it's added to Debian's trust
+store, and `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` are set. The CA's key never leaves
+`~/Library/Application Support/isolagent/ca/` (mode 0600). An injected token with characters a
+token can't have (quotes, spaces, a line break: usually a paste gone wrong) is skipped, with a note
+at start naming its variable.
+
+**Vertex and AWS are checked at start.** `run` fetches a Google token and assumes the role in the
+first account before the agent starts; a missing or expired login on the host is reported then,
+with the command to run (`gcloud auth application-default login`, `aws sso login --profile …`).
+The sandbox starts anyway, and since every request asks the host again, logging in fixes it with no
+restart. A failure later (say, an SSO session that expires mid-run) reaches the tool as its usual
+credential error, carrying the host's reason.
+
+The allowlist needs the endpoints themselves: `aiplatform.googleapis.com` (or the regional
+`<region>-aiplatform.googleapis.com`) for Vertex, and the AWS endpoints you use, such as
+`.us-east-1.amazonaws.com` plus `sts.amazonaws.com`. Nothing else: the guest never talks to
+`oauth2.googleapis.com` or an identity provider, since the host does that. `[bedrock]` adds its two
+hosts itself.
+
+## Amazon Bedrock
+
+With `[bedrock]` in the config, the agent uses Claude on Amazon Bedrock instead of its own login.
+isolagent sets the provider, region and models, and allows `bedrock.<region>.amazonaws.com` (the
+inference profiles, listed at start) and `bedrock-runtime.<region>.amazonaws.com` (the models) for
+that sandbox, logged as `POLICY … added by [bedrock]`. `[bedrock]` and `[vertex]` can't be used
+together.
+
+```toml
+[bedrock]
+region  = "eu-north-1"
+# account = "prod"                          # role mode: an [aws] account; without it, an API key
+
+[bedrock.models]
+start  = "opus"                             # the slot (opus, sonnet, haiku) or id the agent starts on
+opus   = "eu.anthropic.claude-opus-5-5"     # what each slot means on Bedrock: inference profile ids
+sonnet = "eu.anthropic.claude-sonnet-4-6"
+haiku  = "eu.anthropic.claude-haiku-5-5"    # Claude Code's background work (unset: sonnet), opencode's small model
+# opencode = "us.openai.gpt-6.1-sol"        # opencode's main model when it differs (it runs any Bedrock model)
+```
+
+**Why slots.** Claude Code works with three models at once: the one you start on, and `haiku`
+for background work such as summaries, whatever you start on. On Bedrock that needs `haiku` to have
+an id: without one, Claude Code runs background work on `sonnet`, since Haiku may not be enabled
+in every account or region. On Anthropic's API and Vertex its
+defaults for the three always exist; on Bedrock they're inference profiles whose ids differ per
+region and account, so each slot gets an explicit id here. opencode has one model and one small
+model: `start` (or `opencode`) resolved through the slots, and `haiku`.
+
+**Two ways to authenticate:**
+
+| | API key (no `account`) | Role (`account = "<[aws] account>"`) |
+|---|---|---|
+| Needs | A Bedrock API key: `$AWS_BEARER_TOKEN_BEDROCK`, or the keychain item `bedrock-api-key` (`security add-generic-password -s bedrock-api-key -a "$USER" -w '<key>'` on macOS, `secret-tool store --label=isolagent-bedrock service bedrock-api-key` on Linux) | `[aws]` with that account, and a role you can assume that has the Bedrock permissions |
+| In the VM | A placeholder. The gate adds the real key on the host, for the two Bedrock hosts only | Short-lived role credentials, through the `[aws]` profile (`AWS_PROFILE`). SigV4 signs with the secret, so it can't be added on the way |
+
+**Model ids.** Newer Claude models on Bedrock can only be called through an inference profile, whose
+id has a prefix: `eu.` for `eu-*` regions, `us.`, `apac.`, or `global.` for any region. A bare
+`anthropic.claude-…` id fails. List what your account can use:
+
+```sh
+aws bedrock list-inference-profiles --region eu-north-1 --query "inferenceProfileSummaries[].inferenceProfileId"
+```
+
+`start` picks what the agent starts on; `opus`, `sonnet` and `haiku` say what the slots mean.
+Without `start`, Claude Code starts on `opus`, which without an id is its own default Opus, billed
+at the Opus rate. A model your account can't use fails with `AccessDeniedException`; enabling it
+(model access, and the use-case form for the first Anthropic model) is done in the Bedrock console.
+
+**Permissions.** From Claude Code's Bedrock docs: `bedrock:InvokeModel`,
+`bedrock:InvokeModelWithResponseStream`, `bedrock:ListInferenceProfiles` and
+`bedrock:GetInferenceProfile` on `inference-profile/*`, `application-inference-profile/*` and
+`foundation-model/*`, plus `aws-marketplace:ViewSubscriptions` and `aws-marketplace:Subscribe` for
+the first call to a model. For role mode with IAM Identity Center: a permission-set role
+(`AWSReservedSSO_…`) can't be assumed, so create a role with just these permissions that your SSO
+role may assume, and put its name in `[aws] role_name`.
+
+**What isolagent sets.** Claude Code gets `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION`, `AWS_PROFILE`
+(role mode), `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, and
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: no update checks, telemetry or error reports, so a
+Bedrock sandbox makes no connections to Anthropic or Datadog at all. There's no login prompt;
+`/status` shows the provider and region. opencode gets `AWS_REGION`, `AWS_PROFILE` and
+`OPENCODE_CONFIG_CONTENT`, which makes Bedrock its only provider, sets its model (`models.opencode`
+when set, else `models.start`; a slot name becomes that slot's id; without one, `/models` picks)
+and turns off its update check. `models.opencode` exists because opencode can run any Bedrock
+model, an OpenAI one included, while Claude Code only runs Claude. opencode can't use an
+application inference profile ARN as a pin.
+
+## Host ports: tunnels and publishing
+
+**Tunnels (guest → host).** Ports in `tunnel_ports` (default `55432 63799 44443 8080`, typically SSM
+port forwards to databases and caches) are reachable inside the sandbox as `localhost:<port>` or
+`proxy:<port>`. No other host port is reachable.
+
+**Publishing (host → guest).** Makes a server in the sandbox reachable from your browser:
+
+```sh
+isolagent run -p 8080:3000                     # at start
+isolagent ports -p 8080:3000                   # or later, on the running sandbox
+isolagent ports                                # list: 127.0.0.1:8080 -> sandbox port 3000
+```
+
+Published ports listen on `127.0.0.1` only; there's no option to open them to your network. They
+close when the sandbox stops. A host port that's already in use is reported, and the sandbox still
+starts.
+
+### Editors over SSH: Cursor, VS Code (experimental, not yet tested)
+
+Port publishing is the expected route for a desktop editor's remote mode: an `sshd` in the image,
+started as the agent user on a high port, published with `-p 2222:2222`, and the editor's
+Remote-SSH pointed at `localhost:2222`. The editor's agent then edits files and runs commands
+inside the VM, as the non-root user and under the egress policy. isolagent needs no change for it.
+
+Nothing in that chain has been run yet, so treat it as a sketch, not a feature. Known open points:
+
+- A non-root `sshd` can only log in as the image user, which is what we want; it needs its own
+  host key and `-p`, and the long-lived connection goes through the port forwarder.
+- The editor installs its server component into the VM on first connect (Cursor: `~/.cursor-server`,
+  from `.cursor-cdn.com` and `downloads.cursor.com`, which the flavor must allow). The disk is fresh
+  every start, so without persisting that directory it's downloaded every time.
+- The sandbox covers tool execution only. A desktop editor's model traffic, and the file contents it
+  sends as context, go from the editor on the host to its vendor under your subscription; the gate
+  never sees them, and `[vertex]`/`[bedrock]` don't apply.
+- A git write policy in the agents' managed settings (if your flavor has one; the examples don't)
+  doesn't reach an editor that runs git itself; it would have to be re-expressed in the editor's
+  own permissions.
+
+The way to turn this into a supported path: extend a flavor with `openssh-server` and a `setup`
+line for `sshd`, connect with plain `ssh` first, then with the editor, and write up what it took.
+
+## Docker inside the sandbox
+
+A flavor whose image includes Docker CE with the rootless extras (see [Writing a flavor](#writing-a-flavor))
+gets a **rootless** daemon, started by agentd as the agent user, and sessions get `DOCKER_HOST`, so
+`docker`, `docker compose`, `docker build` and testcontainers work:
+
+- Image pulls, and network access from containers and builds, go through the same egress gate,
+  so Docker Hub and whatever a build fetches (`deb.debian.org`, `dl-cdn.alpinelinux.org`, …) must be
+  in the flavor's `allow` list.
+- Containers get **no credentials**. Their traffic takes a second proxy port that the gate never
+  decrypts, so a container reaches `github.com` with end-to-end TLS (it doesn't trust isolagent's
+  CA) but without your token: a private repository can't be cloned inside a `docker build`.
+- Root inside a container is not root in the VM; containers can't change what the agent can't.
+- **No `--memory`/`--cpus` limits:** rootless Docker manages cgroups only through systemd, which the
+  VM doesn't run. **Pulled images don't survive a restart:** the disk is fresh each time.
+- The daemon's log: `/run/user/<uid>/dockerd.log` inside the sandbox.
+
+## Configuration: which file holds what
+
+isolagent reads three files. Each answers a different question, and no key appears in more than
+one of them. In every file an unknown key is an error, so a typo can't be silently ignored.
+
+| File | Question it answers | Scope | Read |
+|---|---|---|---|
+| `~/.config/isolagent/config.toml` | *Who am I and what is this machine?* Your accounts and model access, paths on this host, VM size, the host ports a sandbox may reach. | Every sandbox on this host | At start |
+| `<flavor>/isolagent.toml` | *What does this image need to work?* Its egress rules, extra host ports, setup commands. Travels with the Dockerfile. | Every sandbox of that flavor, on any host | At start; `allow` re-read on change |
+| `<project>/.isolagent.toml` | *What does this repository need on top?* The same keys as the flavor file, added for one project. | That project's sandbox | At start, after you approve it |
+
+Rule of thumb: credentials, accounts and anything about your Mac go in `config.toml`; anything
+that follows from what the Dockerfile installs goes in the flavor's `isolagent.toml`; anything
+only one repository needs goes in its `.isolagent.toml`. A colleague who copies your flavors writes
+their own `config.toml` and changes nothing in the flavors.
+
+### `config.toml`: every key
+
+**Top level**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `flavors_dir` | required | Directory holding the flavor directories |
+| `host_claude_dir` | `~/.claude` | Where `CLAUDE.md`, `settings.json` and `settings.local.json` are mirrored from |
+| `p10k_file` | `~/.p10k.zsh` | Prompt theme mirrored into the agent's home |
+| `cpus` | `4` | vCPUs per VM (at most 64) |
+| `memory_mib` | `4096` | Memory per VM |
+| `tunnel_ports` | `[55432, 63799, 44443, 8080]` | Host localhost ports reachable inside as `proxy:<port>`; not 3128, 3129 or 8181, which isolagent uses |
+
+**`[vertex]`**: Claude Code and opencode on Vertex AI. Omit it, and `[bedrock]`, for the agents' own login.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `project_id` | required | GCP project with the Claude models |
+| `region` | `global` | Vertex location |
+
+**`[aws]`**: temporary role credentials per account ([Credentials](#credentials)).
+
+| Key | Meaning |
+|---|---|
+| `profile` | Host profile used to run `assume-role`, typically an SSO profile |
+| `region` | Region set in the sandbox |
+| `role_name` | The role assumed, the same name in every account |
+| `accounts` | Required. `"id:alias"` or `"id"`; the first is the sandbox's `default` profile |
+
+**`[bedrock]`**: Claude on Amazon Bedrock ([Amazon Bedrock](#amazon-bedrock)). Not together with `[vertex]`.
+
+| Key | Meaning |
+|---|---|
+| `region` | Required; must look like an AWS region, since it becomes part of host names |
+| `account` | An `[aws]` account id or alias for role mode. Omit for API-key mode (`$AWS_BEARER_TOKEN_BEDROCK`, else the keychain item `bedrock-api-key`) |
+| `models.start` | What the agent starts on: a slot (`opus`, `sonnet`, `haiku`) or a model id. Unset: Claude Code's default |
+| `models.opus`, `models.sonnet`, `models.haiku` | The inference profile id behind each slot; `haiku` is also opencode's small model |
+| `models.opencode` | opencode's main model when it differs from `start`; a slot or an id |
+
+### `isolagent.toml` and `.isolagent.toml`: every key
+
+| Key | Meaning |
+|---|---|
+| `allow` | Egress rules: `"host"` exact, `".domain"` with subdomains, `"!host"` deny. In the flavor file this is the policy, re-read on every request; a missing file or key means nothing is reachable. In the project file, added for that project |
+| `tunnel_ports` | Host ports added to the config's list |
+| `setup` | Shell commands run as the image user in `/work` before the agent, in order; a flavor's run before a project's |
+
+Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
+
+### Fixed in code, not configurable
+
+The keychain item names (`linear-api-key`, `anthropic-api-key`, `bedrock-api-key`), the hosts a
+credential is injected into (`.github.com`, `mcp.linear.app`, `api.linear.app`, the two Bedrock
+hosts of the region), the proxy and credential ports (3128, 3129, 8181), instance names, and the
+paths under `~/Library/Application Support/isolagent`.
+
+### `config.toml` example
+
+```toml
+flavors_dir     = "~/isolagent-flavors"                   # one directory per flavor (see Flavors and images)
+host_claude_dir = "~/.claude"                             # CLAUDE.md + settings mirrored into the sandbox
+p10k_file       = "~/.p10k.zsh"
+cpus            = 4
+memory_mib      = 4096
+tunnel_ports    = [55432, 63799, 44443, 8080]             # host ports the sandbox may reach
+
+[vertex]                    # Claude Code / opencode on Vertex AI; omit to use the agent's own login
+project_id = "my-project"
+region     = "global"
+
+[bedrock]                   # Claude Code / opencode on Amazon Bedrock (see Amazon Bedrock); not with [vertex]
+region  = "eu-north-1"      # required
+# account = "prod"          # role credentials from [aws] instead of an API key
+
+[bedrock.models]            # optional: the Bedrock ids behind Claude Code's three slots, and where to start
+start  = "opus"
+opus   = "eu.anthropic.claude-opus-5-5"
+# sonnet, haiku = …; opencode = … for opencode on another model
+
+[aws]                       # temporary credentials per account, assumed on the host
+profile   = "default"       # the host profile used to assume the role (e.g. an SSO profile)
+region    = "us-east-1"
+role_name = "sandbox-readonly-role"
+accounts  = ["111111111111:prod", "222222222222"]   # "id:alias" or "id"; the first is the default
+```
+
+## Settings: a flavor's `isolagent.toml`, a project's `.isolagent.toml`
+
+The same keys at two levels, in a visible file for the flavor (it's the one you edit) and a
+dotfile for the project (like other per-repository tool settings):
+
+```toml
+allow        = ["example.com", ".npmjs.org", "!gist.github.com"]   # egress rules
+tunnel_ports = [5432]                                              # Mac ports the sandbox may reach, on top of the config's
+setup        = ["npm ci", "make deps"]                             # run in /work as the agent user before the agent starts
+```
+
+**`<flavor>/isolagent.toml`** is the flavor's configuration: what every sandbox of that flavor
+gets. Its `allow` list is the egress policy, re-read on every request, so an edit applies with no
+restart. A flavor without the file, or without `allow`, can reach nothing. Its `tunnel_ports` and
+`setup` apply to every project started with the flavor.
+
+**`<project>/.isolagent.toml`** adds to that project's sandbox, on top of the flavor's: more egress
+rules, more Mac ports, its own setup commands (run after the flavor's).
+
+- Read **once, on the Mac, at start**. Edits from inside the sandbox have no effect while it runs.
+- **You approve it before it's used.** The agent can edit this file, and a cloned repository can
+  bring one. When the file is new or has changed since your last approval, `run` shows it and asks
+  `Use it? [y/N]`. Your approval is stored as a hash outside the VM's reach. A no starts the sandbox
+  without it.
+- Setup commands run in order; the first failure is reported and the agent still starts.
+
+## Flavors and images
+
+A flavor is a directory in `flavors_dir`. **The start of its name, before the first `-`, picks the
+agent;** the rest is yours. So you can have several flavors of one agent, say one per stack:
+
+```
+~/isolagent-flavors/
+  claude-sandbox/     # Claude Code (the default flavor for run and clean)
+  claude-python/      # Claude Code, with Python tools in its Dockerfile
+  opencode-sandbox/   # opencode
+```
+
+| Name starts with | Agent | User | Agent state in the VM |
+|---|---|---|---|
+| `claude` | Claude Code (`-c` → `--continue`, `-s` → `--resume`) | `claude` | `~/.claude-data` |
+| `opencode` | opencode (`-c`, `-s`) | `opencode` | `~/.local/share/opencode` |
+
+- Names use lowercase letters, digits and single dashes. `image build` rejects any other name
+  before it starts.
+- Everything else follows the full name: the image (`images/claude-python.ext4`), the agent state
+  on the host (`state/claude-python/`), and instance names (`claude-python-my-project`). So each
+  flavor has its own login (`/login` once per flavor) and session history, and
+  `clean --flavor claude-python` removes only that flavor.
+- Pick one with `--flavor`: `isolagent run --flavor claude-python`. Commands that look up a running
+  sandbox (`exec`, `down`, `allow`, `ports`, `egress-log`) search every flavor in `flavors_dir`
+  when `--flavor` is left out.
+
+A flavor directory holds the `Dockerfile`, anything it `COPY`s, and its `isolagent.toml`.
+The builder supports this Dockerfile subset:
+
+- `FROM`, `RUN`, `COPY` (with `--chown`/`--chmod`), `ENV`, `ARG`, `USER`, `WORKDIR`, `ENTRYPOINT`, `CMD`;
+- variable expansion as Docker does it.
+
+Unsupported instructions are rejected before any VM boots. Images are built for `linux/arm64` on macOS and `linux/amd64` on Linux.
+`image build` needs network access from the builder VM, which runtime sandboxes never get. On the
+Mac that is NAT. On Linux there is no network card (that would need root): `RUN` steps reach the
+network through an HTTP proxy over vsock, with `HTTP_PROXY`/`HTTPS_PROXY` set, so only
+proxy-aware tools (apt, apk, curl, pip, npm, git over HTTPS, ...) get out; raw TCP, SSH and DNS
+lookups don't.
+
+### Writing a flavor
+
+What isolagent expects from a flavor's image; [Getting started](#getting-started) has the steps.
+
+**What the image must provide.** isolagent relies on these; anything else is up to you.
+
+| | `claude…` flavors | `opencode…` flavors |
+|---|---|---|
+| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` |
+| Agent on `PATH` | `claude` | `opencode` |
+| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode` |
+| `zsh` installed | yes (`exec` and `--shell` run it) | yes |
+
+- **`ENTRYPOINT` must end in `exec "$@"`.** `run` passes the agent command (`claude --continue`,
+  …) as its arguments; `run --shell` passes nothing, so set `CMD ["zsh"]`. `exec` into a running
+  sandbox skips the entrypoint.
+- **Host files are dropped in, not installed.** At start isolagent copies `~/.claude/CLAUDE.md`,
+  `settings.json` and `settings.local.json` to `~/.host-claude/` in the guest (opencode gets
+  `CLAUDE.md` only), and `~/.p10k.zsh` to the user's home, all root-owned and read-only. If you
+  want them used, the entrypoint must copy or merge them, e.g. into the agent's state dir or an
+  `AGENTS.md`.
+- **Optional, rootless Docker:** install Docker CE with its rootless extras (`dockerd-rootless.sh`),
+  `uidmap`, `slirp4netns`, `iproute2` and `iptables`, and give the user subordinate id ranges in
+  `/etc/subuid` and `/etc/subgid`; agentd then starts a daemon as the image's user. Without it,
+  nothing starts.
+- **Optional, a managed policy:** files in `/etc/claude-code/` (e.g. `managed-settings.json`,
+  `CLAUDE.md`) are root-owned, so the agent can't change them.
+
+## Files on the host
+
+`<data>` below is `~/Library/Application Support/isolagent/` on macOS, and
+`$XDG_CONFIG_HOME/isolagent/` (by default `~/.config/isolagent/`) on Linux. `config.toml` is read
+from `~/.config/isolagent/` on both.
+
+| Path | What |
+|---|---|
+| `~/.config/isolagent/config.toml` | Configuration |
+| `<data>/state/<flavor>/` | Agent state shared into sandboxes (login, sessions, history) |
+| `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved` |
+| `<data>/ca/` | The credential CA (`ca-key.pem` is 0600) |
+| `/tmp/isolagent-<uid>/` | Control sockets of running sandboxes (short paths: macOS limits socket paths to 104 bytes) |
+| `<repo>/images/<flavor>.ext4` | Built images; each start boots a clone next to it, removed on exit (APFS clone on macOS; a reflink on btrfs or xfs, else a sparse copy, on Linux) |
+| `$TMPDIR/isolagent-<pid>.log` | The guest console log, kept only when something failed |
+| `$TMPDIR/isolagent-vm-<pid>-*/` | Linux only: a running VM's vsock and `virtiofsd` sockets, removed when it stops (a supervisor killed with SIGKILL leaves one behind; `isolagent prune` removes it once that process is gone) |
+
+Instance names are `<flavor>-<project folder name>`, e.g. `claude-sandbox-my-project`.
+
+## Development
+
+```
+src/                       Go module root (github.com/kipinasoftware/isolagent)
+  cmd/isolagent/           the CLI and the per-sandbox supervisor
+  cmd/vmexec, vmbench, mkinitrd   debugging, benchmarks, the builder initrd
+  guest/agentd/            the in-guest agent (PID 1), Linux only
+  internal/proto/          host↔guest wire protocol (control JSON lines, session frames)
+  internal/vm/             VM lifecycle: Virtualization.framework (macOS), Cloud Hypervisor + virtiofsd (Linux)
+  internal/image/          Dockerfile parser, registry pulls, the builder
+  internal/instance/       per-sandbox plan, shares, registry, setup
+  internal/egress/         the egress gate: policy, live reload, log, CA and credential injection
+  internal/creds/          credential sources, GCE metadata and AWS endpoints
+  internal/config/, flavor/  config.toml, isolagent.toml / .isolagent.toml, flavor definitions
+examples/claude-sandbox/   a minimal flavor to copy into your flavors_dir
+Makefile                   assets, builds, tests (run go via `go -C src`)
+vz.entitlements            the virtualization entitlement for codesign (macOS)
+```
+
+```sh
+make vmexec       # bin/vmexec: boots a VM and runs one command as root (debugging, guest tests)
+make test         # unit tests for every package, on macOS or Linux (no VM needed)
+make test-guest   # agentd's Linux-only tests, inside a real VM via vmexec
+make bench        # VM start / exec latency and memory (vmbench; macOS only)
+```
+
+Every package has unit tests. Code that needs a real VM or the vz entitlement is kept thin and
+checked end to end instead.
+
+## Performance
+
+Measured with `make bench` on an Apple Silicon Mac (bare initrd, 2 vCPU / 512 MiB per VM):
+
+| Scenario | Start → agent ready, p50 / p95 | exec round trip, p50 | Host memory per VM |
+|---|---|---|---|
+| 1 VM | 120 ms / 131 ms | 0.17 ms | 127 MiB |
+| 10 VMs in parallel | 307 ms / 391 ms | 0.41 ms | 123 MiB |
+| 20 VMs in parallel | 620 ms / 752 ms | 0.42 ms | 123 MiB |
+
+A full `run` into a ready agent takes a few seconds more: cloning the image, mounting shares,
+starting the gate and Docker, and the agent's own start.
+
+Linux hasn't been measured yet: `vmbench` is built for macOS only.
+
+## Limitations and known gaps
+
+- **macOS on Apple Silicon, and Linux on x86_64.** No arm64 Linux, and WSL2 isn't tried yet.
+- **Checked end to end on** a Mac (Apple Silicon), Arch Linux (btrfs, KVM), Ubuntu 24.04 and
+  Fedora 44 (both in a VM with nested KVM; Fedora with SELinux enforcing and nothing changed for
+  it): the image build of the example flavor, `run` with the shared folders,
+  the egress rules, `exec`, `ps`, `down` and `prune`, and Claude Code's login and use as an agent.
+  On Fedora, published ports (`run -p`) were checked too. Ubuntu and Fedora haven't been tried on
+  hardware.
+- **Differences on Linux:**
+  - Image builds reach the network only through the proxy, so only proxy-aware tools work during
+    `RUN` (see [Flavors and images](#flavors-and-images)).
+  - Linear and Anthropic keys come from environment variables only.
+  - Cloud Hypervisor isn't jailed beyond its own seccomp filters (see the security model).
+  - `virtiofsd` needs unprivileged user namespaces. Where they're restricted (Ubuntu 24.04 and
+    later) it fails to start; the error carries its message and a hint, and
+    [Ubuntu and AppArmor](#ubuntu-and-apparmor) has the fix.
+  - If `virtiofsd` dies while a sandbox runs, the share starts returning I/O errors. isolagent
+    prints a line naming the share and how `virtiofsd` ended, but doesn't restart it: stop the
+    sandbox and start it again.
+  - `vmbench` and `make bench` are macOS only.
+- Verified end to end on macOS on 2026-10-12, not yet on Linux: Claude Code and opencode on
+  Vertex AI, AWS role assumption by alias and id, the Linear MCP server with the injected key (from
+  opencode), and tunnels to listeners on the host's localhost (an SSM port forward is one such listener; isolagent doesn't
+  see the difference).
+- Bedrock, verified on macOS on 2026-10-13 and 2026-10-14: Claude Code in API-key mode (the key
+  injected on the host, a placeholder in the VM, no traffic to Anthropic), and role mode with the
+  `[aws]` read-only role for both agents (Claude Code on an Anthropic inference profile, opencode on
+  `us.openai.gpt-6.1-sol`, since opencode's provider takes any Converse model). Note that Anthropic
+  models need the account's AWS Marketplace agreement, created on first use by an identity that may
+  `aws-marketplace:Subscribe`, e.g. one message in the console playground as an admin; until then the
+  role's calls fail with "Model access is denied".
+- Decrypted credential connections speak HTTP/1.1 only, and a token rotated during a run is picked
+  up at the next start.
+- No container resource limits, and pulled container images are re-pulled after each restart.
+- Published ports can't be removed one at a time; they last until the sandbox stops.
+- Image assets are pinned by version but not yet by checksum.
+- Editors over SSH (Cursor, VS Code Remote-SSH) are a sketch, not a tested path: see
+  [Editors over SSH](#editors-over-ssh-cursor-vs-code-experimental-not-yet-tested).
+
+## Maintainer and license
+
+isolagent is maintained by Kipinä Software. Core maintainer: Erkka Korpi (erkka.korpi@kipina.fi).
+
+Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Kipinä Software.

@@ -1,0 +1,26 @@
+# Flavor settings: what every sandbox of this flavor gets, on any host. Every key is optional;
+# an unknown key is an error. The allow list is the egress policy: everything else is denied
+# and logged. Edits apply to the next request, no restart.
+
+allow = [
+    # Claude Code: API, login, updates
+    ".anthropic.com",
+    ".claude.ai",
+    ".claude.com",
+
+    # Vertex AI instead of the login: uncomment with [vertex] in config.toml
+    # "aiplatform.googleapis.com",
+
+    # GitHub: git, gh, raw files
+    ".github.com",
+    ".githubusercontent.com",
+
+    # Add what the Dockerfile's tools reach, e.g.:
+    # "pypi.org", "files.pythonhosted.org",       # pip, uv
+    # "registry.npmjs.org",                       # npm
+    # ".docker.io", ".docker.com",                # Docker Hub, with rootless Docker in the image
+    # "!gist.github.com",                         # a deny: wins over any allow
+]
+
+# tunnel_ports = [5432]      # host localhost ports, on top of config.toml's, reachable as proxy:<port>
+# setup = ["npm ci"]         # run in /work as the agent user before the agent starts, in order

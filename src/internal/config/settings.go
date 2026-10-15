@@ -1,0 +1,72 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/BurntSushi/toml"
+)
+
+// isolagent reads a settings file at two levels, with the same keys. In a
+// flavor directory FlavorFile holds what every sandbox of that flavor gets:
+// the egress rules, extra Mac ports, setup commands. It's visible, since it's
+// the file you edit. In a project directory ProjectFile adds to that
+// project's sandbox; a dotfile, like other per-repository tool settings.
+const (
+	FlavorFile  = "isolagent.toml"
+	ProjectFile = ".isolagent.toml"
+)
+
+// Settings is the content of a settings file. A flavor's file is yours, and
+// the gate re-reads its allow list while sandboxes run. A project's file is
+// read once, on the Mac, when the sandbox starts, and only after you approve
+// it: the agent can write the project directory, so an edit from inside
+// takes effect only on the next start, and only if you say yes.
+type Settings struct {
+	Allow       []string `toml:"allow"`        // egress rules: example.com, .example.com (and subdomains), !host (deny)
+	TunnelPorts []int    `toml:"tunnel_ports"` // Mac ports the sandbox may reach, on top of the config's
+	Setup       []string `toml:"setup"`        // shell commands run as the image user in /work before the agent
+	// Raw is the file as read, which is what the user approves.
+	Raw []byte `toml:"-"`
+}
+
+// LoadSettings reads the settings file at path. No file means nil and no error.
+func LoadSettings(path string) (*Settings, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseSettings(path, raw)
+}
+
+// AllowRules reads only the allow list of the settings file at path, for the
+// egress gate, which re-reads a flavor's file when it changes. Unlike
+// LoadSettings, a missing file is an error (fs.ErrNotExist).
+func AllowRules(path string) ([]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	s, err := parseSettings(path, raw)
+	if err != nil {
+		return nil, err
+	}
+	return s.Allow, nil
+}
+
+func parseSettings(path string, raw []byte) (*Settings, error) {
+	s := &Settings{Raw: raw}
+	md, err := toml.Decode(string(raw), s)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts)); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return s, nil
+}
