@@ -30,7 +30,16 @@ type Flavor struct {
 	Resume    string     // the flag that resumes a session by id (run -s <id>)
 	HostFiles []HostFile // pushed in at start, when they exist on the Mac
 	Env       []string   // the flavor's own env for the agent
+	// DB is the agent's SQLite database, when it keeps its state in one: its
+	// file name in StateDir, and the env var that moves it. Two sandboxes
+	// can't write one SQLite file through two virtio-fs mounts (WAL mode
+	// coordinates writers through a shared memory map, which VMs don't
+	// share), so each sandbox gets its own under StateDir/instances/<name>/.
+	DB *DB
 }
+
+// DB names an agent's database file and the env var that relocates it.
+type DB struct{ File, Env string }
 
 // HostFile maps a Mac file to its guest path.
 type HostFile struct{ Host, Guest string }
@@ -195,6 +204,8 @@ func opencode(name, dir string, c *config.Config) Flavor {
 		Agent:     []string{"opencode"},
 		Continue:  []string{"-c"},
 		Resume:    "-s",
+		// opencode keeps sessions, and logins made with /connect, in one SQLite file.
+		DB: &DB{File: "opencode.db", Env: "OPENCODE_DB"},
 		// The image's entrypoint is expected to build opencode's AGENTS.md from CLAUDE.md.
 		HostFiles: []HostFile{
 			{filepath.Join(c.HostClaudeDir, "CLAUDE.md"), "/home/opencode/.host-claude/CLAUDE.md"},

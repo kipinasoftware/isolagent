@@ -171,6 +171,72 @@ func TestPlanRealGitWorktree(t *testing.T) {
 	}
 }
 
+// opencodeFlavor is opencode-sandbox, whose state is one SQLite database.
+func (f fixture) opencodeFlavor(t *testing.T) flavor.Flavor {
+	t.Helper()
+	fl, err := flavor.Get("opencode-sandbox", &config.Config{FlavorsDir: f.home, HostClaudeDir: filepath.Join(f.home, ".claude"), P10kFile: filepath.Join(f.home, ".p10k.zsh")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fl
+}
+
+func TestPlanInstanceDB(t *testing.T) {
+	f := newFixture(t)
+	project := filepath.Join(f.home, "git/my.project")
+	os.MkdirAll(project, 0o755)
+	state := filepath.Join(f.stateRoot, "opencode-sandbox")
+	db := filepath.Join(state, "instances/opencode-sandbox-my-project/opencode.db")
+
+	// A first sandbox, with no earlier database: the agent creates its own.
+	p, err := NewPlan(project, f.home, f.stateRoot, f.opencodeFlavor(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"OPENCODE_DB=/home/opencode/.local/share/opencode/instances/opencode-sandbox-my-project/opencode.db"}; fmt.Sprint(p.Env) != fmt.Sprint(want) {
+		t.Errorf("env %q, want %q", p.Env, want)
+	}
+	if fi, err := os.Stat(filepath.Dir(db)); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Errorf("instance folder: %v, %v", fi, err)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Errorf("database created without anything to copy: %v", err)
+	}
+	if len(p.Shares) != 2 || p.Shares[1] != (Share{Tag: "state", Host: state, Guest: "/home/opencode/.local/share/opencode"}) {
+		t.Errorf("shares: %s", shares(p))
+	}
+
+	// A flavor-wide database from before: copied, with its WAL, once.
+	write(t, filepath.Join(state, "opencode.db"), "shared db")
+	write(t, filepath.Join(state, "opencode.db-wal"), "shared wal")
+	if _, err := NewPlan(project, f.home, f.stateRoot, f.opencodeFlavor(t)); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{db: "shared db", db + "-wal": "shared wal"} {
+		if got, err := os.ReadFile(file); err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v; want %q", file, got, err, want)
+		}
+	}
+	if fi, _ := os.Stat(db); fi.Mode().Perm() != 0o600 {
+		t.Errorf("database mode %v", fi.Mode())
+	}
+	write(t, filepath.Join(state, "opencode.db"), "changed later")
+	if _, err := NewPlan(project, f.home, f.stateRoot, f.opencodeFlavor(t)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(db); string(got) != "shared db" {
+		t.Errorf("existing database overwritten: %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(db), "*.*.*")); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+
+	// Claude Code's state is plain files: nothing per sandbox.
+	if p := f.plan(t, project); len(p.Env) != 0 {
+		t.Errorf("claude env %q", p.Env)
+	}
+}
+
 func TestPlanRejects(t *testing.T) {
 	f := newFixture(t)
 	file := filepath.Join(f.home, "a-file")

@@ -132,6 +132,12 @@ func TestOpencode(t *testing.T) {
 	if !slices.Equal(f.HostFiles, want) || len(f.Env) != 0 {
 		t.Errorf("host files %v env %q", f.HostFiles, f.Env)
 	}
+	if f.DB == nil || *f.DB != (DB{File: "opencode.db", Env: "OPENCODE_DB"}) {
+		t.Errorf("db %+v; want opencode.db moved with OPENCODE_DB", f.DB)
+	}
+	if c, _ := Get("claude-sandbox", cfg(nil)); c.DB != nil {
+		t.Errorf("claude has a db %+v; its state is plain files", c.DB)
+	}
 	f, _ = Get("opencode-sandbox", cfg(&config.Vertex{ProjectID: "p", Region: "europe-west1"}))
 	wantEnv := []string{"GOOGLE_CLOUD_PROJECT=p", "GOOGLE_VERTEX_PROJECT=p", "ANTHROPIC_VERTEX_PROJECT_ID=p", "GOOGLE_VERTEX_LOCATION=europe-west1", "VERTEX_LOCATION=europe-west1"}
 	if !slices.Equal(f.Env, wantEnv) {

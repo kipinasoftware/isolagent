@@ -646,7 +646,9 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 - Everything else follows the full name: the image (`images/claude-python.ext4`), the agent state
   on the host (`state/claude-python/`), and instance names (`claude-python-my-project`). So each
   flavor has its own login (`/login` once per flavor) and session history, and
-  `clean --flavor claude-python` removes only that flavor.
+  `clean --flavor claude-python` removes only that flavor. opencode's history is one SQLite file,
+  which two running VMs can't share, so there each sandbox gets its own (see
+  [Files on the host](#files-on-the-host)).
 - Pick one with `--flavor`: `isolagent run --flavor claude-python`. Commands that look up a running
   sandbox (`exec`, `down`, `allow`, `ports`, `egress-log`) search every flavor in `flavors_dir`
   when `--flavor` is left out.
@@ -674,7 +676,7 @@ What isolagent expects from a flavor's image; [Getting started](#getting-started
 |---|---|---|
 | `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` |
 | Agent on `PATH` | `claude` | `opencode` |
-| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode` |
+| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it |
 | `zsh` installed | yes (`exec` and `--shell` run it) | yes |
 
 - **`ENTRYPOINT` must end in `exec "$@"`.** `run` passes the agent command (`claude --continue`,
@@ -702,6 +704,7 @@ from `~/.config/isolagent/` on both.
 |---|---|
 | `~/.config/isolagent/config.toml` | Configuration |
 | `<data>/state/<flavor>/` | Agent state shared into sandboxes (login, sessions, history) |
+| `<data>/state/<flavor>/instances/<name>/opencode.db` | opencode flavors: each sandbox's own database (sessions, and logins made with `/connect`). SQLite can't be written by two VMs at once, so it isn't shared; a first start copies the flavor's older `opencode.db`, if there is one |
 | `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved` |
 | `<data>/ca/` | The credential CA (`ca-key.pem` is 0600) |
 | `/tmp/isolagent-<uid>/` | Control sockets of running sandboxes (short paths: macOS limits socket paths to 104 bytes) |

@@ -195,6 +195,18 @@ shows which endpoints it reaches.
 In `~/Library/Application Support/isolagent/state/<flavor>/`, shared into every sandbox of that
 flavor. `/login` once per flavor. `isolagent clean --flavor <name>` deletes it with the image.
 
+**Why does opencode show "Unexpected server error", or why is its history per project?**
+opencode keeps its sessions (and any login made with `/connect`) in one SQLite database, in
+write-ahead-log mode. SQLite coordinates WAL writers through a shared memory map, which two VMs
+writing the same file over two virtio-fs mounts don't have: with two opencode sandboxes open at
+once the file went "malformed", and every message failed with that server error. So isolagent
+gives each opencode sandbox its own database, `instances/<name>/opencode.db` in the flavor's state
+folder, through `OPENCODE_DB`. A sandbox's first start copies the flavor's older `opencode.db`, if
+there is one, so earlier sessions carry over; after that, history and `/connect` logins are per
+project. Keys isolagent supplies from the host (Anthropic, Vertex, Bedrock) are unaffected.
+If a database from before this change is already malformed, `sqlite3 opencode.db .recover`
+rebuilds what it can into a new file; the log is `state/<flavor>/log/opencode.log`.
+
 ## Security
 
 **What does the agent still get to do?**

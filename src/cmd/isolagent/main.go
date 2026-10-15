@@ -475,6 +475,7 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 		gw.proxy.CA, gw.proxy.Inject = ca, inj // before the agent starts: no traffic yet
 	}
 	agentEnvs := append(agentEnv(env.cfg, plan.Flavor, c, !inj.Empty()), timezoneEnv()...)
+	agentEnvs = append(agentEnvs, plan.Env...) // this sandbox's own database, if the agent has one
 	// Rootless Docker, in images that have it; the agent works without it.
 	pr.Step("starting Docker")
 	if resp, err := m.Call("docker"); err != nil {
