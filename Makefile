@@ -102,6 +102,9 @@ BINDIR ?= $(HOME)/.local/bin
 install: isolagent
 	mkdir -p $(BINDIR)
 	ln -sfn $(CURDIR)/bin/isolagent $(BINDIR)/isolagent
+	@case ":$$PATH:" in *":$(BINDIR):"*) ;; *) \
+		echo "note: $(BINDIR) isn't on your PATH yet: run 'source ~/.profile' or log in again (Ubuntu and Debian add ~/.local/bin only if it existed at login), or add it to PATH yourself";; \
+	esac
 
 # Removes the link only if it points into this repo.
 uninstall:
