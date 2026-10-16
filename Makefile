@@ -1,5 +1,5 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
-.PHONY: all assets agentd initrd vmbench isolagent install uninstall vmexec bench test test-guest clean
+.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench test test-guest clean
 
 # The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
 # UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
@@ -26,9 +26,30 @@ INITRD_INPUTS = -rootfs $(CURDIR)/assets/$(ALPINE_ROOTFS) $(APK_FILES:%=-rootfs 
 
 # vmbench (Virtualization.framework) is Mac-only; on Linux isolagent isn't signed.
 ifeq ($(UNAME_S),Linux)
-all: isolagent initrd
+all: deps isolagent initrd
 else
 all: vmbench isolagent initrd
+endif
+
+# Linux host dependencies: Cloud Hypervisor (a static release binary, saved in
+# BINDIR as cloud-hypervisor; not packaged by most distributions) and virtiofsd
+# (from the distribution's package manager). Both are skipped when present.
+# Defined for every OS so `make deps` says why it does nothing on a Mac.
+CLOUD_HYPERVISOR_VERSION = v54.0
+CLOUD_HYPERVISOR_URL = https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/$(CLOUD_HYPERVISOR_VERSION)/cloud-hypervisor-static
+
+deps:
+ifeq ($(UNAME_S),Linux)
+	@if command -v cloud-hypervisor >/dev/null 2>&1 || command -v cloud-hypervisor-static >/dev/null 2>&1 || [ -n "$$ISOLAGENT_CLOUD_HYPERVISOR" ] || [ -x $(BINDIR)/cloud-hypervisor ]; then \
+		echo "cloud-hypervisor: already installed"; \
+	else \
+		echo "cloud-hypervisor: downloading $(CLOUD_HYPERVISOR_VERSION) to $(BINDIR)"; \
+		mkdir -p $(BINDIR) && curl -fsSL -o $(BINDIR)/cloud-hypervisor.tmp $(CLOUD_HYPERVISOR_URL) \
+			&& chmod +x $(BINDIR)/cloud-hypervisor.tmp && mv $(BINDIR)/cloud-hypervisor.tmp $(BINDIR)/cloud-hypervisor; \
+	fi
+	@./scripts/install-virtiofsd.sh
+else
+	@echo "deps: nothing to install on $(UNAME_S)"
 endif
 
 # Guest kernel: the arm64 Image (macOS) or amd64 vmlinux (Linux) from the Kata

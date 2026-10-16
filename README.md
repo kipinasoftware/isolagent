@@ -126,7 +126,7 @@ each fix, were checked on Ubuntu 24.04.5.
 git clone git@github.com:kipinasoftware/isolagent.git ~/git/isolagent
 cd ~/git/isolagent
 make assets      # one-time downloads: the guest kernel (arm64 on macOS, x86_64 on Linux), Alpine minirootfs + a few pinned apks
-make all         # bin/isolagent (codesigned on the Mac), bin/agentd, the builder initrd, bin/vmbench (Mac only)
+make all         # on Linux, first `make deps` (Cloud Hypervisor into BINDIR, virtiofsd via your package manager); then bin/isolagent (codesigned on the Mac), bin/agentd, the builder initrd, bin/vmbench (Mac only)
 make install     # a symlink in ~/.local/bin (BINDIR=... to change); make uninstall removes it
 ```
 
