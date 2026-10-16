@@ -36,7 +36,7 @@ func TestCloneImageMissing(t *testing.T) {
 	if err == nil {
 		t.Fatal("cloned an image that doesn't exist")
 	}
-	if !strings.Contains(err.Error(), "isolagent image build") {
+	if !strings.Contains(err.Error(), "isolagent build") {
 		t.Errorf("error doesn't say how to build the image: %v", err)
 	}
 }

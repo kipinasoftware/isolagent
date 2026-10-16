@@ -8,7 +8,7 @@
 //	isolagent ports [dir|name] [-p mac:guest]...  publish sandbox ports on the Mac's 127.0.0.1, and list them
 //	isolagent shell [-image file [dir]] an interactive shell in a fresh VM, thrown away on exit;
 //	                                   with an image, dir (default: here) is shared as /work
-//	isolagent image build <flavor-dir>  build a flavor's Dockerfile into an image, without Docker
+//	isolagent build <flavor-dir>        build a flavor's Dockerfile into an image, without Docker
 //	isolagent egress-log [-summary] [dir] follow a sandbox's egress log, or summarize it
 package main
 
@@ -52,8 +52,8 @@ func main() {
 		os.Exit(shell(os.Args[2:]))
 	case len(os.Args) >= 2 && os.Args[1] == "run":
 		os.Exit(run(os.Args[2:]))
-	case len(os.Args) >= 3 && os.Args[1] == "image" && os.Args[2] == "build":
-		os.Exit(imageBuild(os.Args[3:]))
+	case len(os.Args) >= 2 && os.Args[1] == "build":
+		os.Exit(imageBuild(os.Args[2:]))
 	case len(os.Args) >= 2 && os.Args[1] == "egress-log":
 		os.Exit(egressLog(os.Args[2:]))
 	case len(os.Args) >= 2:
@@ -74,7 +74,7 @@ func shell(args []string) int {
 	if !ok {
 		return 1
 	}
-	image := fs.String("image", "", "boot this built image (from isolagent image build) instead of the bare initrd")
+	image := fs.String("image", "", "boot this built image (from isolagent build) instead of the bare initrd")
 	_ = fs.Parse(args)
 	o.image, o.dirArgs = *image, fs.Args()
 	return sandbox(o, env)

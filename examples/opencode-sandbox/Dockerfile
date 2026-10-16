@@ -1,6 +1,6 @@
 # A minimal opencode-sandbox flavor: opencode, git and zsh on Debian.
 # Copy this directory into your flavors_dir and extend it.
-# Build: isolagent image build <flavors_dir>/opencode-sandbox
+# Build: isolagent build <flavors_dir>/opencode-sandbox
 
 FROM debian:bookworm-slim
 

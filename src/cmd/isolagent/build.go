@@ -15,9 +15,9 @@ import (
 )
 
 // imageBuild builds a flavor directory's Dockerfile into an ext4 image:
-// isolagent image build [flags] <flavor-dir>
+// isolagent build [flags] <flavor-dir>
 func imageBuild(args []string) int {
-	fs := flag.NewFlagSet("image build", flag.ExitOnError)
+	fs := flag.NewFlagSet("build", flag.ExitOnError)
 	setUsage(fs)
 	root := repoRoot()
 	out := fs.String("o", "", "output image (default <repo>/images/<flavor-dir name>.ext4)")
@@ -29,7 +29,7 @@ func imageBuild(args []string) int {
 	diskGiB := fs.Int64("disk", 8, "image disk size in GiB (sparse)")
 	_ = fs.Parse(args)
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: isolagent image build [flags] <flavor-dir>")
+		fmt.Fprintln(os.Stderr, "usage: isolagent build [flags] <flavor-dir>")
 		return 2
 	}
 

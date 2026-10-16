@@ -175,7 +175,7 @@ is explained in the file and in [Configuration](#configuration-which-file-holds-
 ### 5. Build the image
 
 ```sh
-isolagent image build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> images/claude-sandbox.ext4
+isolagent build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> images/claude-sandbox.ext4
 ```
 
 Rebuild after changing the Dockerfile, or after pulling a new isolagent (agentd lives in the image).
@@ -219,7 +219,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent allow [dir\|name] <host>` | Let one running sandbox reach `host` (or `.domain`) until it stops, without touching the shared rules. |
 | `isolagent ports [dir\|name] [-p host:guest]...` | Publish sandbox ports on the host's `127.0.0.1`; with no `-p`, list them. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
-| `isolagent image build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
+| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
 | `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). |
@@ -641,7 +641,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 | `claude` | Claude Code (`-c` → `--continue`, `-s` → `--resume`) | `claude` | `~/.claude-data` |
 | `opencode` | opencode (`-c`, `-s`) | `opencode` | `~/.local/share/opencode` |
 
-- Names use lowercase letters, digits and single dashes. `image build` rejects any other name
+- Names use lowercase letters, digits and single dashes. `build` rejects any other name
   before it starts.
 - Everything else follows the full name: the image (`images/claude-python.ext4`), the agent state
   on the host (`state/claude-python/`), and instance names (`claude-python-my-project`). So each
@@ -660,7 +660,7 @@ The builder supports this Dockerfile subset:
 - variable expansion as Docker does it.
 
 Unsupported instructions are rejected before any VM boots. Images are built for `linux/arm64` on macOS and `linux/amd64` on Linux.
-`image build` needs network access from the builder VM, which runtime sandboxes never get. On the
+`build` needs network access from the builder VM, which runtime sandboxes never get. On the
 Mac that is NAT. On Linux there is no network card (that would need root): `RUN` steps reach the
 network through an HTTP proxy over vsock, with `HTTP_PROXY`/`HTTPS_PROXY` set, so only
 proxy-aware tools (apt, apk, curl, pip, npm, git over HTTPS, ...) get out; raw TCP, SSH and DNS

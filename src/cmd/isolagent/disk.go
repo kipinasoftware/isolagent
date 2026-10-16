@@ -18,7 +18,7 @@ import (
 func cloneImage(image string) (string, error) {
 	if _, err := os.Stat(image); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("image %s doesn't exist: it is built, not shipped; build it with `isolagent image build <flavor-dir>` (the flavor's directory under flavors_dir), and again after pulling a new isolagent", image)
+			return "", fmt.Errorf("image %s doesn't exist: it is built, not shipped; build it with `isolagent build <flavor-dir>` (the flavor's directory under flavors_dir), and again after pulling a new isolagent", image)
 		}
 		return "", err
 	}

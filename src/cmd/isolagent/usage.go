@@ -12,22 +12,22 @@ import (
 // dashes: Go's flag package accepts one or two, and two is what people
 // expect to type; single-letter flags keep one.
 var synopses = map[string]string{
-	"init":        "isolagent init [--flavors-dir dir] | init --project [dir]",
-	"run":         "isolagent run [--flavor name] [-c | -s id] [--shell] [-p host:guest]... [dir]",
-	"exec":        "isolagent exec [--flavor name] [dir|name]",
-	"ps":          "isolagent ps",
-	"down":        "isolagent down [--flavor name] [dir|name]",
-	"allow":       "isolagent allow [--flavor name] [dir|name] <host>",
-	"ports":       "isolagent ports [--flavor name] [dir|name] [-p host:guest]...",
-	"egress-log":  "isolagent egress-log [--summary] [--flavor name] [dir|name]",
-	"image build": "isolagent image build [--disk GiB] [-o file] <flavor-dir>",
-	"shell":       "isolagent shell [--image file [dir]]",
-	"prune":       "isolagent prune",
-	"clean":       "isolagent clean [-y] [--flavor name]",
+	"init":       "isolagent init [--flavors-dir dir] | init --project [dir]",
+	"run":        "isolagent run [--flavor name] [-c | -s id] [--shell] [-p host:guest]... [dir]",
+	"exec":       "isolagent exec [--flavor name] [dir|name]",
+	"ps":         "isolagent ps",
+	"down":       "isolagent down [--flavor name] [dir|name]",
+	"allow":      "isolagent allow [--flavor name] [dir|name] <host>",
+	"ports":      "isolagent ports [--flavor name] [dir|name] [-p host:guest]...",
+	"egress-log": "isolagent egress-log [--summary] [--flavor name] [dir|name]",
+	"build":      "isolagent build [--disk GiB] [-o file] <flavor-dir>",
+	"shell":      "isolagent shell [--image file [dir]]",
+	"prune":      "isolagent prune",
+	"clean":      "isolagent clean [-y] [--flavor name]",
 }
 
 // commandOrder is how the top-level usage lists the commands.
-var commandOrder = []string{"init", "run", "exec", "ps", "down", "allow", "ports", "egress-log", "image build", "shell", "prune", "clean"}
+var commandOrder = []string{"init", "run", "exec", "ps", "down", "allow", "ports", "egress-log", "build", "shell", "prune", "clean"}
 
 // setUsage makes fs print its help in the form used here: the command's
 // synopsis, then one line per flag, long names with two dashes.
@@ -81,18 +81,18 @@ func topUsage(w io.Writer) {
 		width = max(width, len(synopses[c]))
 	}
 	descriptions := map[string]string{
-		"init":        "write config.toml and the example flavors (or a project's .isolagent.toml); never overwrites",
-		"run":         "start the flavor's agent in a sandbox for dir (default: here), or join the running one",
-		"exec":        "a second terminal (zsh) in a running sandbox",
-		"ps":          "list running sandboxes",
-		"down":        "stop a sandbox",
-		"allow":       "let one running sandbox reach host (or .domain) until it stops",
-		"ports":       "publish sandbox ports on the host's 127.0.0.1; with no -p, list them",
-		"egress-log":  "follow a sandbox's egress log, or summarize it",
-		"image build": "build a flavor's Dockerfile into images/<flavor>.ext4, without Docker",
-		"shell":       "an interactive shell in a throwaway VM",
-		"prune":       "remove what crashed supervisors left behind",
-		"clean":       "delete a flavor's image and agent state, including the agent login",
+		"init":       "write config.toml and the example flavors (or a project's .isolagent.toml); never overwrites",
+		"run":        "start the flavor's agent in a sandbox for dir (default: here), or join the running one",
+		"exec":       "a second terminal (zsh) in a running sandbox",
+		"ps":         "list running sandboxes",
+		"down":       "stop a sandbox",
+		"allow":      "let one running sandbox reach host (or .domain) until it stops",
+		"ports":      "publish sandbox ports on the host's 127.0.0.1; with no -p, list them",
+		"egress-log": "follow a sandbox's egress log, or summarize it",
+		"build":      "build a flavor's Dockerfile into images/<flavor>.ext4, without Docker",
+		"shell":      "an interactive shell in a throwaway VM",
+		"prune":      "remove what crashed supervisors left behind",
+		"clean":      "delete a flavor's image and agent state, including the agent login",
 	}
 	for _, c := range commandOrder {
 		fmt.Fprintf(w, "  %-*s  %s\n", width, synopses[c], descriptions[c])

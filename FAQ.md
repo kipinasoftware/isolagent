@@ -50,8 +50,8 @@ nothing else needs Docker. Docker Desktop can be uninstalled.
 
 **When do I need to rebuild what?**
 `make isolagent` after changes to the CLI or `internal/` (except `proto/`). `make all` plus
-`isolagent image build` after changes to `guest/agentd/` or `internal/proto/`, because agentd lives
-inside every image. `isolagent image build <flavor>` after any Dockerfile change. `make assets`
+`isolagent build` after changes to `guest/agentd/` or `internal/proto/`, because agentd lives
+inside every image. `isolagent build <flavor>` after any Dockerfile change. `make assets`
 only when the pinned kernel or Alpine versions change. Allow-list edits need nothing: they're
 live-reloaded.
 
@@ -72,7 +72,7 @@ boots your image with `init=/sbin/agentd`; Debian's systemd isn't used.
 **How do I add a tool like OpenTofu to a flavor?**
 A pinned `RUN` in the Dockerfile (GitHub release or apt repo) into a root-owned path, the tool's
 registry hosts in the flavor's `allow`, deny rules for its dangerous subcommands in the policy
-files if it can mutate anything, then `isolagent image build`. The README's "Writing a flavor" has
+files if it can mutate anything, then `isolagent build`. The README's "Writing a flavor" has
 the image contract.
 
 ## Credentials
