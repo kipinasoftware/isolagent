@@ -4,9 +4,40 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
+
+	"golang.org/x/term"
 )
+
+// Help colors: headings bold, command and flag names cyan, the rest plain.
+const (
+	bold = "\033[1m"
+	cyan = "\033[36m"
+)
+
+// useColor reports whether help written to w should be colored: w is a
+// terminal, NO_COLOR isn't set (no-color.org) and the terminal isn't dumb.
+func useColor(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+}
+
+// paint wraps s in a color, or leaves it alone when color is off. Padding is
+// added by the callers around the painted text, since escape codes would
+// throw off %-*s.
+func paint(on bool, color, s string) string {
+	if !on {
+		return s
+	}
+	return color + s + reset
+}
+
+// pad is s followed by spaces up to width, measured on the plain text.
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", max(0, width-len(s)))
+}
 
 // synopses is each command's usage line. Long flags are written with two
 // dashes: Go's flag package accepts one or two, and two is what people
@@ -26,25 +57,63 @@ var synopses = map[string]string{
 	"clean":      "isolagent clean [-y] [--flavor name]",
 }
 
-// commandOrder is how the top-level usage lists the commands.
-var commandOrder = []string{"init", "run", "exec", "ps", "down", "allow", "ports", "egress-log", "build", "shell", "prune", "clean"}
+// descriptions is one line per command, for the top-level list and the
+// top of each command's own help.
+var descriptions = map[string]string{
+	"init":       "write config.toml and the example flavors (or a project's .isolagent.toml); never overwrites",
+	"run":        "start the flavor's agent in a sandbox for dir (default: here), or join the running one",
+	"exec":       "a second terminal (zsh) in a running sandbox",
+	"ps":         "list running sandboxes",
+	"down":       "stop a sandbox",
+	"allow":      "let one running sandbox reach host (or .domain) until it stops",
+	"ports":      "publish sandbox ports on the host's 127.0.0.1; with no -p, list them",
+	"egress-log": "follow a sandbox's egress log, or summarize it",
+	"build":      "build a flavor's Dockerfile into images/<flavor>.ext4, without Docker",
+	"shell":      "an interactive shell in a throwaway VM",
+	"prune":      "remove what crashed supervisors left behind",
+	"clean":      "delete a flavor's image and agent state, including the agent login",
+}
+
+// commandGroups is how the top-level usage lists the commands.
+var commandGroups = []struct {
+	title string
+	cmds  []string
+}{
+	{"Set up", []string{"init", "build"}},
+	{"Sandboxes", []string{"run", "exec", "ps", "down"}},
+	{"Network", []string{"allow", "ports", "egress-log"}},
+	{"Maintenance", []string{"shell", "prune", "clean"}},
+}
+
+// commandOrder is every command in commandGroups, in listing order.
+var commandOrder = func() []string {
+	var all []string
+	for _, g := range commandGroups {
+		all = append(all, g.cmds...)
+	}
+	return all
+}()
 
 // setUsage makes fs print its help in the form used here: the command's
 // synopsis, then one line per flag, long names with two dashes.
 func setUsage(fs *flag.FlagSet) {
 	fs.Usage = func() {
 		w := fs.Output()
+		on := useColor(w)
 		if s, ok := synopses[fs.Name()]; ok {
-			fmt.Fprintln(w, "usage:", s)
+			fmt.Fprintln(w, paint(on, bold, "usage:"), s)
+			if d, ok := descriptions[fs.Name()]; ok {
+				fmt.Fprintf(w, "\n%s\n", d)
+			}
 		} else {
 			fmt.Fprintln(w, "usage: isolagent", fs.Name())
 		}
-		printFlags(w, fs)
+		printFlags(w, fs, on)
 	}
 }
 
 // printFlags lists fs's flags: name, value placeholder, description, default.
-func printFlags(w io.Writer, fs *flag.FlagSet) {
+func printFlags(w io.Writer, fs *flag.FlagSet, on bool) {
 	var lines [][2]string
 	fs.VisitAll(func(f *flag.Flag) {
 		name := "--" + f.Name
@@ -67,37 +136,30 @@ func printFlags(w io.Writer, fs *flag.FlagSet) {
 	for _, l := range lines {
 		width = max(width, len(l[0]))
 	}
-	fmt.Fprintln(w, "flags:")
+	fmt.Fprintln(w, "\n"+paint(on, bold, "flags:"))
 	for _, l := range lines {
-		fmt.Fprintf(w, "  %-*s  %s\n", width, l[0], l[1])
+		fmt.Fprintf(w, "  %s  %s\n", paint(on, cyan, pad(l[0], width)), l[1])
 	}
 }
 
-// topUsage is what isolagent prints with no command, or for help, -h, --help.
+// topUsage is what isolagent prints with no command, or for help, -h, --help:
+// the commands by group with a one-line description each; flags are per command.
 func topUsage(w io.Writer) {
-	fmt.Fprintln(w, "isolagent runs coding agents in isolated microVMs. Commands:")
+	fmt.Fprintln(w, "isolagent runs coding agents in isolated microVMs.")
+	on := useColor(w)
+	fmt.Fprintln(w, "\n"+paint(on, bold, "usage:"), "isolagent <command> [flags]")
 	width := 0
 	for _, c := range commandOrder {
-		width = max(width, len(synopses[c]))
+		width = max(width, len(c))
 	}
-	descriptions := map[string]string{
-		"init":       "write config.toml and the example flavors (or a project's .isolagent.toml); never overwrites",
-		"run":        "start the flavor's agent in a sandbox for dir (default: here), or join the running one",
-		"exec":       "a second terminal (zsh) in a running sandbox",
-		"ps":         "list running sandboxes",
-		"down":       "stop a sandbox",
-		"allow":      "let one running sandbox reach host (or .domain) until it stops",
-		"ports":      "publish sandbox ports on the host's 127.0.0.1; with no -p, list them",
-		"egress-log": "follow a sandbox's egress log, or summarize it",
-		"build":      "build a flavor's Dockerfile into images/<flavor>.ext4, without Docker",
-		"shell":      "an interactive shell in a throwaway VM",
-		"prune":      "remove what crashed supervisors left behind",
-		"clean":      "delete a flavor's image and agent state, including the agent login",
+	for _, g := range commandGroups {
+		fmt.Fprintf(w, "\n%s\n", paint(on, bold, g.title+":"))
+		for _, c := range g.cmds {
+			fmt.Fprintf(w, "  %s  %s\n", paint(on, cyan, pad(c, width)), descriptions[c])
+		}
 	}
-	for _, c := range commandOrder {
-		fmt.Fprintf(w, "  %-*s  %s\n", width, synopses[c], descriptions[c])
-	}
-	fmt.Fprintln(w, "\n<command> -h shows the command's flags. Long flags take -- (one dash is accepted too).")
+	fmt.Fprintln(w, "\nRun 'isolagent <command> -h' for a command's usage and flags.")
+	fmt.Fprintln(w, "Long flags take -- (one dash is accepted too).")
 }
 
 // sortedNames is for tests: the commands the usage knows.
