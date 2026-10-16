@@ -99,6 +99,23 @@ func virtiofsdHint(stderr string) string {
 	return ""
 }
 
+// cloudHypervisorHint says what to do about a Cloud Hypervisor that couldn't
+// open KVM, from what it printed, or "" if it isn't a failure we know. The
+// common one is /dev/kvm being root:kvm 0660 (Ubuntu, Debian) with the user not
+// in the kvm group; Fedora and Arch grant the logged-in user access instead.
+func cloudHypervisorHint(stderr string) string {
+	if !strings.Contains(stderr, "CreateHypervisor") && !strings.Contains(stderr, "hypervisor interface") {
+		return ""
+	}
+	switch {
+	case strings.Contains(stderr, "Permission denied"):
+		return "cloud-hypervisor can't use KVM: your user needs access to /dev/kvm. Add yourself to the kvm group ('sudo usermod -aG kvm $USER'), then log in again"
+	case strings.Contains(stderr, "No such file"):
+		return "/dev/kvm doesn't exist: enable virtualization (VT-x or AMD-V) in the firmware, or nested virtualization if this is a VM, and load the kvm module"
+	}
+	return ""
+}
+
 // vsockCID is the guest's vsock address. Every VM has its own socket, so it
 // needn't differ between VMs.
 const vsockCID = 3

@@ -414,6 +414,17 @@ func TestStartFailsFastWhenVMMDies(t *testing.T) {
 	}
 }
 
+// Start puts the kvm hint in the error when Cloud Hypervisor can't open /dev/kvm.
+func TestStartExplainsKVMPermission(t *testing.T) {
+	fakeVMM(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("VM_FAKE_DIE", "Fatal error: CreateHypervisor(VmCreate(Permission denied (os error 13)))")
+	_, err := Start(Config{Kernel: "k", Initrd: "i", CPUs: 1, MemoryMiB: 64, ConsoleLog: "/x/console.log"})
+	if err == nil || !strings.Contains(err.Error(), "\nhint: ") || !strings.Contains(err.Error(), "kvm group") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestStartErrors(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Run("NAT", func(t *testing.T) {
@@ -622,6 +633,24 @@ func TestVirtiofsdHint(t *testing.T) {
 	}
 	if h := virtiofsdHint(stderrAppArmor); !strings.Contains(h, "Ubuntu and AppArmor") {
 		t.Errorf("hint %q doesn't point at the README section", h)
+	}
+}
+
+func TestCloudHypervisorHint(t *testing.T) {
+	const denied = "Fatal error: CreateHypervisor(VmCreate(Permission denied (os error 13)))\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Failed to open hypervisor interface (is hypervisor interface available?)"
+	tests := []struct{ name, stderr, want string }{
+		{"no access to /dev/kvm", denied, "kvm group"},
+		{"no /dev/kvm", "CreateHypervisor(VmCreate(No such file or directory (os error 2)))", "/dev/kvm doesn't exist"},
+		{"a different failure: no hint", "Error: failed to open kernel: Permission denied", ""},
+		{"nothing printed", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := cloudHypervisorHint(tt.stderr)
+			if (tt.want == "") != (got == "") || !strings.Contains(got, tt.want) {
+				t.Errorf("hint %q, want one containing %q", got, tt.want)
+			}
+		})
 	}
 }
 

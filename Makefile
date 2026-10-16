@@ -48,6 +48,9 @@ ifeq ($(UNAME_S),Linux)
 			&& chmod +x $(BINDIR)/cloud-hypervisor.tmp && mv $(BINDIR)/cloud-hypervisor.tmp $(BINDIR)/cloud-hypervisor; \
 	fi
 	@./scripts/install-virtiofsd.sh
+	@if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then \
+		echo "warning: no access to /dev/kvm: add yourself to the kvm group ('sudo usermod -aG kvm $$USER') and log in again"; \
+	fi
 else
 	@echo "deps: nothing to install on $(UNAME_S)"
 endif

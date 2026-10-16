@@ -128,6 +128,9 @@ func Start(cfg Config) (*Machine, error) {
 		select {
 		case <-m.ch.done:
 			err = m.ch.exited()
+			if hint := cloudHypervisorHint(m.ch.stderr.String()); hint != "" {
+				err = fmt.Errorf("%w\nhint: %s", err, hint)
+			}
 		default:
 		}
 		return fail(fmt.Errorf("%w; see %s", err, cfg.ConsoleLog))
