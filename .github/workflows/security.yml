@@ -1,0 +1,21 @@
+name: security
+
+# Static analysis on every push and pull request. gosec fails on high-severity
+# findings; G104 (unchecked Close/Remove errors) and G304 (file path from a
+# variable) are excluded because they're noise for a CLI that opens the user's
+# own files. Triaged false positives carry a '#nosec <rule> -- reason' comment.
+# govulncheck fails when the code calls a vulnerable function.
+on:
+  push:
+  pull_request:
+
+jobs:
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - run: make sast

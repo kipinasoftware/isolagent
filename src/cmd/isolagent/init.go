@@ -176,10 +176,10 @@ func copyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(p) // #nosec G122 -- copies the example flavors in this checkout into the user's own flavors_dir; no privilege boundary
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, info.Mode().Perm())
+		return os.WriteFile(target, data, info.Mode().Perm()) // #nosec G703 -- target is under the user's own flavors_dir
 	})
 }

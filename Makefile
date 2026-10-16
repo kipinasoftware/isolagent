@@ -1,5 +1,5 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
-.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench test test-guest clean
+.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench test sast test-guest clean
 
 # The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
 # UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
@@ -121,6 +121,15 @@ bench: all
 
 test:
 	go -C src test ./...
+
+# Static analysis: gosec (high severity; see .github/workflows/security.yml for
+# the excluded rules) and govulncheck. Runs in CI on every push and PR.
+GOSEC_VERSION = v2.29.0
+GOVULNCHECK_VERSION = v1.9.0
+
+sast:
+	cd src && go run github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION) -quiet -severity high -exclude=G104,G304 ./...
+	cd src && go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 # agentd's tests built for Linux and run inside a VM as root, where Linux-only
 # behavior (ptys, chroot, switching users) is real. Plain `make test` runs

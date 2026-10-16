@@ -667,5 +667,5 @@ func termSize(fd int) (rows, cols uint16) {
 	if err != nil || w <= 0 || h <= 0 {
 		return 24, 80
 	}
-	return uint16(h), uint16(w)
+	return uint16(h), uint16(w) // #nosec G115 -- terminal sizes are positive and far below 65535
 }

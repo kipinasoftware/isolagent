@@ -173,7 +173,7 @@ func worktreeMainGit(dir string) (main, note string) {
 		gitdir = filepath.Join(dir, gitdir)
 	}
 	main, _, _ = strings.Cut(filepath.Clean(gitdir), string(filepath.Separator)+"worktrees"+string(filepath.Separator))
-	if fi, err := os.Stat(main); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(main); err != nil || !fi.IsDir() { // #nosec G703 -- read-only existence check of the path the user's own .git file names
 		return "", fmt.Sprintf("warning: %s/.git points at %s, which doesn't exist: git won't work inside", dir, gitdir)
 	}
 	return main, "git worktree: also sharing " + main

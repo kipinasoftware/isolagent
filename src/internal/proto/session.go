@@ -62,7 +62,7 @@ func WriteFrame(w io.Writer, t FrameType, payload []byte) error {
 	}
 	buf := make([]byte, frameHeaderLen+len(payload))
 	buf[0] = byte(t)
-	binary.BigEndian.PutUint32(buf[1:frameHeaderLen], uint32(len(payload)))
+	binary.BigEndian.PutUint32(buf[1:frameHeaderLen], uint32(len(payload))) // #nosec G115 -- len(payload) <= MaxFrame, checked above
 	copy(buf[frameHeaderLen:], payload)
 	_, err := w.Write(buf)
 	return err
@@ -110,12 +110,12 @@ func DecodeResize(p []byte) (rows, cols uint16, err error) {
 // EncodeExit builds a FrameExit payload: the exit code as a 4-byte signed
 // integer, then an optional error message (e.g. the command wasn't found).
 func EncodeExit(code int, msg string) []byte {
-	return append(binary.BigEndian.AppendUint32(nil, uint32(int32(code))), msg...)
+	return append(binary.BigEndian.AppendUint32(nil, uint32(int32(code))), msg...) // #nosec G115 -- exit codes fit in int32; the wire format is a 4-byte signed integer
 }
 
 func DecodeExit(p []byte) (code int, msg string, err error) {
 	if len(p) < 4 {
 		return 0, "", fmt.Errorf("exit payload is %d bytes, want at least 4", len(p))
 	}
-	return int(int32(binary.BigEndian.Uint32(p[:4]))), string(p[4:]), nil
+	return int(int32(binary.BigEndian.Uint32(p[:4]))), string(p[4:]), nil // #nosec G115 -- reinterprets the 4 wire bytes as the signed exit code EncodeExit wrote
 }

@@ -65,7 +65,7 @@ func (lp *LivePolicy) Allow(rule string) (string, error) {
 // sandbox) and says so; a deleted file means deny all. At start (first), a
 // broken file is an error instead. The caller holds mu, except at start.
 func (lp *LivePolicy) reload(first bool) error {
-	fi, err := os.Stat(lp.path)
+	fi, err := os.Stat(lp.path) // #nosec G703 -- the user's own policy file, read-only stat
 	if errors.Is(err, fs.ErrNotExist) {
 		if !first && (len(lp.cur.rules) > 0 || len(lp.cur.denies) > 0) {
 			lp.note(lp.path + " is gone: everything is denied until it's back")
