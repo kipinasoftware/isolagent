@@ -76,6 +76,7 @@ func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down
 		h.ExtraEnv = append(slices.Clone(env), h.ExtraEnv...)
 		vmConn, err := dial()
 		if err != nil {
+			diag.Printf("joined session %q: open: %v", h.Argv, err)
 			proto.WriteFrame(c, proto.FrameExit, proto.EncodeExit(-1, "open session: "+err.Error()))
 			return
 		}
@@ -85,8 +86,10 @@ func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down
 			return
 		}
 		// From here on, frames pass through untouched, in both directions.
+		diag.Printf("joined session %q: started", h.Argv)
 		go io.Copy(vmConn, br)
-		io.Copy(c, vmConn)
+		_, err = io.Copy(c, vmConn)
+		diag.Printf("joined session %q: ended, %v", h.Argv, err)
 	}
 }
 

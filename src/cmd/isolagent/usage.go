@@ -51,6 +51,7 @@ var synopses = map[string]string{
 	"allow":      "isolagent allow [--flavor name] [dir|name] <host>",
 	"ports":      "isolagent ports [--flavor name] [dir|name] [-p host:guest]...",
 	"egress-log": "isolagent egress-log [--summary] [--flavor name] [dir|name]",
+	"logs":       "isolagent logs [--console] [--prev] [-f] [--flavor name] [dir|name]",
 	"build":      "isolagent build [--disk GiB] [-o file] <flavor-dir>",
 	"shell":      "isolagent shell [--image file [dir]]",
 	"prune":      "isolagent prune",
@@ -68,6 +69,7 @@ var descriptions = map[string]string{
 	"allow":      "let one running sandbox reach host (or .domain) until it stops",
 	"ports":      "publish sandbox ports on the host's 127.0.0.1; with no -p, list them",
 	"egress-log": "follow a sandbox's egress log, or summarize it",
+	"logs":       "print a sandbox's supervisor log, or its guest console log, to debug a crash",
 	"build":      "build a flavor's Dockerfile into images/<flavor>.ext4, without Docker",
 	"shell":      "an interactive shell in a throwaway VM",
 	"prune":      "remove what crashed supervisors left behind",
@@ -80,7 +82,7 @@ var commandGroups = []struct {
 	cmds  []string
 }{
 	{"Set up", []string{"init", "build"}},
-	{"Sandboxes", []string{"run", "exec", "ps", "down"}},
+	{"Sandboxes", []string{"run", "exec", "ps", "down", "logs"}},
 	{"Network", []string{"allow", "ports", "egress-log"}},
 	{"Maintenance", []string{"shell", "prune", "clean"}},
 }

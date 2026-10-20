@@ -10,6 +10,7 @@
 //	                                   with an image, dir (default: here) is shared as /work
 //	isolagent build <flavor-dir>        build a flavor's Dockerfile into an image, without Docker
 //	isolagent egress-log [-summary] [dir] follow a sandbox's egress log, or summarize it
+//	isolagent logs [-console] [-prev] [-f] [dir|name]  a sandbox's supervisor or guest console log
 package main
 
 import (
@@ -57,7 +58,7 @@ func main() {
 	case len(os.Args) >= 2 && os.Args[1] == "egress-log":
 		os.Exit(egressLog(os.Args[2:]))
 	case len(os.Args) >= 2:
-		if cmd, ok := map[string]func([]string) int{"init": initCmd, "exec": execShell, "ps": ps, "down": down, "allow": allow, "ports": ports, "prune": prune, "clean": clean}[os.Args[1]]; ok {
+		if cmd, ok := map[string]func([]string) int{"init": initCmd, "exec": execShell, "ps": ps, "down": down, "allow": allow, "ports": ports, "logs": logs, "prune": prune, "clean": clean}[os.Args[1]]; ok {
 			os.Exit(cmd(os.Args[2:]))
 		}
 	}
@@ -185,6 +186,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		}
 	}
 	var ln net.Listener
+	consoleLog := filepath.Join(os.TempDir(), fmt.Sprintf("isolagent-%d.log", os.Getpid()))
 	if o.managed {
 		name := instance.Name(plan.Flavor, plan.Workdir)
 		dir := instance.Dir(env.configDir, name)
@@ -198,6 +200,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			log.Print(err)
 			return 1
 		}
+		if err := openDiag(dir, ok); err != nil {
+			log.Printf("supervisor log: %v", err) // the sandbox works without it
+		}
 		if !ok {
 			// Like docker exec into the running container: no entrypoint this time.
 			log.Printf("%s is already running: joining it", name)
@@ -209,6 +214,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			return report(runShell(joinDial(sock), fd, proto.SessionHeader{Argv: joinArgv(o.cmd)}, nil))
 		}
 		defer lock.Release()
+		consoleLog = filepath.Join(dir, "console.log") // kept: it's where a guest crash shows
 		if project, err = config.LoadSettings(filepath.Join(plan.Workdir, config.ProjectFile)); err != nil {
 			log.Print(err)
 			return 1
@@ -253,18 +259,17 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		what = instance.Name(plan.Flavor, plan.Workdir)
 	}
 	pr := startProgress(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())), what)
-	log.SetOutput(pr)
+	setLogOutput(pr)
 	finished := false
 	finish := func(msg string) {
 		if !finished {
 			finished = true
 			pr.Finish(msg)
-			log.SetOutput(os.Stderr)
+			setLogOutput(os.Stderr)
 		}
 	}
 	defer finish("")
 
-	consoleLog := filepath.Join(os.TempDir(), fmt.Sprintf("isolagent-%d.log", os.Getpid()))
 	vmCfg := vm.Config{Kernel: o.kernel, Initrd: o.initrd, CPUs: *o.cpus, MemoryMiB: *o.memMiB, ConsoleLog: consoleLog}
 	// In the bare initrd there's no image to take defaults from, so ask for a root shell.
 	argv := []string{"/bin/sh", "-l"}
@@ -342,12 +347,17 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	}
 	if keepLog {
 		log.Printf("guest console log: %s", consoleLog)
+		if o.managed {
+			log.Printf("supervisor log: %s", filepath.Join(filepath.Dir(consoleLog), "supervisor.log"))
+		}
 		if err != nil {
 			return 1
 		}
 		return code
 	}
-	_ = os.Remove(consoleLog)
+	if !o.managed {
+		_ = os.Remove(consoleLog)
+	}
 	return code
 }
 
@@ -618,7 +628,9 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 
 	h.TTY, h.Rows, h.Cols = true, rows, cols
 	out := &modeTracker{w: os.Stdout}
+	diag.Printf("session %q: started", h.Argv)
 	code, msg, err := relay(conn, h, os.Stdin, out, resize)
+	diag.Printf("session %q: ended, code %d, guest error %q, relay error %v", h.Argv, code, msg, err)
 	// Whatever the sandbox's program left switched on in the terminal (it
 	// couldn't clean up if the session was cut short): switch it off.
 	_ = out.restore()

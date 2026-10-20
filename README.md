@@ -218,6 +218,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent down [dir\|name]` | Stop a sandbox. |
 | `isolagent allow [dir\|name] <host>` | Let one running sandbox reach `host` (or `.domain`) until it stops, without touching the shared rules. |
 | `isolagent ports [dir\|name] [-p host:guest]...` | Publish sandbox ports on the host's `127.0.0.1`; with no `-p`, list them. |
+| `isolagent logs [--console] [--prev] [-f] [dir\|name]` | Print a sandbox's supervisor log (sessions, errors, crash traces) or, with `--console`, its guest console (OOM kills, kernel panics). `--prev` is the run before the last start. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
 | `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
@@ -705,11 +706,11 @@ from `~/.config/isolagent/` on both.
 | `~/.config/isolagent/config.toml` | Configuration |
 | `<data>/state/<flavor>/` | Agent state shared into sandboxes (login, sessions, history) |
 | `<data>/state/<flavor>/instances/<name>/opencode.db` | opencode flavors: each sandbox's own database (sessions, and logins made with `/connect`). SQLite can't be written by two VMs at once, so it isn't shared; a first start copies the flavor's older `opencode.db`, if there is one |
-| `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved` |
+| `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved`, and for debugging a crash: `supervisor.log` (timestamped log of every isolagent process on it: sessions starting and ending, errors, Go panic traces) and `console.log` (the guest's serial console: kernel messages such as OOM kills, agentd errors). Each start keeps the previous run's two as `*.prev.log` |
 | `<data>/ca/` | The credential CA (`ca-key.pem` is 0600) |
 | `/tmp/isolagent-<uid>/` | Control sockets of running sandboxes (short paths: macOS limits socket paths to 104 bytes) |
 | `<repo>/images/<flavor>.ext4` | Built images; each start boots a clone next to it, removed on exit (APFS clone on macOS; a reflink on btrfs or xfs, else a sparse copy, on Linux) |
-| `$TMPDIR/isolagent-<pid>.log` | The guest console log, kept only when something failed |
+| `$TMPDIR/isolagent-<pid>.log` | `isolagent shell`'s guest console log, kept only when something failed |
 | `$TMPDIR/isolagent-vm-<pid>-*/` | Linux only: a running VM's vsock and `virtiofsd` sockets, removed when it stops (a supervisor killed with SIGKILL leaves one behind; `isolagent prune` removes it once that process is gone) |
 
 Instance names are `<flavor>-<project folder name>`, e.g. `claude-sandbox-my-project`.

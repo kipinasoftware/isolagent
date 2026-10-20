@@ -40,6 +40,7 @@ func serveSession(conn io.ReadWriteCloser) {
 	msg := ""
 	if err != nil {
 		msg = err.Error()
+		log.Printf("session: %v", err) // on the console, next to the kernel's own messages
 	}
 	_ = proto.WriteFrame(conn, proto.FrameExit, proto.EncodeExit(code, msg))
 }
