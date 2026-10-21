@@ -211,7 +211,8 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 					log.Printf("ports: %v", err)
 				}
 			}
-			return report(runShell(joinDial(sock), fd, proto.SessionHeader{Argv: joinArgv(o.cmd)}, nil))
+			code, err := runShell(joinDial(sock), fd, proto.SessionHeader{Argv: joinArgv(o.cmd)}, nil)
+			return joinReport(dir, code, err)
 		}
 		defer lock.Release()
 		consoleLog = filepath.Join(dir, "console.log") // kept: it's where a guest crash shows
@@ -333,6 +334,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		code, err = runShell(m.DialSession, fd, proto.SessionHeader{Argv: argv, Cmd: o.cmd, ExtraEnv: extraEnv}, down)
 	}
 	finish("")
+	diag.Printf("first session over (code %d, %v): shutting the VM down", code, err)
 	if errors.Is(err, errStoppedByDown) {
 		log.Print(err)
 		err = nil
@@ -615,10 +617,12 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 					resize <- winsize{r, c}
 					continue
 				}
+				diag.Printf("got %v: hanging up the session", s)
 				stopped <- s.(syscall.Signal)
 				conn.Close()
 				return
 			case <-stop:
+				diag.Print("isolagent down: hanging up the session")
 				close(downed)
 				conn.Close()
 				return

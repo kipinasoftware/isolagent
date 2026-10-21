@@ -7,6 +7,10 @@ import (
 	"path/filepath"
 )
 
+// Logf records what happens to a running machine for debugging, but isn't
+// for the terminal: state changes, clock syncs, the guest not answering.
+var Logf = func(format string, args ...any) {}
+
 // Config describes one VM. On macOS the calling binary must be signed with the
 // com.apple.security.virtualization entitlement (see vz.entitlements).
 type Config struct {

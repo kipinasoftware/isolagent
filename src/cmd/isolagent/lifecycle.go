@@ -196,7 +196,8 @@ func execShell(args []string) int {
 	if err := openDiag(e.Dir, false); err != nil {
 		log.Printf("supervisor log: %v", err)
 	}
-	return report(runShell(joinDial(sock), fd, proto.SessionHeader{Argv: []string{"zsh"}}, nil))
+	code, err := runShell(joinDial(sock), fd, proto.SessionHeader{Argv: []string{"zsh"}}, nil)
+	return joinReport(e.Dir, code, err)
 }
 
 // ps lists running sandboxes.

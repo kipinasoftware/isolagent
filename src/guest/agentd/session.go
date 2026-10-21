@@ -64,7 +64,7 @@ type proc struct {
 	close   func()                        // release our ends once the session is over
 }
 
-func runSession(conn io.ReadWriter) (int, error) {
+func runSession(conn io.ReadWriter) (code int, err error) {
 	t, payload, err := proto.ReadFrame(conn)
 	if err != nil {
 		return -1, fmt.Errorf("read open frame: %w", err)
@@ -92,6 +92,11 @@ func runSession(conn io.ReadWriter) (int, error) {
 		return -1, err
 	}
 	defer p.close()
+	pid, started := cmd.Process.Pid, time.Now()
+	log.Printf("session %d: started %q, user %q, tty %v", pid, h.Argv, h.User, h.TTY)
+	defer func() {
+		log.Printf("session %d: ended after %v, code %d", pid, time.Since(started).Round(time.Millisecond), code)
+	}()
 
 	outDone := make(chan struct{})
 	go func() {

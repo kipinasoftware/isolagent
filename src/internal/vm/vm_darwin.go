@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strconv"
 	"time"
 
 	"github.com/Code-Hex/vz/v3"
@@ -29,6 +28,7 @@ type Timings struct {
 // Machine is a running VM with agentd connected to it.
 type Machine struct {
 	vm      *vz.VirtualMachine
+	states  chan struct{} // a state change since the last receive
 	agent   *agent
 	timings Timings
 }
@@ -59,6 +59,17 @@ func Start(cfg Config) (*Machine, error) {
 		return nil, fmt.Errorf("%w; see %s", err, cfg.ConsoleLog)
 	}
 	m.timings.Ready = time.Since(t1)
+	// vz has one notification channel per VM, so this is its only reader.
+	m.states = make(chan struct{}, 1)
+	go func() {
+		for s := range v.StateChangedNotify() {
+			Logf("VM state: %v", s)
+			select {
+			case m.states <- struct{}{}:
+			default:
+			}
+		}
+	}()
 	return m, nil
 }
 
@@ -188,28 +199,9 @@ func (m *Machine) Listen(port uint32) (net.Listener, error) {
 	return m.vm.SocketDevices()[0].Listen(port)
 }
 
-// KeepClock sends the host's time to agentd now and then every interval,
-// until stop is closed, so the guest clock is set right again after the Mac
-// slept (which pauses the VM).
-func (m *Machine) KeepClock(stop <-chan struct{}, every time.Duration) {
-	send := func() { m.Call("clock", strconv.FormatInt(time.Now().UnixNano(), 10)) }
-	send()
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-t.C:
-			send()
-		}
-	}
-}
-
 // Shutdown asks agentd to power the guest off and waits for the VM to stop.
 // If that fails or takes too long, the VM is stopped by force.
 func (m *Machine) Shutdown() error {
-	states := m.vm.StateChangedNotify()
 	_, err := m.agent.Call("poweroff")
 	m.agent.conn.Close()
 	if err != nil {
@@ -219,7 +211,7 @@ func (m *Machine) Shutdown() error {
 	timeout := time.After(shutdownTimeout)
 	for m.vm.State() != vz.VirtualMachineStateStopped {
 		select {
-		case <-states:
+		case <-m.states:
 		case <-timeout:
 			_ = m.vm.Stop()
 			return fmt.Errorf("guest did not power off within %v", shutdownTimeout)

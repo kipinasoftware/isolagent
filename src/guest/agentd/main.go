@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -25,7 +26,8 @@ import (
 )
 
 func main() {
-	log.SetFlags(0)
+	// UTC, like the host's supervisor.log, so the two logs line up.
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds | log.LUTC | log.Lmsgprefix)
 	log.SetPrefix("agentd: ")
 	if os.Getpid() == 1 {
 		setupInit()
@@ -106,10 +108,13 @@ func handle(req proto.Request) proto.Response {
 			resp.Exit, resp.Error = -1, "clock needs one value"
 			break
 		}
+		before := time.Now()
 		if changed, err := syncClock(req.Argv[0]); err != nil {
 			resp.Exit, resp.Error = -1, err.Error()
 		} else if changed {
-			resp.Output = "clock set"
+			n, _ := strconv.ParseInt(req.Argv[0], 10, 64) // syncClock checked it
+			resp.Output = fmt.Sprintf("clock was %v off: set", time.Unix(0, n).Sub(before).Round(time.Millisecond))
+			log.Print(resp.Output)
 		}
 	case "docker": // start rootless Docker if the image has it; Output: env lines for sessions
 		env, err := startDocker()

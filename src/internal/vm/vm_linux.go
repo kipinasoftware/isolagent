@@ -139,6 +139,14 @@ func Start(cfg Config) (*Machine, error) {
 	for i, p := range m.fsd {
 		go m.watchShare(m.tags[i], p)
 	}
+	go func() {
+		<-m.ch.done
+		if m.stopping.Load() {
+			Logf("VM stopped: %v", m.ch.exitedBrief())
+		} else {
+			Logf("VM died while running: %v", m.ch.exited())
+		}
+	}()
 	return m, nil
 }
 
@@ -229,24 +237,6 @@ func (m *Machine) Run(h proto.SessionHeader, stdin io.Reader, out io.Writer) (in
 // socket <vsock socket>_<port>, which must exist before the guest connects.
 func (m *Machine) Listen(port uint32) (net.Listener, error) {
 	return net.Listen("unix", m.sock+"_"+strconv.FormatUint(uint64(port), 10))
-}
-
-// KeepClock sends the host's time to agentd now and then every interval,
-// until stop is closed, so the guest clock is set right again after the host
-// slept (which pauses the VM).
-func (m *Machine) KeepClock(stop <-chan struct{}, every time.Duration) {
-	send := func() { m.Call("clock", strconv.FormatInt(time.Now().UnixNano(), 10)) }
-	send()
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-t.C:
-			send()
-		}
-	}
 }
 
 // Shutdown asks agentd to power the guest off and waits for the VMM to exit.

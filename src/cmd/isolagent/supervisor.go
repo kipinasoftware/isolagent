@@ -41,7 +41,11 @@ func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down
 	line, err := br.ReadSlice('\n')
 	var req controlRequest
 	if err != nil || json.Unmarshal(line, &req) != nil {
+		diag.Printf("control: bad request %q: %v", line, err)
 		return
+	}
+	if req.Op != "session" { // sessions log their own start
+		diag.Printf("control: %s %s%s", req.Op, req.Host, strings.Join(req.Ports, " "))
 	}
 	switch req.Op {
 	case "down":

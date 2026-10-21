@@ -7,13 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+
+	"github.com/kipinasoftware/isolagent/internal/instance"
+	"github.com/kipinasoftware/isolagent/internal/vm"
 )
 
 // diag is a sandbox's supervisor log, instances/<name>/supervisor.log. Every
 // isolagent process working on the instance (the supervisor, exec and joining
 // runs) appends to it, so it tells what happened when a terminal can't: the
 // agent's screen hides log lines, and a crash's stack trace is gone with it.
-var diag = log.New(io.Discard, "", log.LstdFlags|log.Lmicroseconds)
+var diag = log.New(io.Discard, "", log.LstdFlags|log.Lmicroseconds|log.LUTC|log.Lmsgprefix)
 
 // openDiag starts writing diag, everything logged, and a fatal crash's stack
 // trace to dir's supervisor.log. With rotate (a new supervisor), the previous
@@ -30,8 +33,43 @@ func openDiag(dir string, rotate bool) error {
 	}
 	diag.SetOutput(f)
 	diag.SetPrefix(fmt.Sprintf("[%d] ", os.Getpid()))
+	vm.Logf = diag.Printf
 	setLogOutput(log.Writer())
+	diag.Printf("%q started, build %s", os.Args, buildRev())
 	return debug.SetCrashOutput(f, debug.CrashOptions{})
+}
+
+// buildRev is the git commit this binary was built from, with "+dirty" for
+// uncommitted changes, so a log says which code wrote it.
+func buildRev() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	rev, dirty := "unknown", ""
+	for _, s := range bi.Settings {
+		switch {
+		case s.Key == "vcs.revision":
+			rev = s.Value
+		case s.Key == "vcs.modified" && s.Value == "true":
+			dirty = "+dirty"
+		}
+	}
+	return rev + dirty
+}
+
+// joinReport is report for a session joined through a running sandbox's
+// supervisor. When the session breaks off, whether the supervisor is still
+// running says which side failed.
+func joinReport(dir string, code int, err error) int {
+	if err != nil {
+		alive := instance.Running(dir)
+		diag.Printf("session broke off: %v; supervisor still running: %v", err, alive)
+		if !alive {
+			err = fmt.Errorf("%w: the sandbox's supervisor is gone (isolagent logs and isolagent logs --console may say why)", err)
+		}
+	}
+	return report(code, err)
 }
 
 // setLogOutput sends log output to w, and to diag too.
