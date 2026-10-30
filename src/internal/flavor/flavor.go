@@ -48,6 +48,7 @@ type HostFile struct{ Host, Guest string }
 var agents = map[string]func(name, dir string, c *config.Config) Flavor{
 	"claude":   claude,
 	"opencode": opencode,
+	"cursor":   cursor,
 }
 
 // validName keeps names safe in file names, instance names and socket paths.
@@ -220,4 +221,22 @@ func opencode(name, dir string, c *config.Config) Flavor {
 		f.Env = append(bedrockEnv(b), "OPENCODE_CONFIG_CONTENT="+opencodeBedrock(b))
 	}
 	return f
+}
+
+// cursor runs the Cursor CLI. It has no Vertex or Bedrock mode: models go
+// through Cursor's backend, on a cursor-agent login (kept in StateDir) or
+// CURSOR_API_KEY, which the gate injects (creds.injectable).
+func cursor(name, dir string, c *config.Config) Flavor {
+	return Flavor{
+		Name:      name,
+		Dir:       dir,
+		Settings:  filepath.Join(dir, config.FlavorFile),
+		User:      "cursor",
+		StateDir:  "/home/cursor/.cursor",
+		AWSConfig: "/home/cursor/.aws/config",
+		Agent:     []string{"cursor-agent"},
+		Continue:  []string{"--continue"},
+		Resume:    "--resume",
+		HostFiles: []HostFile{{c.P10kFile, "/home/cursor/.p10k.zsh"}},
+	}
 }

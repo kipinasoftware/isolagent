@@ -6,7 +6,7 @@ the reference; this is the "why does it do that" companion. Dates mark what was 
 ## Basics
 
 **What is isolagent, in one sentence?**
-It runs a coding agent (Claude Code or opencode) in its own Linux microVM on your Mac or Linux
+It runs a coding agent (Claude Code, opencode or the Cursor CLI) in its own Linux microVM on your Mac or Linux
 machine, with no network card, so the only way out is an egress gate on the host that allows listed
 domains and logs everything, while your credentials stay on the host.
 
@@ -24,15 +24,16 @@ agent sudo and a rootful Docker Engine in a VM that persists, needs a Docker sig
 neither Vertex nor AWS credentials for the agent. Details in `docs/sbx-comparison.md` (local notes).
 
 **Which agents are supported?**
-Claude Code and opencode, chosen by the flavor name's prefix (`claude-…`, `opencode-…`). Each
-flavor is your own Dockerfile. Cursor's IDE over Remote-SSH is a sketch, not a tested path (see
-the README's "Editors over SSH").
+Claude Code, opencode and the Cursor CLI (`cursor-agent`), chosen by the flavor name's prefix
+(`claude-…`, `opencode-…`, `cursor-…`). Each flavor is your own Dockerfile. The Cursor IDE and VS Code work over Remote-SSH into the
+`cursor-sandbox` example, but only their tool execution is sandboxed: the editor's model traffic
+goes from your host straight to its vendor (see the README's "Editors over SSH").
 
 ## Setup
 
 **What do I have to create by hand?**
 Almost nothing: `isolagent init` writes `~/.config/isolagent/config.toml` with every key present
-and commented out except `flavors_dir`, and copies the example flavors (Claude Code and opencode)
+and commented out except `flavors_dir`, and copies the example flavors (Claude Code, opencode and the Cursor CLI)
 into the flavors directory; `isolagent init --project` writes a commented `.isolagent.toml`. You
 then uncomment what you use, extend the Dockerfiles, and keep your usual host logins (`gh auth
 login`, `gcloud auth application-default login`, `aws sso login`). Everything else, assets,
@@ -79,13 +80,13 @@ the image contract.
 
 **How do environment variables get from my Mac into the VM?**
 Only a fixed list, read on the host at each start: git author, `GH_TOKEN`, `LINEAR_API_KEY`,
-`ANTHROPIC_API_KEY`, the Bedrock key when configured, and `TZ`. Secrets the gate can inject are
+`CURSOR_API_KEY`, `ANTHROPIC_API_KEY`, the Bedrock key when configured, and `TZ`. Secrets the gate can inject are
 replaced by random placeholders before anything crosses to the VM. The list goes over vsock in the
 session header and lands in the agent's process environment; nothing is written to a file in the
 VM.
 
 **Does isolagent read my keychain?**
-Three named items: `linear-api-key`, `anthropic-api-key`, and `bedrock-api-key` (only in Bedrock
+Four named items: `linear-api-key`, `cursor-api-key`, `anthropic-api-key`, and `bedrock-api-key` (only in Bedrock
 API-key mode). On macOS they come from the keychain via Apple's `security` tool; on Linux from the
 Secret Service (GNOME Keyring, KWallet, KeePassXC) via `secret-tool lookup service <name>`. The
 environment variable always wins; the store is consulted only when it's unset or blank. The names
@@ -99,6 +100,17 @@ error: isolagent notes where it looked and starts without that key.
 **Is the Linear key masked the same way as the GitHub token?**
 Yes. Both are placeholders in the VM, swapped by the gate only for their hosts, under a CA
 name-constrained to those domains. Verified for Linear's MCP server on 2026-10-12.
+
+**And the Cursor API key?**
+A placeholder too, injected only on `api2.cursor.sh`, where the Cursor CLI trades it for a session
+token. That session token is real and stays in the VM (and in the state folder), as it would after
+`cursor-agent login`, so the key's protection ends at the exchange. The gate's rewrite was verified
+on 2026-10-30 with a dummy key (the egress log shows `rule=credential:cursor`); a real key wasn't
+available to test the full login. Without a key, `cursor-agent login` works and is kept per flavor.
+
+**Can the Cursor CLI use Vertex or Bedrock?**
+No. Its models always go through Cursor's backend, so `[vertex]` and `[bedrock]` don't apply, and
+its prompts and file context go to Cursor.
 
 **What about AWS?**
 AWS can't be masked: SigV4 signs each request with the secret inside the client. isolagent bounds

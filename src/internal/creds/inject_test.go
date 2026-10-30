@@ -71,6 +71,25 @@ func TestInject(t *testing.T) {
 	}
 }
 
+func TestCursorCredential(t *testing.T) {
+	env, inj := Placeholders([]string{"CURSOR_API_KEY=crsr_real", "GH_TOKEN=gho_real"}) // gitleaks:allow (fake test values)
+	key := placeholderOf(t, env, "CURSOR_API_KEY")
+	if !strings.HasPrefix(key, "isolagent-cursor-") || strings.Contains(strings.Join(env, " "), "crsr_real") {
+		t.Errorf("guest env %q still holds the key or lacks its placeholder", env)
+	}
+	for _, tt := range []struct{ url, want, used string }{
+		{"https://api2.cursor.sh/auth/exchange_user_api_key", "Bearer crsr_real", "cursor"},
+		{"https://agentn.global.api5.cursor.sh/x", "Bearer " + key, ""}, // only the exchange host gets the key
+		{"https://api.github.com/user", "Bearer " + key, ""},
+	} {
+		req, _ := http.NewRequest("POST", tt.url, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		if used := inj.Inject(req); used != tt.used || req.Header.Get("Authorization") != tt.want {
+			t.Errorf("%s: Authorization %q used %q, want %q %q", tt.url, req.Header.Get("Authorization"), used, tt.want, tt.used)
+		}
+	}
+}
+
 func TestApplies(t *testing.T) {
 	_, inj := Placeholders([]string{"GH_TOKEN=gho_real"})
 	for host, want := range map[string]bool{"github.com": true, "api.github.com": true, "uploads.github.com": true,

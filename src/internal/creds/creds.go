@@ -122,6 +122,15 @@ func collect(run Runner, getenv func(string) string, goos string) Result {
 		r.Notes = append(r.Notes, "no Linear key ("+store(goos, "linear-api-key")+", or $LINEAR_API_KEY): the Linear MCP server won't be registered")
 	}
 
+	// Optional: without it, the Cursor CLI uses its own login (cursor-agent login, kept in the state dir).
+	if v := value("CURSOR_API_KEY", keychain(goos, "cursor-api-key")...); v != "" {
+		if note := badToken("CURSOR_API_KEY", v); note != "" {
+			r.Notes = append(r.Notes, note)
+		} else {
+			r.Env = append(r.Env, "CURSOR_API_KEY="+v)
+		}
+	}
+
 	// Optional: without it, Claude Code uses its own login (/login, kept in the state dir) or Vertex.
 	if v := value("ANTHROPIC_API_KEY", keychain(goos, "anthropic-api-key")...); v != "" {
 		r.Env = append(r.Env, "ANTHROPIC_API_KEY="+v)

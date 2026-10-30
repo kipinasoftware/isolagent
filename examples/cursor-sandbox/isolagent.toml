@@ -1,0 +1,28 @@
+# Flavor settings: what every sandbox of this flavor gets, on any host. Every key is optional;
+# an unknown key is an error. The allow list is the egress policy: everything else is denied
+# and logged. Edits apply to the next request, no restart.
+
+allow = [
+    # Cursor CLI: login, API key exchange (api2), the agent (agent*.api5, by region).
+    # The login page opens in your host's browser, so cursor.com isn't needed in here.
+    # Models always go through Cursor's backend: [vertex] and [bedrock] don't apply.
+    ".cursor.sh",
+    # "downloads.cursor.com",                     # cursor-agent update; rebuilding the image updates too
+
+    # Editors over SSH (see authorized_keys): their server's download, on first connect and after
+    # each editor update. Only the editor's terminal and tools run in here; its model traffic doesn't.
+    # "downloads.cursor.com",                     # Cursor
+    # "update.code.visualstudio.com", "vscode.download.prss.microsoft.com", "main.vscode-cdn.net",   # VS Code
+
+    # GitHub: git, gh, raw files
+    ".github.com",
+    ".githubusercontent.com",
+
+    # Add what the Dockerfile's tools reach, e.g.:
+    # "pypi.org", "files.pythonhosted.org",       # pip, uv
+    # "registry.npmjs.org",                       # npm
+    # "!gist.github.com",                         # a deny: wins over any allow
+]
+
+# tunnel_ports = [5432]      # host localhost ports, on top of config.toml's, reachable as proxy:<port>
+# setup = ["npm ci"]         # run in /work as the agent user before the agent starts, in order

@@ -63,7 +63,7 @@ func TestGetByName(t *testing.T) {
 		{"claude-python", "claude", ""},
 		{"claude", "claude", ""},
 		{"opencode-go-1", "opencode", ""},
-		{"foo-bar", "", "must start with an agent (claude, opencode)"},
+		{"foo-bar", "", "must start with an agent (claude, cursor, opencode)"},
 		{"claudette", "", "must start with an agent"},
 		{"Claude-x", "", "lowercase"},
 		{"claude_x", "", "lowercase"},
@@ -145,6 +145,23 @@ func TestOpencode(t *testing.T) {
 	}
 	if f, err := ForImage("images/opencode-sandbox.ext4", cfg(nil)); err != nil || f.Name != "opencode-sandbox" {
 		t.Errorf("ForImage: %+v %v", f, err)
+	}
+}
+
+func TestCursor(t *testing.T) {
+	c := cfg(&config.Vertex{ProjectID: "p", Region: "europe-west1"})
+	c.Bedrock = &config.Bedrock{Region: "eu-north-1"}
+	f, err := Get("cursor-sandbox", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.User != "cursor" || f.StateDir != "/home/cursor/.cursor" || !slices.Equal(f.Agent, []string{"cursor-agent"}) ||
+		!slices.Equal(f.Continue, []string{"--continue"}) || f.Resume != "--resume" || f.DB != nil {
+		t.Errorf("got %+v", f)
+	}
+	// Cursor's models go through Cursor's backend: [vertex] and [bedrock] add nothing.
+	if !slices.Equal(f.HostFiles, []HostFile{{"/Users/me/.p10k.zsh", "/home/cursor/.p10k.zsh"}}) || len(f.Env) != 0 {
+		t.Errorf("host files %v env %q", f.HostFiles, f.Env)
 	}
 }
 

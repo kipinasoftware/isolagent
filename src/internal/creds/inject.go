@@ -21,6 +21,9 @@ type Credential struct {
 var injectable = []Credential{
 	{"github", "GH_TOKEN", []string{".github.com"}},
 	{"linear", "LINEAR_API_KEY", []string{"mcp.linear.app", "api.linear.app"}},
+	// The Cursor CLI sends the key only to exchange it for a session token
+	// (POST /auth/exchange_user_api_key); that token is real and stays in the guest.
+	{"cursor", "CURSOR_API_KEY", []string{"api2.cursor.sh"}},
 }
 
 // Bedrock is the Bedrock API key (BedrockKey) as a credential. It belongs to
@@ -41,7 +44,7 @@ type secret struct {
 type Injector struct{ secrets []secret }
 
 // Placeholders swaps the values of injectable credentials in env (GH_TOKEN,
-// LINEAR_API_KEY, and extra, e.g. Bedrock(region)) for random placeholders,
+// LINEAR_API_KEY, CURSOR_API_KEY, and extra, e.g. Bedrock(region)) for random placeholders,
 // new for every sandbox start. It returns the env for the guest and an
 // Injector holding the real values, which stay on the Mac. Other entries pass
 // through unchanged.

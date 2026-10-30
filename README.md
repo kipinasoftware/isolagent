@@ -1,6 +1,6 @@
 # isolagent
 
-**Isolated agents.** isolagent runs coding agents (Claude Code, opencode) on macOS (Apple Silicon)
+**Isolated agents.** isolagent runs coding agents (Claude Code, opencode, the Cursor CLI) on macOS (Apple Silicon)
 or Linux (x86_64), each in its own lightweight Linux **microVM** with its own kernel. The VM has
 **no network card**: its only way out is an egress gate on the host that allows listed domains and
 logs every request. Your tokens stay on the host, and the agent never gets root.
@@ -149,7 +149,8 @@ isolagent init                       # or: isolagent init --flavors-dir ~/somewh
 
 It writes `~/.config/isolagent/config.toml` with every setting present and commented out except
 the required `flavors_dir`, and copies the example flavors into `~/isolagent-flavors/`: a minimal
-Claude Code image and a minimal opencode image (Debian, git, zsh, the agent). It never overwrites
+Claude Code image, a minimal opencode image and a minimal Cursor CLI image (Debian, git, zsh, the
+agent). It never overwrites
 what exists, so it's safe to run again. `isolagent init --project` writes a commented
 `.isolagent.toml` into a project.
 
@@ -272,7 +273,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | Agent ↔ host | A separate kernel in a hardware-virtualized VM. The host shares only the project folder, the flavor's agent state folder and (for git worktrees) the main repository's `.git`. A few host files are copied in, owned by root and read-only for the agent (`CLAUDE.md`, settings, `.p10k.zsh`). |
 | Network | No network card at runtime. Programs reach the internet only through the egress gate on the host: domain rules, HTTPS (`CONNECT`) only to port 443, plain HTTP only to port 80, no IP addresses. Every decision is logged with the rule that made it. |
 | Host ports | The guest reaches only the host ports listed in `tunnel_ports`. Published ports listen on the host's `127.0.0.1` only. |
-| Credentials | `GH_TOKEN`, `LINEAR_API_KEY` and a Bedrock API key never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
+| Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY` and a Bedrock API key never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
 | Root | The agent runs as a non-root user with no `sudo`, so it can't change the managed policy in `/etc/claude-code` or the trust store. Sessions are accepted only from the host's vsock address, so a guest process can't open a root session. Docker inside is rootless: root in a container is not root in the VM. |
 | Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. |
 
@@ -332,6 +333,7 @@ Read on the host when a sandbox starts:
 | Git author | `$GIT_USER_NAME`/`$GIT_USER_EMAIL`, else `git config --global` | `GIT_AUTHOR_*`, `GIT_COMMITTER_*` |
 | GitHub | `$GH_TOKEN`, else `gh auth token` | A placeholder `GH_TOKEN`; the gate injects the real one for `.github.com` (also inside git's Basic auth) |
 | Linear | `$LINEAR_API_KEY`, else the keychain item `linear-api-key` (Linux: Secret Service, see below) | A placeholder; injected for `mcp.linear.app`, `api.linear.app` |
+| Cursor API key (optional) | `$CURSOR_API_KEY`, else the keychain item `cursor-api-key` (Linux: Secret Service) | A placeholder; injected for `api2.cursor.sh` only. Without it, the Cursor CLI uses `cursor-agent login`, kept in the state dir |
 | Anthropic API key (optional) | `$ANTHROPIC_API_KEY`, else the keychain item `anthropic-api-key` (Linux: Secret Service) | `ANTHROPIC_API_KEY` (plain); without it, Claude Code uses its own `/login` |
 | Bedrock API key | Only with `[bedrock]` and no `account`: `$AWS_BEARER_TOKEN_BEDROCK`, else the keychain item `bedrock-api-key` (Linux: Secret Service) | A placeholder `AWS_BEARER_TOKEN_BEDROCK`; injected for `bedrock.<region>.amazonaws.com` and `bedrock-runtime.<region>.amazonaws.com` only (see [Amazon Bedrock](#amazon-bedrock)) |
 | Vertex AI | `[vertex]` in the config + `gcloud` on the host | A GCE metadata emulation at `127.0.0.1:8181` (`GCE_METADATA_HOST`): Google's auth libraries take it for the real one and get an access token minted on the host with `gcloud auth application-default print-access-token`. No credentials file, and the refresh token never leaves the host. The token is renewed in the background every 30 minutes, since gcloud can take 10 s or more and the libraries wait 3 s at most. |
@@ -339,10 +341,11 @@ Read on the host when a sandbox starts:
 
 **Keeping the keys in a keyring (Linux).** Where macOS has the keychain, Linux has the Secret Service
 (GNOME Keyring, KWallet, KeePassXC), which isolagent reads with `secret-tool` from `libsecret`. The
-items are the same three, found by the attribute `service`; an environment variable still wins:
+items are the same four, found by the attribute `service`; an environment variable still wins:
 
 ```sh
 secret-tool store --label=isolagent-linear service linear-api-key       # asks for the key on stdin
+secret-tool store --label=isolagent-cursor service cursor-api-key
 secret-tool store --label=isolagent-anthropic service anthropic-api-key
 secret-tool store --label=isolagent-bedrock service bedrock-api-key
 ```
@@ -356,6 +359,12 @@ store, and `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` are set. The CA's key 
 `~/Library/Application Support/isolagent/ca/` (mode 0600). An injected token with characters a
 token can't have (quotes, spaces, a line break: usually a paste gone wrong) is skipped, with a note
 at start naming its variable.
+
+**The Cursor key protects less than it seems.** The Cursor CLI sends `CURSOR_API_KEY` only once,
+to `api2.cursor.sh/auth/exchange_user_api_key`, and gets back a session token and a refresh token.
+Those are real, live in the guest, and are saved to `auth.json` in the state folder, just as after
+`cursor-agent login`. The gate keeps the long-lived API key out of the VM, but not the session. The
+Cursor CLI's models always go through Cursor's backend: `[vertex]` and `[bedrock]` don't apply to it.
 
 **Vertex and AWS are checked at start.** `run` fetches a Google token and assumes the role in the
 first account before the agent starts; a missing or expired login on the host is reported then,
@@ -456,29 +465,69 @@ Published ports listen on `127.0.0.1` only; there's no option to open them to yo
 close when the sandbox stops. A host port that's already in use is reported, and the sandbox still
 starts.
 
-### Editors over SSH: Cursor, VS Code (experimental, not yet tested)
+### Editors over SSH: Cursor, VS Code
 
-Port publishing is the expected route for a desktop editor's remote mode: an `sshd` in the image,
-started as the agent user on a high port, published with `-p 2222:2222`, and the editor's
-Remote-SSH pointed at `localhost:2222`. The editor's agent then edits files and runs commands
-inside the VM, as the non-root user and under the egress policy. isolagent needs no change for it.
+The `cursor-sandbox` example runs an `sshd`, so a desktop editor's Remote-SSH can work inside the
+sandbox: its terminal, its agent's commands and its file edits run in the VM, as the non-root user
+and under the egress policy. Checked on macOS on 2026-10-30 with Cursor and VS Code 1.129.
 
-Nothing in that chain has been run yet, so treat it as a sketch, not a feature. Known open points:
+1. **Trust your SSH key.** Add your public key to the flavor's `authorized_keys`, in your copy of
+   the flavor (not the repository's example):
 
-- A non-root `sshd` can only log in as the image user, which is what we want; it needs its own
-  host key and `-p`, and the long-lived connection goes through the port forwarder.
-- The editor installs its server component into the VM on first connect (Cursor: `~/.cursor-server`,
-  from `.cursor-cdn.com` and `downloads.cursor.com`, which the flavor must allow). The disk is fresh
-  every start, so without persisting that directory it's downloaded every time.
-- The sandbox covers tool execution only. A desktop editor's model traffic, and the file contents it
-  sends as context, go from the editor on the host to its vendor under your subscription; the gate
-  never sees them, and `[vertex]`/`[bedrock]` don't apply.
-- A git write policy in the agents' managed settings (if your flavor has one; the examples don't)
-  doesn't reach an editor that runs git itself; it would have to be re-expressed in the editor's
-  own permissions.
+   ```sh
+   cat ~/.ssh/id_ed25519.pub >> ~/isolagent-flavors/cursor-sandbox/authorized_keys
+   ```
 
-The way to turn this into a supported path: extend a flavor with `openssh-server` and a `setup`
-line for `sshd`, connect with plain `ssh` first, then with the editor, and write up what it took.
+   No key yet? `ssh-keygen -t ed25519` makes one. Only the public half (`.pub`) goes into the
+   flavor; the private key stays on your machine. Leave the file without a key, and `sshd` doesn't
+   start.
+2. **Allow the editor's download.** Uncomment its hosts in the flavor's `isolagent.toml`
+   (`downloads.cursor.com` for Cursor).
+3. **Build:** `isolagent build ~/isolagent-flavors/cursor-sandbox`. The build copies
+   `authorized_keys` into the image and makes the sandbox's own SSH host key, so changing either
+   means building again.
+4. **Start the sandbox with the port published:** `isolagent run --flavor cursor-sandbox -p 2222`
+   (or add `--shell`). The sandbox lives as long as that terminal session does.
+5. **Connect:** in the editor, "Remote-SSH: Connect to Host…", type `cursor@127.0.0.1:2222`, accept
+   the host key, and open `/work`. VS Code may ask which SSH config file to save the host in; the
+   first one (`~/.ssh/config`) is fine.
+
+The editor uses your usual SSH setup: your default key or ssh-agent. For a key with another name,
+add a host to `~/.ssh/config` and connect to `isolagent` instead:
+
+```
+Host isolagent
+  HostName 127.0.0.1
+  Port 2222
+  User cursor
+  IdentityFile ~/.ssh/my_other_key
+```
+
+After a rebuild, SSH warns that the host key changed (the build made a new one). Forget the old one
+with `ssh-keygen -R "[127.0.0.1]:2222"` and connect again.
+
+How it fits together:
+
+- `sshd` runs as the image user on the guest's `127.0.0.1:2222`, and `-p` publishes it on the
+  host's `127.0.0.1` only. Password logins are off. The host key is made at build time, so it
+  changes only when the image is rebuilt (expect a host-key warning then).
+- An SSH session doesn't get the agent's environment, so the entrypoint hands it to `sshd`
+  (`~/.ssh/environment`): the proxy, the CA and the placeholders, as in `exec`.
+- The editor's server goes to `~/.cursor-server` or `~/.vscode-server`, which point into the
+  state folder: it's downloaded on the first connect and after an editor update, not at every
+  start. After a sandbox restart, both editors reconnected with no download.
+- Cursor's server download is one host (`downloads.cursor.com`); VS Code's is three. VS Code's
+  telemetry (`mobile.events.data.microsoft.com`) and a probe of `169.254.169.254` are denied, harmlessly.
+
+**What the sandbox doesn't cover.** The editor's model traffic, and the file contents it sends as
+context, go from the editor on your host to Cursor (or GitHub/Microsoft) under your subscription.
+The gate never sees them, and `[vertex]`/`[bedrock]` don't apply. Only tool execution is isolated,
+so this is a weaker guarantee than an agent CLI in the sandbox, whose traffic all passes the gate.
+A git write policy in an agent's managed settings doesn't reach the editor either; it would have to
+be re-expressed in the editor's own settings.
+
+Not yet checked: sessions of many hours through the port forwarder, and VS Code's own agent
+(Copilot) running tools in the sandbox.
 
 ## Docker inside the sandbox
 
@@ -564,9 +613,9 @@ Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-pr
 
 ### Fixed in code, not configurable
 
-The keychain item names (`linear-api-key`, `anthropic-api-key`, `bedrock-api-key`), the hosts a
-credential is injected into (`.github.com`, `mcp.linear.app`, `api.linear.app`, the two Bedrock
-hosts of the region), the proxy and credential ports (3128, 3129, 8181), instance names, and the
+The keychain item names (`linear-api-key`, `cursor-api-key`, `anthropic-api-key`, `bedrock-api-key`),
+the hosts a credential is injected into (`.github.com`, `mcp.linear.app`, `api.linear.app`,
+`api2.cursor.sh`, the two Bedrock hosts of the region), the proxy and credential ports (3128, 3129, 8181), instance names, and the
 paths under `~/Library/Application Support/isolagent`.
 
 ### `config.toml` example
@@ -635,12 +684,14 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
   claude-sandbox/     # Claude Code (the default flavor for run and clean)
   claude-python/      # Claude Code, with Python tools in its Dockerfile
   opencode-sandbox/   # opencode
+  cursor-sandbox/     # the Cursor CLI (cursor-agent)
 ```
 
 | Name starts with | Agent | User | Agent state in the VM |
 |---|---|---|---|
 | `claude` | Claude Code (`-c` → `--continue`, `-s` → `--resume`) | `claude` | `~/.claude-data` |
 | `opencode` | opencode (`-c`, `-s`) | `opencode` | `~/.local/share/opencode` |
+| `cursor` | Cursor CLI (`-c` → `--continue`, `-s` → `--resume`) | `cursor` | `~/.cursor` |
 
 - Names use lowercase letters, digits and single dashes. `build` rejects any other name
   before it starts.
@@ -673,19 +724,20 @@ What isolagent expects from a flavor's image; [Getting started](#getting-started
 
 **What the image must provide.** isolagent relies on these; anything else is up to you.
 
-| | `claude…` flavors | `opencode…` flavors |
-|---|---|---|
-| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` |
-| Agent on `PATH` | `claude` | `opencode` |
-| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it |
-| `zsh` installed | yes (`exec` and `--shell` run it) | yes |
+| | `claude…` flavors | `opencode…` flavors | `cursor…` flavors |
+|---|---|---|---|
+| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` | `cursor`, home `/home/cursor` |
+| Agent on `PATH` | `claude` | `opencode` | `cursor-agent` |
+| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that |
+| `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes |
 
 - **`ENTRYPOINT` must end in `exec "$@"`.** `run` passes the agent command (`claude --continue`,
   …) as its arguments; `run --shell` passes nothing, so set `CMD ["zsh"]`. `exec` into a running
   sandbox skips the entrypoint.
 - **Host files are dropped in, not installed.** At start isolagent copies `~/.claude/CLAUDE.md`,
   `settings.json` and `settings.local.json` to `~/.host-claude/` in the guest (opencode gets
-  `CLAUDE.md` only), and `~/.p10k.zsh` to the user's home, all root-owned and read-only. If you
+  `CLAUDE.md` only, Cursor nothing: the Cursor CLI reads a project's `AGENTS.md` and `CLAUDE.md`
+  itself), and `~/.p10k.zsh` to the user's home, all root-owned and read-only. If you
   want them used, the entrypoint must copy or merge them, e.g. into the agent's state dir or an
   `AGENTS.md`.
 - **Optional, rootless Docker:** install Docker CE with its rootless extras (`dockerd-rootless.sh`),
@@ -796,8 +848,8 @@ Linux hasn't been measured yet: `vmbench` is built for macOS only.
 - No container resource limits, and pulled container images are re-pulled after each restart.
 - Published ports can't be removed one at a time; they last until the sandbox stops.
 - Image assets are pinned by version but not yet by checksum.
-- Editors over SSH (Cursor, VS Code Remote-SSH) are a sketch, not a tested path: see
-  [Editors over SSH](#editors-over-ssh-cursor-vs-code-experimental-not-yet-tested).
+- Editors over SSH isolate only tool execution, not the editor's model traffic: see
+  [Editors over SSH](#editors-over-ssh-cursor-vs-code).
 
 ## Maintainer and license
 

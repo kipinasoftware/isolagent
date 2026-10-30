@@ -24,6 +24,7 @@ var everything = map[string]string{
 	"git config --global user.email":                         "erkka@example.com",
 	"gh auth token":                                          "gho_token",
 	"security find-generic-password -s linear-api-key -w":    "lin_key",
+	"security find-generic-password -s cursor-api-key -w":    "crsr_key",
 	"security find-generic-password -s anthropic-api-key -w": "sk-ant-key",
 }
 
@@ -31,7 +32,7 @@ func TestCollectEverything(t *testing.T) {
 	r := collect(fakeRun(everything), noEnv, "darwin")
 	want := []string{
 		"GIT_AUTHOR_NAME=Erkka", "GIT_AUTHOR_EMAIL=erkka@example.com", "GIT_COMMITTER_NAME=Erkka", "GIT_COMMITTER_EMAIL=erkka@example.com",
-		"GH_TOKEN=gho_token", "LINEAR_API_KEY=lin_key", "ANTHROPIC_API_KEY=sk-ant-key",
+		"GH_TOKEN=gho_token", "LINEAR_API_KEY=lin_key", "CURSOR_API_KEY=crsr_key", "ANTHROPIC_API_KEY=sk-ant-key", // gitleaks:allow (fake test values)
 	}
 	if !slices.Equal(r.Env, want) || len(r.Notes) != 0 {
 		t.Errorf("env %q notes %q", r.Env, r.Notes)
@@ -49,7 +50,7 @@ func TestCollectMissingSources(t *testing.T) {
 		t.Errorf("env %q, want only the git author", r.Env)
 	}
 	if len(r.Notes) != 2 || !strings.Contains(r.Notes[0], "GitHub") || !strings.Contains(r.Notes[1], "Linear") {
-		t.Errorf("notes %q, want GitHub and Linear (the Anthropic key is optional and silent)", r.Notes)
+		t.Errorf("notes %q, want GitHub and Linear (the Cursor and Anthropic keys are optional and silent)", r.Notes)
 	}
 }
 
@@ -104,7 +105,7 @@ func TestCollectOnLinux(t *testing.T) {
 			return fakeRun(everything)(name, args...)
 		}
 	}
-	envKeys := map[string]string{"LINEAR_API_KEY": "lin_env", "ANTHROPIC_API_KEY": "sk-env"}
+	envKeys := map[string]string{"LINEAR_API_KEY": "lin_env", "CURSOR_API_KEY": "crsr_env", "ANTHROPIC_API_KEY": "sk-env"} // gitleaks:allow (fake test values)
 
 	t.Run("keys from the environment", func(t *testing.T) {
 		ran = nil
@@ -181,15 +182,15 @@ func TestBadToken(t *testing.T) {
 
 // A GitHub token or Linear key that can't be a token is dropped with a note, not injected.
 func TestCollectRejectsBadTokens(t *testing.T) {
-	env := map[string]string{"GH_TOKEN": `"gho_quoted"`, "LINEAR_API_KEY": "lin key"}
+	env := map[string]string{"GH_TOKEN": `"gho_quoted"`, "LINEAR_API_KEY": "lin key", "CURSOR_API_KEY": "crsr\nkey"} // gitleaks:allow (fake test values)
 	r := collect(fakeRun(everything), func(k string) string { return env[k] }, "darwin")
 	for _, e := range r.Env {
-		if strings.HasPrefix(e, "GH_TOKEN=") || strings.HasPrefix(e, "LINEAR_API_KEY=") {
+		if strings.HasPrefix(e, "GH_TOKEN=") || strings.HasPrefix(e, "LINEAR_API_KEY=") || strings.HasPrefix(e, "CURSOR_API_KEY=") {
 			t.Errorf("got %s; a bad token must not be used", e)
 		}
 	}
 	notes := strings.Join(r.Notes, "\n")
-	if !strings.Contains(notes, "GH_TOKEN has characters") || !strings.Contains(notes, "LINEAR_API_KEY has characters") {
+	if !strings.Contains(notes, "GH_TOKEN has characters") || !strings.Contains(notes, "LINEAR_API_KEY has characters") || !strings.Contains(notes, "CURSOR_API_KEY has characters") {
 		t.Errorf("notes %q, want one for each bad token", r.Notes)
 	}
 }
