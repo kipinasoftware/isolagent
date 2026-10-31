@@ -37,7 +37,7 @@ func TestBedrockWiring(t *testing.T) {
 			if got := bedrockRules(tt.bedrock); !slices.Equal(got, tt.rules) {
 				t.Errorf("rules %q, want %q", got, tt.rules)
 			}
-			r, extra := bedrockKey(tt.bedrock, noKeychain, tt.getenv)
+			r, extra := bedrockKey(tt.bedrock, noKeychain, tt.getenv, creds.Sources{})
 			if got := slices.Equal(r.Env, []string{"AWS_BEARER_TOKEN_BEDROCK=ABSKreal"}); got != tt.env {
 				t.Errorf("env %q, want the key: %v", r.Env, tt.env)
 			}

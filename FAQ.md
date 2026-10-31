@@ -93,6 +93,13 @@ environment variable always wins; the store is consulted only when it's unset or
 are fixed in `internal/creds/creds.go`. The README's Credentials section has the `secret-tool store`
 commands.
 
+**Can the secrets come from 1Password, Vault or another manager instead?**
+Yes: `[secrets]` in `config.toml` names the command that prints each one (`op read …`,
+`vault kv get …`), or a 1Password `op://` ref. It runs on the host at every start, wins over the
+env var and the keychain, and the value is injected like any other. If it fails, the sandbox starts
+without that secret, with a note, and doesn't fall back to a keychain copy. The README's "Secret
+managers" section has the details.
+
 **And on a Linux machine without a keyring?**
 Use the environment variables. A missing `secret-tool`, a locked keyring or a missing item is not an
 error: isolagent notes where it looked and starts without that key.

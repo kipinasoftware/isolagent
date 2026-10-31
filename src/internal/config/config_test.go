@@ -165,3 +165,39 @@ func TestBedrock(t *testing.T) {
 		t.Errorf("bedrock configured by default: %+v, %v", c.Bedrock, err)
 	}
 }
+
+func TestSecrets(t *testing.T) {
+	c, err := load(t, flavors+`[secrets]
+GH_TOKEN       = { command = ["vault", "kv", "get", "-field=token", "secret/github"] }
+LINEAR_API_KEY = { ref = "op://Work/Linear/api-key" }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"GH_TOKEN":       {"vault", "kv", "get", "-field=token", "secret/github"},
+		"LINEAR_API_KEY": {"op", "read", "op://Work/Linear/api-key"}, // a ref becomes op read
+	}
+	if got := c.SecretCommands(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("commands %q, want %q", got, want)
+	}
+	if c, _ := load(t, flavors); len(c.SecretCommands()) != 0 {
+		t.Errorf("secrets without [secrets]: %q", c.SecretCommands())
+	}
+
+	for _, tt := range []struct{ name, body, want string }{
+		{"a secret isolagent doesn't read", `GITLAB_TOKEN = { command = ["x"] }`, "GITLAB_TOKEN: not a secret isolagent reads"},
+		{"both", `GH_TOKEN = { command = ["x"], ref = "op://a/b/c" }`, "exactly one of command and ref"},
+		{"neither", `GH_TOKEN = {}`, "exactly one of command and ref"},
+		{"empty command", `GH_TOKEN = { command = [] }`, "exactly one of command and ref"},
+		{"empty program", `GH_TOKEN = { command = [""] }`, "needs a program"},
+		{"another manager's ref", `GH_TOKEN = { ref = "bw://github" }`, "only 1Password's op:// refs"},
+		{"a typo", `GH_TOKEN = { cmd = ["x"] }`, "unknown keys: secrets.GH_TOKEN.cmd"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := load(t, flavors+"[secrets]\n"+tt.body+"\n"); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error containing %q", err, tt.want)
+			}
+		})
+	}
+}

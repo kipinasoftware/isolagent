@@ -5,12 +5,14 @@
 package creds
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // Runner runs a host command and returns its trimmed stdout. Tests replace it.
@@ -27,6 +29,62 @@ func Run(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// secretTimeout bounds a [secrets] command: long enough to answer a Touch ID
+// prompt, short enough that a hung manager doesn't hold the start for long.
+var secretTimeout = 30 * time.Second // a var so tests can shorten it
+
+// RunSecret is the Runner for [secrets] commands. Unlike Run it gives the
+// command no stdin (a CLI that would prompt in the terminal fails instead of
+// waiting) and drops stderr, which might hold the secret, so no note or log
+// can carry it. It gives up after secretTimeout.
+func RunSecret(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), secretTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second // a child that keeps stdout open can't hold the start past the timeout
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		err = fmt.Errorf("timed out after %s", secretTimeout)
+	}
+	return strings.TrimSpace(string(out)), err
+}
+
+// Sources are the [secrets] commands, by the env var each fills, and the
+// Runner for them (RunSecret; tests replace it). A configured command is the
+// only place its secret comes from: it wins over the env var, and when it
+// fails there's no fallback to the keychain, whose copy may be stale.
+type Sources struct {
+	Commands map[string][]string
+	Run      Runner
+}
+
+// fromSource reads envKey from its [secrets] command. ok says whether one is
+// configured; then v is the value, or "" with a note on why there's none.
+func (s Sources) fromSource(envKey string) (v, note string, ok bool) {
+	cmd, ok := s.Commands[envKey]
+	if !ok {
+		return "", "", false
+	}
+	v, err := s.Run(cmd[0], cmd[1:]...)
+	switch {
+	case err != nil:
+		return "", fmt.Sprintf("%s: its [secrets] command (%s) failed: %v. Starting without it; run the command yourself to see why", envKey, shown(cmd), err), true
+	case v == "":
+		return "", fmt.Sprintf("%s: its [secrets] command (%s) printed nothing. Starting without it", envKey, shown(cmd)), true
+	}
+	return v, "", true
+}
+
+// shown is how a note names a [secrets] command: in full for a 1Password
+// read (an op:// ref is a path, not a secret), else only the program, since
+// other arguments can hold a token.
+func shown(cmd []string) string {
+	if len(cmd) == 3 && cmd[0] == "op" && cmd[1] == "read" && strings.HasPrefix(cmd[2], "op://") {
+		return strings.Join(cmd, " ")
+	}
+	return cmd[0]
+}
+
 // Result is what the sandbox gets: env vars, and a note for each source that
 // is missing (skipped, never fatal).
 type Result struct {
@@ -34,10 +92,10 @@ type Result struct {
 	Notes []string
 }
 
-// Collect gathers every source. getenv reads the host's environment, which
-// wins over the commands.
-func Collect(run Runner, getenv func(string) string) Result {
-	return collect(run, getenv, runtime.GOOS)
+// Collect gathers every source. A [secrets] command in src wins; then
+// getenv, the host's environment, wins over the built-in commands.
+func Collect(run Runner, getenv func(string) string, src Sources) Result {
+	return collect(run, getenv, runtime.GOOS, src)
 }
 
 // keychain is the command that reads a secret from the OS's secret store: the
@@ -90,9 +148,26 @@ func badToken(envKey, v string) string {
 	return fmt.Sprintf("%s has characters a token can't have (quotes, spaces or a line break?): not used", envKey)
 }
 
-func collect(run Runner, getenv func(string) string, goos string) Result {
+func collect(run Runner, getenv func(string) string, goos string, src Sources) Result {
 	var r Result
-	value := func(envKey string, cmd ...string) string { return lookup(run, getenv, envKey, cmd...) }
+	// fromSource is set for a secret that has a [secrets] command, whose own
+	// note replaces the "no …" note about the keychain or gh.
+	fromSource := map[string]bool{}
+	value := func(envKey string, cmd ...string) string {
+		if v, note, ok := src.fromSource(envKey); ok {
+			fromSource[envKey] = true
+			if note != "" {
+				r.Notes = append(r.Notes, note)
+			}
+			return v
+		}
+		return lookup(run, getenv, envKey, cmd...)
+	}
+	missing := func(envKey, note string) {
+		if !fromSource[envKey] {
+			r.Notes = append(r.Notes, note)
+		}
+	}
 
 	name := value("GIT_USER_NAME", "git", "config", "--global", "user.name")
 	email := value("GIT_USER_EMAIL", "git", "config", "--global", "user.email")
@@ -109,7 +184,7 @@ func collect(run Runner, getenv func(string) string, goos string) Result {
 			r.Env = append(r.Env, "GH_TOKEN="+v)
 		}
 	} else {
-		r.Notes = append(r.Notes, "no GitHub token (gh missing or not logged in): gh and git push won't be authenticated")
+		missing("GH_TOKEN", "no GitHub token (gh missing or not logged in): gh and git push won't be authenticated")
 	}
 
 	if v := value("LINEAR_API_KEY", keychain(goos, "linear-api-key")...); v != "" {
@@ -119,7 +194,7 @@ func collect(run Runner, getenv func(string) string, goos string) Result {
 			r.Env = append(r.Env, "LINEAR_API_KEY="+v)
 		}
 	} else {
-		r.Notes = append(r.Notes, "no Linear key ("+store(goos, "linear-api-key")+", or $LINEAR_API_KEY): the Linear MCP server won't be registered")
+		missing("LINEAR_API_KEY", "no Linear key ("+store(goos, "linear-api-key")+", or $LINEAR_API_KEY): the Linear MCP server won't be registered")
 	}
 
 	// Optional: without it, the Cursor CLI uses its own login (cursor-agent login, kept in the state dir).
@@ -138,17 +213,23 @@ func collect(run Runner, getenv func(string) string, goos string) Result {
 	return r
 }
 
-// BedrockKey reads the Bedrock API key for [bedrock] without an account:
-// $AWS_BEARER_TOKEN_BEDROCK, else the keychain item bedrock-api-key (macOS) or
+// BedrockKey reads the Bedrock API key for [bedrock] without an account: its
+// [secrets] command when there is one, else $AWS_BEARER_TOKEN_BEDROCK, else the keychain item bedrock-api-key (macOS) or
 // Secret Service item service=bedrock-api-key (Linux). It's separate from Collect so the key is read only for a sandbox that
 // uses it; Placeholders(env, Bedrock(region)) then keeps it on the host.
-func BedrockKey(run Runner, getenv func(string) string) Result {
-	return bedrockKey(run, getenv, runtime.GOOS)
+func BedrockKey(run Runner, getenv func(string) string, src Sources) Result {
+	return bedrockKey(run, getenv, runtime.GOOS, src)
 }
 
-func bedrockKey(run Runner, getenv func(string) string, goos string) Result {
+func bedrockKey(run Runner, getenv func(string) string, goos string, src Sources) Result {
 	const envKey = "AWS_BEARER_TOKEN_BEDROCK"
-	v := lookup(run, getenv, envKey, keychain(goos, "bedrock-api-key")...)
+	v, note, ok := src.fromSource(envKey)
+	if note != "" {
+		return Result{Notes: []string{note}}
+	}
+	if !ok {
+		v = lookup(run, getenv, envKey, keychain(goos, "bedrock-api-key")...)
+	}
 	if v == "" {
 		return Result{Notes: []string{"no Bedrock API key (" + store(goos, "bedrock-api-key") + ", or $" + envKey + "): the agent can't reach Bedrock"}}
 	}

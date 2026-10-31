@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -36,6 +37,30 @@ type Config struct {
 	// Bedrock, when set, makes the agent use Amazon Bedrock instead of its
 	// own login. Not together with Vertex.
 	Bedrock *Bedrock `toml:"bedrock"`
+	// Secrets says where a host secret comes from instead of its env var or
+	// keychain item, by the env var it fills: a secret manager's CLI.
+	Secrets map[string]Secret `toml:"secrets"`
+}
+
+// Secret is one [secrets] entry: Command, run on the host, prints the value;
+// Ref is shorthand for a 1Password reference (op://…), read with op read.
+// Exactly one of the two; after Load, Command is set either way.
+type Secret struct {
+	Command []string `toml:"command"`
+	Ref     string   `toml:"ref"`
+}
+
+// SecretNames are the env vars [secrets] can fill: the host secrets
+// isolagent reads (creds.Collect, creds.BedrockKey).
+var SecretNames = []string{"GH_TOKEN", "LINEAR_API_KEY", "CURSOR_API_KEY", "ANTHROPIC_API_KEY", "AWS_BEARER_TOKEN_BEDROCK"}
+
+// SecretCommands is [secrets] as the command for each env var.
+func (c *Config) SecretCommands() map[string][]string {
+	out := make(map[string][]string, len(c.Secrets))
+	for name, s := range c.Secrets {
+		out[name] = s.Command
+	}
+	return out
 }
 
 // Bedrock is the [bedrock] table. Account picks the mode: with it, role
@@ -168,6 +193,26 @@ func (c *Config) fill(home string) error {
 		if err := c.checkBedrock(); err != nil {
 			return fmt.Errorf("[bedrock]: %w", err)
 		}
+	}
+	return c.checkSecrets()
+}
+
+// checkSecrets checks [secrets] and turns each ref into its command.
+func (c *Config) checkSecrets() error {
+	for name, s := range c.Secrets {
+		switch {
+		case !slices.Contains(SecretNames, name):
+			return fmt.Errorf("[secrets] %s: not a secret isolagent reads (%s)", name, strings.Join(SecretNames, ", "))
+		case (len(s.Command) > 0) == (s.Ref != ""):
+			return fmt.Errorf("[secrets] %s: set exactly one of command and ref", name)
+		case s.Ref != "" && !strings.HasPrefix(s.Ref, "op://"):
+			return fmt.Errorf("[secrets] %s: ref %q: only 1Password's op:// refs; for other managers, use command", name, s.Ref)
+		case s.Ref != "":
+			s.Command = []string{"op", "read", s.Ref}
+		case s.Command[0] == "":
+			return fmt.Errorf("[secrets] %s: command needs a program to run", name)
+		}
+		c.Secrets[name] = s
 	}
 	return nil
 }

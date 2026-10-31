@@ -379,6 +379,46 @@ The allowlist needs the endpoints themselves: `aiplatform.googleapis.com` (or th
 `oauth2.googleapis.com` or an identity provider, since the host does that. `[bedrock]` adds its two
 hosts itself.
 
+### Secret managers
+
+To keep a secret only in a secret manager, with no keychain copy and nothing exported in your
+shell, tell isolagent the command that reads it, in `config.toml`:
+
+```toml
+[secrets]
+GH_TOKEN                 = { ref = "op://Work/GitHub/token" }        # 1Password: op read
+LINEAR_API_KEY           = { command = ["op", "read", "op://Work/Linear/api-key"] }
+AWS_BEARER_TOKEN_BEDROCK = { command = ["vault", "kv", "get", "-field=key", "secret/bedrock"] }
+CURSOR_API_KEY           = { command = ["bw", "get", "password", "cursor-api-key"] }
+```
+
+- **Any manager with a CLI works:** `op`, `bw`, `vault`, `aws secretsmanager get-secret-value`,
+  `doppler secrets get --plain`, `pass`, `gopass`. isolagent depends on none of them. Install the
+  one you use and log in to it on the host. `ref` is a shorthand for 1Password only.
+- **What it replaces:** a configured command wins over the env var and the keychain or `gh`.
+  Secrets without one are read as before.
+- **When it runs:** at every sandbox start, on the host, without a shell. A rotated or revoked
+  secret applies at the next start.
+- **The value gets no special path:** it's injected as a placeholder like any other, so
+  `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY` and the Bedrock key never enter the VM.
+  `ANTHROPIC_API_KEY` stays plain, as before.
+- **When the command fails** (the CLI is missing, the vault is locked, 30 seconds pass, or it
+  prints nothing), the sandbox starts without that secret, with a note. There's no fallback to
+  the keychain: its copy might be the stale one you moved away from. The note never shows the
+  command's output, which could hold the secret, so run the command yourself to see why. It names
+  only the program, since arguments can hold a token too, except for a 1Password read, whose
+  `op://` ref it shows in full: a ref is a path, not a secret.
+- **No terminal:** the command gets no input, so a CLI that would ask for a password in the
+  terminal fails instead. 1Password's desktop app integration asks with Touch ID, which works.
+  Bitwarden needs `BW_SESSION` in the environment you run isolagent from.
+- **macOS and 1Password:** the terminal you run isolagent from needs macOS's permission to access
+  other apps' data (System Settings → Privacy & Security → Full Disk Access, or "Allow" when macOS
+  asks). Without it, `op` can't find the desktop app and says "You are not currently signed in",
+  even with the app unlocked and "Integrate with 1Password CLI" on. `op vault list --debug` then
+  shows `settings.json: operation not permitted`.
+- **Only `config.toml` can declare these.** A command in a flavor's or project's settings would
+  run on the host with your login, and the agent can edit a project's.
+
 ## Amazon Bedrock
 
 With `[bedrock]` in the config, the agent uses Claude on Amazon Bedrock instead of its own login.
@@ -601,6 +641,13 @@ their own `config.toml` and changes nothing in the flavors.
 | `models.opus`, `models.sonnet`, `models.haiku` | The inference profile id behind each slot; `haiku` is also opencode's small model |
 | `models.opencode` | opencode's main model when it differs from `start`; a slot or an id |
 
+**`[secrets]`**: where a host secret comes from instead of its env var or keychain item ([Secret managers](#secret-managers)). One key per secret: `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `ANTHROPIC_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`. <!-- gitleaks:allow (secret names, not values) -->
+
+| Value | Meaning |
+|---|---|
+| `{ command = ["prog", "arg", …] }` | Run on the host, without a shell; its output is the value |
+| `{ ref = "op://vault/item/field" }` | 1Password: the same as `command = ["op", "read", "<ref>"]` |
+
 ### `isolagent.toml` and `.isolagent.toml`: every key
 
 | Key | Meaning |
@@ -614,6 +661,7 @@ Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-pr
 ### Fixed in code, not configurable
 
 The keychain item names (`linear-api-key`, `cursor-api-key`, `anthropic-api-key`, `bedrock-api-key`),
+the secrets `[secrets]` can name, the 30-second limit for a `[secrets]` command,
 the hosts a credential is injected into (`.github.com`, `mcp.linear.app`, `api.linear.app`,
 `api2.cursor.sh`, the two Bedrock hosts of the region), the proxy and credential ports (3128, 3129, 8181), instance names, and the
 paths under `~/Library/Application Support/isolagent`.

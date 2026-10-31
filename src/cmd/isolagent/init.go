@@ -49,6 +49,10 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 # sonnet   = "us.anthropic.claude-sonnet-5-5"
 # haiku    = "us.anthropic.claude-haiku-5-5"   # background work (unset: Claude Code uses sonnet); also opencode's small model
 # opencode = "us.openai.gpt-6.1-sol"  # opencode's main model when it differs from start (it runs any Bedrock model)
+
+# [secrets]                           # a host secret from a secret manager instead of its env var or keychain item; see README, Credentials
+# GH_TOKEN       = { command = ["vault", "kv", "get", "-field=token", "secret/github"] }   # any command that prints the value
+# LINEAR_API_KEY = { ref = "op://Work/Linear/api-key" }                                   # 1Password, read with op read
 `
 
 // projectTemplate is the .isolagent.toml init --project writes.

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeRun answers commands from a table; anything else fails, like a missing tool.
@@ -29,7 +30,7 @@ var everything = map[string]string{
 }
 
 func TestCollectEverything(t *testing.T) {
-	r := collect(fakeRun(everything), noEnv, "darwin")
+	r := collect(fakeRun(everything), noEnv, "darwin", Sources{})
 	want := []string{
 		"GIT_AUTHOR_NAME=Erkka", "GIT_AUTHOR_EMAIL=erkka@example.com", "GIT_COMMITTER_NAME=Erkka", "GIT_COMMITTER_EMAIL=erkka@example.com",
 		"GH_TOKEN=gho_token", "LINEAR_API_KEY=lin_key", "CURSOR_API_KEY=crsr_key", "ANTHROPIC_API_KEY=sk-ant-key", // gitleaks:allow (fake test values)
@@ -45,7 +46,7 @@ func TestCollectMissingSources(t *testing.T) {
 		"git config --global user.name":  "Erkka",
 		"git config --global user.email": "erkka@example.com",
 		"gh auth token":                  "", // installed but logged out: empty output counts as missing
-	}), noEnv, "darwin")
+	}), noEnv, "darwin", Sources{})
 	if len(r.Env) != 4 || !strings.HasPrefix(r.Env[0], "GIT_AUTHOR_NAME=") {
 		t.Errorf("env %q, want only the git author", r.Env)
 	}
@@ -56,14 +57,14 @@ func TestCollectMissingSources(t *testing.T) {
 
 func TestCollectEnvWins(t *testing.T) {
 	env := map[string]string{"GH_TOKEN": "from-env", "GIT_USER_NAME": "Env Name", "GIT_USER_EMAIL": "env@example.com"}
-	r := collect(fakeRun(everything), func(k string) string { return env[k] }, "darwin")
+	r := collect(fakeRun(everything), func(k string) string { return env[k] }, "darwin", Sources{})
 	if !slices.Contains(r.Env, "GH_TOKEN=from-env") || !slices.Contains(r.Env, "GIT_AUTHOR_NAME=Env Name") {
 		t.Errorf("env %q, want the Mac's env to win", r.Env)
 	}
 }
 
 func TestCollectHalfAGitAuthor(t *testing.T) {
-	r := collect(fakeRun(map[string]string{"git config --global user.name": "Erkka"}), noEnv, "darwin")
+	r := collect(fakeRun(map[string]string{"git config --global user.name": "Erkka"}), noEnv, "darwin", Sources{})
 	for _, e := range r.Env {
 		if strings.HasPrefix(e, "GIT_") {
 			t.Errorf("set %s without an email", e)
@@ -109,7 +110,7 @@ func TestCollectOnLinux(t *testing.T) {
 
 	t.Run("keys from the environment", func(t *testing.T) {
 		ran = nil
-		r := collect(run, func(k string) string { return envKeys[k] }, "linux")
+		r := collect(run, func(k string) string { return envKeys[k] }, "linux", Sources{})
 		for _, want := range []string{"LINEAR_API_KEY=lin_env", "ANTHROPIC_API_KEY=sk-env", "GH_TOKEN=gho_token"} {
 			if !slices.Contains(r.Env, want) {
 				t.Errorf("env %q lacks %q", r.Env, want)
@@ -124,7 +125,7 @@ func TestCollectOnLinux(t *testing.T) {
 	})
 	t.Run("keys from the Secret Service", func(t *testing.T) {
 		ran = nil
-		r := collect(secretTool("linear-api-key", "lin_secret"), noEnv, "linux")
+		r := collect(secretTool("linear-api-key", "lin_secret"), noEnv, "linux", Sources{})
 		if !slices.Contains(r.Env, "LINEAR_API_KEY=lin_secret") {
 			t.Errorf("env %q lacks the Secret Service key", r.Env)
 		}
@@ -133,13 +134,13 @@ func TestCollectOnLinux(t *testing.T) {
 		}
 	})
 	t.Run("the environment wins over the Secret Service", func(t *testing.T) {
-		r := collect(secretTool("linear-api-key", "lin_secret"), func(k string) string { return envKeys[k] }, "linux")
+		r := collect(secretTool("linear-api-key", "lin_secret"), func(k string) string { return envKeys[k] }, "linux", Sources{})
 		if !slices.Contains(r.Env, "LINEAR_API_KEY=lin_env") || slices.Contains(r.Env, "LINEAR_API_KEY=lin_secret") {
 			t.Errorf("env %q", r.Env)
 		}
 	})
 	t.Run("no keys: the note says where to put one", func(t *testing.T) {
-		r := collect(run, noEnv, "linux")
+		r := collect(run, noEnv, "linux", Sources{})
 		for _, e := range r.Env {
 			if strings.HasPrefix(e, "LINEAR_API_KEY=") || strings.HasPrefix(e, "ANTHROPIC_API_KEY=") {
 				t.Errorf("got %s without it being set", e)
@@ -183,7 +184,7 @@ func TestBadToken(t *testing.T) {
 // A GitHub token or Linear key that can't be a token is dropped with a note, not injected.
 func TestCollectRejectsBadTokens(t *testing.T) {
 	env := map[string]string{"GH_TOKEN": `"gho_quoted"`, "LINEAR_API_KEY": "lin key", "CURSOR_API_KEY": "crsr\nkey"} // gitleaks:allow (fake test values)
-	r := collect(fakeRun(everything), func(k string) string { return env[k] }, "darwin")
+	r := collect(fakeRun(everything), func(k string) string { return env[k] }, "darwin", Sources{})
 	for _, e := range r.Env {
 		if strings.HasPrefix(e, "GH_TOKEN=") || strings.HasPrefix(e, "LINEAR_API_KEY=") || strings.HasPrefix(e, "CURSOR_API_KEY=") {
 			t.Errorf("got %s; a bad token must not be used", e)
@@ -233,7 +234,7 @@ func TestBedrockKey(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ran = nil
-			r := bedrockKey(tt.run, tt.getenv, tt.goos)
+			r := bedrockKey(tt.run, tt.getenv, tt.goos, Sources{})
 			if (tt.env == "" && len(r.Env) != 0) || (tt.env != "" && !slices.Equal(r.Env, []string{tt.env})) {
 				t.Errorf("env %q, want %q", r.Env, tt.env)
 			}
@@ -247,5 +248,85 @@ func TestBedrockKey(t *testing.T) {
 				t.Errorf("a note shows the key: %q", r.Notes)
 			}
 		})
+	}
+}
+
+func TestSecretSources(t *testing.T) {
+	// The manager's CLI answers for GH_TOKEN; for LINEAR_API_KEY it fails.
+	manager := fakeRun(map[string]string{"op read op://Work/GitHub/token": "gho_from_op"}) // gitleaks:allow (fake test values)
+	src := Sources{Commands: map[string][]string{
+		"GH_TOKEN":       {"op", "read", "op://Work/GitHub/token"},
+		"LINEAR_API_KEY": {"vault", "kv", "get", "-field=key", "secret/linear-s3cr3t-path"},
+	}, Run: manager}
+	env := map[string]string{"GH_TOKEN": "from-env", "LINEAR_API_KEY": "lin_env"} // gitleaks:allow (fake test values)
+	r := collect(fakeRun(everything), func(k string) string { return env[k] }, "darwin", src)
+
+	if !slices.Contains(r.Env, "GH_TOKEN=gho_from_op") { // gitleaks:allow (fake test values)
+		t.Errorf("env %q: the configured source must win over the env var and gh", r.Env)
+	}
+	for _, e := range r.Env {
+		if strings.HasPrefix(e, "LINEAR_API_KEY=") {
+			t.Errorf("got %s: a failed source must not fall back to the env var or keychain", e)
+		}
+	}
+	if !slices.Contains(r.Env, "CURSOR_API_KEY=crsr_key") { // no source: the keychain as before // gitleaks:allow (fake test values)
+		t.Errorf("env %q: secrets without a source must still come from the keychain", r.Env)
+	}
+	notes := strings.Join(r.Notes, "\n")
+	if len(r.Notes) != 1 || !strings.Contains(notes, "LINEAR_API_KEY: its [secrets] command (vault) failed") {
+		t.Errorf("notes %q, want only the failed source's (no 'no Linear key' note too)", r.Notes)
+	}
+	if strings.Contains(notes, "s3cr3t") {
+		t.Errorf("note %q shows the command's arguments, which can hold a token", notes)
+	}
+
+	t.Run("empty output", func(t *testing.T) {
+		src := Sources{Commands: map[string][]string{"GH_TOKEN": {"op", "read", "x"}}, Run: fakeRun(map[string]string{"op read x": ""})}
+		r := collect(fakeRun(everything), noEnv, "darwin", src)
+		if slices.ContainsFunc(r.Env, func(e string) bool { return strings.HasPrefix(e, "GH_TOKEN=") }) ||
+			!strings.Contains(strings.Join(r.Notes, "\n"), "GH_TOKEN: its [secrets] command (op) printed nothing") {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+	})
+	t.Run("a bad value is checked like any token", func(t *testing.T) {
+		src := Sources{Commands: map[string][]string{"GH_TOKEN": {"op", "read", "x"}}, Run: fakeRun(map[string]string{"op read x": "gho one"})}
+		r := collect(fakeRun(everything), noEnv, "darwin", src)
+		if !strings.Contains(strings.Join(r.Notes, "\n"), "GH_TOKEN has characters") {
+			t.Errorf("notes %q", r.Notes)
+		}
+	})
+	t.Run("the Bedrock key", func(t *testing.T) {
+		src := Sources{Commands: map[string][]string{"AWS_BEARER_TOKEN_BEDROCK": {"op", "read", "x"}}, Run: fakeRun(map[string]string{"op read x": "ABSKfromop"})}
+		keychainToo := fakeRun(map[string]string{"security find-generic-password -s bedrock-api-key -w": "ABSKkeychain"})
+		if r := bedrockKey(keychainToo, noEnv, "darwin", src); !slices.Equal(r.Env, []string{"AWS_BEARER_TOKEN_BEDROCK=ABSKfromop"}) {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+		src.Commands["AWS_BEARER_TOKEN_BEDROCK"] = []string{"op", "read", "op://Private/Bedrock/credential"}
+		src.Run = fakeRun(nil) // fails
+		// The note shows an op:// ref in full: it's a path, and it's what to run to see why.
+		if r := bedrockKey(keychainToo, noEnv, "darwin", src); len(r.Env) != 0 || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "(op read op://Private/Bedrock/credential) failed") {
+			t.Errorf("env %q notes %q, want no key and only the source's note", r.Env, r.Notes)
+		}
+	})
+}
+
+// RunSecret runs real commands: sh is on every host the tests run on.
+func TestRunSecret(t *testing.T) {
+	if v, err := RunSecret("sh", "-c", "echo '  tok_123  '"); err != nil || v != "tok_123" {
+		t.Errorf("got %q %v", v, err)
+	}
+	// stderr is dropped, so the error can't carry what a failing CLI printed.
+	if _, err := RunSecret("sh", "-c", "echo tok_leaked >&2; exit 3"); err == nil || strings.Contains(err.Error(), "tok_leaked") {
+		t.Errorf("err %v: want a failure without the command's stderr", err)
+	}
+	// No stdin: a CLI that would wait for input sees end of file at once.
+	if v, err := RunSecret("sh", "-c", "read x || echo no-input"); err != nil || v != "no-input" {
+		t.Errorf("got %q %v", v, err)
+	}
+	defer func(d time.Duration) { secretTimeout = d }(secretTimeout)
+	secretTimeout = 200 * time.Millisecond
+	start := time.Now()
+	if _, err := RunSecret("sleep", "5"); err == nil || !strings.Contains(err.Error(), "timed out after 200ms") || time.Since(start) > 3*time.Second {
+		t.Errorf("err %v after %s: want a timeout", err, time.Since(start))
 	}
 }
