@@ -238,3 +238,29 @@ func bedrockKey(run Runner, getenv func(string) string, goos string, src Sources
 	}
 	return Result{Env: []string{envKey + "=" + v}}
 }
+
+// Configured reads a credential declared in config.toml's [inject]: its
+// [secrets] command when there is one, else $env, else the keychain item named
+// after it (ItemName; on Linux the Secret Service item with that service).
+// Placeholders(env, Custom(env, hosts)) then keeps it on the host.
+func Configured(run Runner, getenv func(string) string, src Sources, env string) Result {
+	return configured(run, getenv, runtime.GOOS, src, env)
+}
+
+func configured(run Runner, getenv func(string) string, goos string, src Sources, envKey string) Result {
+	item := ItemName(envKey)
+	v, note, ok := src.fromSource(envKey)
+	if note != "" {
+		return Result{Notes: []string{note}}
+	}
+	if !ok {
+		v = lookup(run, getenv, envKey, keychain(goos, item)...)
+	}
+	if v == "" {
+		return Result{Notes: []string{"no " + envKey + " (" + store(goos, item) + ", or $" + envKey + "): [inject] " + envKey + " is not set in the sandbox"}}
+	}
+	if note := badToken(envKey, v); note != "" {
+		return Result{Notes: []string{note}}
+	}
+	return Result{Env: []string{envKey + "=" + v}}
+}

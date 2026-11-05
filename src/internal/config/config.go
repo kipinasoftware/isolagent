@@ -40,6 +40,18 @@ type Config struct {
 	// Secrets says where a host secret comes from instead of its env var or
 	// keychain item, by the env var it fills: a secret manager's CLI.
 	Secrets map[string]Secret `toml:"secrets"`
+	// Inject declares more credentials the egress gate adds on the way out,
+	// by env var: for a tool in the image with its own API (an agent plugin,
+	// an MCP server). The guest gets a placeholder in that variable.
+	Inject map[string]Inject `toml:"inject"`
+}
+
+// Inject is one [inject] entry: the hosts the credential belongs to, exact
+// names or .domain (with subdomains). The value is read from the env var,
+// else the keychain item named after it in lower case with dashes
+// (creds.ItemName), else [secrets]. The hosts still need an allow rule.
+type Inject struct {
+	Hosts []string `toml:"hosts"`
 }
 
 // Secret is one [secrets] entry: Command, run on the host, prints the value;
@@ -194,15 +206,60 @@ func (c *Config) fill(home string) error {
 			return fmt.Errorf("[bedrock]: %w", err)
 		}
 	}
+	if err := c.checkInject(); err != nil {
+		return err
+	}
 	return c.checkSecrets()
+}
+
+// envName is what an [inject] key may be: an environment variable name.
+var envName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// checkInject checks [inject]: a new env var name, and at least one host,
+// each a name the gate's rules would take (example.com or .example.com),
+// normalized to lower case. They become the CA's name constraints, so
+// nothing else may get through.
+func (c *Config) checkInject() error {
+	for name, in := range c.Inject {
+		switch {
+		case !envName.MatchString(name):
+			return fmt.Errorf("[inject] %s: not an environment variable name (upper-case letters, digits and _)", name)
+		case slices.Contains(SecretNames, name):
+			return fmt.Errorf("[inject] %s: isolagent reads this one itself", name)
+		case len(in.Hosts) == 0:
+			return fmt.Errorf("[inject] %s: needs hosts, the ones the credential belongs to", name)
+		}
+		for i, h := range in.Hosts {
+			h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+			if !validHost(strings.TrimPrefix(h, ".")) {
+				return fmt.Errorf("[inject] %s: %q is not a host name (use example.com or .example.com)", name, in.Hosts[i])
+			}
+			in.Hosts[i] = h
+		}
+	}
+	return nil
+}
+
+// validHost accepts host names: letters, digits, hyphens and inner dots.
+func validHost(s string) bool {
+	if s == "" || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.Contains(s, "..") {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // checkSecrets checks [secrets] and turns each ref into its command.
 func (c *Config) checkSecrets() error {
 	for name, s := range c.Secrets {
+		_, injected := c.Inject[name]
 		switch {
-		case !slices.Contains(SecretNames, name):
-			return fmt.Errorf("[secrets] %s: not a secret isolagent reads (%s)", name, strings.Join(SecretNames, ", "))
+		case !slices.Contains(SecretNames, name) && !injected:
+			return fmt.Errorf("[secrets] %s: not a secret isolagent reads (%s, or an [inject] name)", name, strings.Join(SecretNames, ", "))
 		case (len(s.Command) > 0) == (s.Ref != ""):
 			return fmt.Errorf("[secrets] %s: set exactly one of command and ref", name)
 		case s.Ref != "" && !strings.HasPrefix(s.Ref, "op://"):

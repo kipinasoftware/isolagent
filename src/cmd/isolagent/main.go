@@ -469,6 +469,8 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 	c := creds.Collect(creds.Run, os.Getenv, src)
 	key, extra := bedrockKey(env.cfg.Bedrock, creds.Run, os.Getenv, src)
 	c.Env, c.Notes = append(c.Env, key.Env...), append(c.Notes, key.Notes...)
+	own, custom := injectKeys(env.cfg.Inject, creds.Run, os.Getenv, src)
+	c.Env, c.Notes, extra = append(c.Env, own.Env...), append(c.Notes, own.Notes...), append(extra, custom...)
 	for _, n := range c.Notes {
 		log.Print(n)
 	}

@@ -4,9 +4,13 @@
 
 allow = [
     # opencode: its model catalogue, and the provider SDKs it installs from npm at start
+    # (also a plugin's dependencies, the first time one is found in the state folder)
     "models.dev",
     ".opencode.ai",
     "registry.npmjs.org",
+
+    # A plugin's own hosts, e.g. the API its token is for ([inject] in config.toml adds the token):
+    # "api.example.com",
 
     # Model access: opencode has no login of its own. With [vertex] in config.toml:
     # "aiplatform.googleapis.com",

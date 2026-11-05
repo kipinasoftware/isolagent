@@ -26,6 +26,19 @@ var injectable = []Credential{
 	{"cursor", "CURSOR_API_KEY", []string{"api2.cursor.sh"}},
 }
 
+// Custom is a credential declared in config.toml's [inject]: the value of env
+// belongs to hosts. Its placeholder is named after the item (ItemName).
+func Custom(env string, hosts []string) Credential {
+	return Credential{ItemName(env), env, hosts}
+}
+
+// ItemName is the keychain item (on Linux, the Secret Service service) an
+// [inject] env var is read from: lower case, with dashes for underscores, so
+// MY_API_KEY is my-api-key, like the built-in items.
+func ItemName(env string) string {
+	return strings.ReplaceAll(strings.ToLower(env), "_", "-")
+}
+
 // Bedrock is the Bedrock API key (BedrockKey) as a credential. It belongs to
 // region's two Bedrock hosts only: bedrock (the inference profiles Claude Code
 // lists at start) and bedrock-runtime (the models). Other AWS traffic stays
@@ -44,7 +57,7 @@ type secret struct {
 type Injector struct{ secrets []secret }
 
 // Placeholders swaps the values of injectable credentials in env (GH_TOKEN,
-// LINEAR_API_KEY, CURSOR_API_KEY, and extra, e.g. Bedrock(region)) for random placeholders,
+// LINEAR_API_KEY, CURSOR_API_KEY, and extra, e.g. Bedrock(region) or Custom) for random placeholders,
 // new for every sandbox start. It returns the env for the guest and an
 // Injector holding the real values, which stay on the Mac. Other entries pass
 // through unchanged.

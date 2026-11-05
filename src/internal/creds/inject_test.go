@@ -90,6 +90,30 @@ func TestCursorCredential(t *testing.T) {
 	}
 }
 
+func TestCustomCredential(t *testing.T) {
+	custom := Custom("MY_API_KEY", []string{"api.example.com", ".internal.example"})
+	env, inj := Placeholders([]string{"MY_API_KEY=my_real", "GH_TOKEN=gho_real"}, custom) // gitleaks:allow (fake test values)
+	key := placeholderOf(t, env, "MY_API_KEY")
+	if !strings.HasPrefix(key, "isolagent-my-api-key-") || strings.Contains(strings.Join(env, " "), "my_real") {
+		t.Errorf("guest env %q still holds the key or lacks its placeholder", env)
+	}
+	if got := inj.Domains(); !slices.Equal(got, []string{"api.example.com", "internal.example", "github.com"}) {
+		t.Errorf("CA domains %q", got)
+	}
+	for _, tt := range []struct{ url, want, used string }{
+		{"https://api.example.com/v1/chat", "Bearer my_real", "my-api-key"},
+		{"https://models.internal.example/v1", "Bearer my_real", "my-api-key"},
+		{"https://www.example.com/", "Bearer " + key, ""}, // an exact host doesn't cover its siblings
+		{"https://api.github.com/user", "Bearer " + key, ""},
+	} {
+		req, _ := http.NewRequest("POST", tt.url, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		if used := inj.Inject(req); used != tt.used || req.Header.Get("Authorization") != tt.want {
+			t.Errorf("%s: Authorization %q used %q, want %q %q", tt.url, req.Header.Get("Authorization"), used, tt.want, tt.used)
+		}
+	}
+}
+
 func TestApplies(t *testing.T) {
 	_, inj := Placeholders([]string{"GH_TOKEN=gho_real"})
 	for host, want := range map[string]bool{"github.com": true, "api.github.com": true, "uploads.github.com": true,

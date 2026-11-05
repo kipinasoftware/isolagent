@@ -53,6 +53,9 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 # [secrets]                           # a host secret from a secret manager instead of its env var or keychain item; see README, Credentials
 # GH_TOKEN       = { command = ["vault", "kv", "get", "-field=token", "secret/github"] }   # any command that prints the value
 # LINEAR_API_KEY = { ref = "op://Work/Linear/api-key" }                                   # 1Password, read with op read
+
+# [inject]                            # a token of your own that the gate adds on the way out, for a plugin or MCP server in the image; see README, Credentials
+# MY_API_KEY = { hosts = ["api.example.com"] }   # from $MY_API_KEY, else the keychain item my-api-key, else [secrets]; the sandbox gets a placeholder
 `
 
 // projectTemplate is the .isolagent.toml init --project writes.

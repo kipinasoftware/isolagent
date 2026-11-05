@@ -330,3 +330,48 @@ func TestRunSecret(t *testing.T) {
 		t.Errorf("err %v after %s: want a timeout", err, time.Since(start))
 	}
 }
+
+func TestConfigured(t *testing.T) {
+	item := map[string]string{"security find-generic-password -s my-api-key -w": "from_keychain"}
+	t.Run("from the environment", func(t *testing.T) {
+		r := configured(fakeRun(item), func(k string) string { return map[string]string{"MY_API_KEY": "from_env"}[k] }, "darwin", Sources{}, "MY_API_KEY")
+		if !slices.Equal(r.Env, []string{"MY_API_KEY=from_env"}) || len(r.Notes) != 0 {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+	})
+	t.Run("from the keychain, named after the variable", func(t *testing.T) {
+		r := configured(fakeRun(item), noEnv, "darwin", Sources{}, "MY_API_KEY")
+		if !slices.Equal(r.Env, []string{"MY_API_KEY=from_keychain"}) || len(r.Notes) != 0 {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+	})
+	t.Run("from the Secret Service on Linux", func(t *testing.T) {
+		run := func(name string, args ...string) (string, error) {
+			if name == "secret-tool" && strings.Join(args, " ") == "lookup service my-api-key" {
+				return "from_secret_service", nil
+			}
+			return "", errors.New("not found")
+		}
+		if r := configured(run, noEnv, "linux", Sources{}, "MY_API_KEY"); !slices.Equal(r.Env, []string{"MY_API_KEY=from_secret_service"}) {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+	})
+	t.Run("from a [secrets] command first", func(t *testing.T) {
+		src := Sources{Commands: map[string][]string{"MY_API_KEY": {"vault", "read"}}, Run: func(name string, args ...string) (string, error) { return "from_vault", nil }}
+		if r := configured(fakeRun(item), noEnv, "darwin", src, "MY_API_KEY"); !slices.Equal(r.Env, []string{"MY_API_KEY=from_vault"}) {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+	})
+	t.Run("missing: a note naming the places looked", func(t *testing.T) {
+		r := configured(fakeRun(nil), noEnv, "darwin", Sources{}, "MY_API_KEY")
+		if len(r.Env) != 0 || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "my-api-key") || !strings.Contains(r.Notes[0], "$MY_API_KEY") {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+	})
+	t.Run("a value that can't be a token", func(t *testing.T) {
+		r := configured(fakeRun(nil), func(string) string { return "two words" }, "darwin", Sources{}, "MY_API_KEY")
+		if len(r.Env) != 0 || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "MY_API_KEY has characters") {
+			t.Errorf("env %q notes %q", r.Env, r.Notes)
+		}
+	})
+}

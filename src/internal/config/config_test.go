@@ -201,3 +201,37 @@ LINEAR_API_KEY = { ref = "op://Work/Linear/api-key" }
 		})
 	}
 }
+
+func TestInject(t *testing.T) {
+	c, err := load(t, flavors+`[inject]
+MY_API_KEY = { hosts = ["API.Example.com.", ".internal.example"] }
+
+[secrets]
+MY_API_KEY = { ref = "op://Work/Proxy/key" }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Inject["MY_API_KEY"].Hosts; fmt.Sprint(got) != fmt.Sprint([]string{"api.example.com", ".internal.example"}) {
+		t.Errorf("hosts %q, want them normalized", got)
+	}
+	if got := c.SecretCommands()["MY_API_KEY"]; fmt.Sprint(got) != fmt.Sprint([]string{"op", "read", "op://Work/Proxy/key"}) {
+		t.Errorf("[secrets] didn't take the [inject] name: %q", got)
+	}
+
+	for _, tt := range []struct{ name, body, want string }{
+		{"not a variable name", `my-key = { hosts = ["api.example.com"] }`, "not an environment variable name"},
+		{"a built-in one", `GH_TOKEN = { hosts = ["api.example.com"] }`, "reads this one itself"},
+		{"no hosts", `MY_API_KEY = {}`, "needs hosts"},
+		{"empty hosts", `MY_API_KEY = { hosts = [] }`, "needs hosts"},
+		{"a URL", `MY_API_KEY = { hosts = ["https://api.example.com"] }`, "not a host name"},
+		{"a bare dot", `MY_API_KEY = { hosts = ["."] }`, "not a host name"},
+		{"a typo", `MY_API_KEY = { host = ["api.example.com"] }`, "unknown keys: inject.MY_API_KEY.host"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := load(t, flavors+"[inject]\n"+tt.body+"\n"); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error containing %q", err, tt.want)
+			}
+		})
+	}
+}

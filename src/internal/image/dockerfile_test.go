@@ -123,9 +123,10 @@ func TestParseOpencodeDockerfile(t *testing.T) {
 	}
 }
 
-// The example flavor in the repo must stay buildable.
-func TestParseExampleDockerfile(t *testing.T) {
+// The example flavors in the repo must stay buildable.
+func TestParseExampleDockerfiles(t *testing.T) {
 	parseFile(t, "../../../examples/claude-sandbox/Dockerfile")
+	parseFile(t, "../../../examples/opencode-sandbox/Dockerfile")
 }
 
 // The fixtures in testdata are fixed examples. If you have a config, parse

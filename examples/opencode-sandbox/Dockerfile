@@ -1,4 +1,4 @@
-# A minimal opencode-sandbox flavor: opencode, git and zsh on Debian.
+# A minimal opencode-sandbox flavor: opencode 2, Node.js, git and zsh on Debian.
 # Copy this directory into your flavors_dir and extend it.
 # Build: isolagent build <flavors_dir>/opencode-sandbox
 
@@ -14,18 +14,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 
+# Node.js 22 (NodeSource), for JS projects and npm-based tooling. Done as
+# root, before the switch to the agent user.
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
 # isolagent runs the agent as this user; it must exist and not be root.
 RUN useradd -m -s /bin/zsh opencode
 
 USER opencode
 WORKDIR /home/opencode
 
-# opencode (official installer, into ~/.opencode/bin). The installer asks
-# api.github.com for "latest", which rate-limits anonymous callers; resolve the
-# tag from the releases redirect instead. Build time has network access; the
+# opencode 2 (official installer, into ~/.opencode/bin). opencode.ai/install
+# would give opencode 1, a separate line. Build time has network access; the
 # sandbox later reaches only what isolagent.toml allows.
-RUN ver=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/anomalyco/opencode/releases/latest | sed 's#.*/tag/v##') \
-    && curl -fsSL https://opencode.ai/install | bash -s -- --version "$ver"
+RUN curl -fsSL https://opencode.ai/v2/install | bash
 
 # Git over HTTPS with $GH_TOKEN. In the sandbox it's a placeholder: the egress
 # gate swaps in your real token on the way to GitHub. SSH-style URLs are
@@ -36,7 +40,10 @@ RUN git config --global 'credential.https://github.com.helper' \
     && git config --global init.defaultBranch main
 
 # opencode's state: isolagent shares the host's state folder in here, so
-# sessions survive restarts. Its config dir holds the AGENTS.md the entrypoint writes.
+# sessions survive restarts. Its config dir holds the AGENTS.md the entrypoint
+# writes, and the opencode.json it lists plugins in: a checkout under the state
+# folder's plugins/<name>/ is loaded from there, so a private plugin (one the
+# image build can't fetch) needs no rebuild to add or update. See entrypoint.sh.
 RUN mkdir -p /home/opencode/.local/share/opencode /home/opencode/.config/opencode
 ENV PATH="/home/opencode/.opencode/bin:/home/opencode/.local/bin:${PATH}"
 
