@@ -102,9 +102,7 @@ BINDIR ?= $(HOME)/.local/bin
 install: isolagent
 	mkdir -p $(BINDIR)
 	ln -sfn $(CURDIR)/bin/isolagent $(BINDIR)/isolagent
-	@case ":$$PATH:" in *":$(BINDIR):"*) ;; *) \
-		echo "note: $(BINDIR) isn't on your PATH yet: run 'source ~/.profile' or log in again (Ubuntu and Debian add ~/.local/bin only if it existed at login), or add it to PATH yourself";; \
-	esac
+	@case ":$$PATH:" in *":$(BINDIR):"*) ;; *) echo "note: $(BINDIR) isn't on your PATH. Ubuntu's ~/.profile adds ~/.local/bin only if it exists at login: run 'source ~/.profile' or log in again. zsh doesn't read ~/.profile: add 'export PATH=\"$(BINDIR):\$$PATH\"' to ~/.zshrc";; esac
 
 # Removes the link only if it points into this repo.
 uninstall:

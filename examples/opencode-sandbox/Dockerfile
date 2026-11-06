@@ -29,7 +29,7 @@ WORKDIR /home/opencode
 # opencode 2 (official installer, into ~/.opencode/bin). opencode.ai/install
 # would give opencode 1, a separate line. Build time has network access; the
 # sandbox later reaches only what isolagent.toml allows.
-RUN curl -fsSL https://opencode.ai/v2/install | bash
+RUN curl -fsSL https://opencode.ai/v2/install | bash && "$HOME/.opencode/bin/opencode" --version
 
 # Git over HTTPS with $GH_TOKEN. In the sandbox it's a placeholder: the egress
 # gate swaps in your real token on the way to GitHub. SSH-style URLs are

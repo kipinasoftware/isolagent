@@ -134,7 +134,9 @@ make install     # a symlink in ~/.local/bin (BINDIR=... to change); make uninst
 `flavors_dir` isn't set, which steps 3 and 4 fix. On Ubuntu and Debian, `~/.profile` adds
 `~/.local/bin` to `PATH` only if it exists when you log in, so right after the first
 `make install` the shell you're in says `isolagent: command not found`: run `source ~/.profile`
-(or log in again) once.
+(or log in again) once. zsh doesn't read `~/.profile`, so with zsh add
+`export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` instead. `make install` prints a note when
+`~/.local/bin` isn't on `PATH`.
 
 On the Mac, the binary must stay codesigned with `vz.entitlements` (Virtualization.framework
 refuses to run without it), so always build with `make`, not `go build`. On Linux nothing is

@@ -21,7 +21,7 @@ WORKDIR /home/claude
 
 # Claude Code (native installer, into ~/.local/bin). Build time has network
 # access; the sandbox later reaches only what isolagent.toml allows.
-RUN curl -fsSL https://claude.ai/install.sh | bash
+RUN curl -fsSL https://claude.ai/install.sh | bash && "$HOME/.local/bin/claude" --version
 
 # Git over HTTPS with $GH_TOKEN. In the sandbox it's a placeholder: the egress
 # gate swaps in your real token on the way to GitHub. SSH-style URLs are
