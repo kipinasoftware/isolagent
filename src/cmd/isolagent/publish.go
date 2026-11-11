@@ -16,9 +16,10 @@ import (
 // network reaches the sandbox; each client gets its own vsock connection to
 // agentd, which connects it to the guest port.
 type publisher struct {
-	dial  func() (net.Conn, error) // a new connection to agentd's proto.PublishPort
-	mu    sync.Mutex
-	ports map[int]published // by Mac port
+	dial   func() (net.Conn, error) // a new connection to agentd's proto.PublishPort
+	tunnel map[int]bool             // the sandbox's tunnel_ports: never published, see publish
+	mu     sync.Mutex
+	ports  map[int]published // by Mac port
 }
 
 type published struct {
@@ -26,8 +27,8 @@ type published struct {
 	ln    net.Listener
 }
 
-func newPublisher(dial func() (net.Conn, error)) *publisher {
-	return &publisher{dial: dial, ports: map[int]published{}}
+func newPublisher(dial func() (net.Conn, error), tunnel map[int]bool) *publisher {
+	return &publisher{dial: dial, tunnel: tunnel, ports: map[int]published{}}
 }
 
 // parsePublish reads a -p value: "8080:3000" (Mac port 8080 to guest port
@@ -46,11 +47,18 @@ func parsePublish(spec string) (mac, guest int, err error) {
 }
 
 // publish starts forwarding 127.0.0.1:<mac> to the guest port, until stop.
-// Publishing the same pair again is a no-op.
+// Publishing the same pair again is a no-op. A Mac port in tunnel_ports is
+// refused: every sandbox may tunnel to it, so publishing it would hand this
+// sandbox's service to the others (tunnel_ports defaults to the same list in
+// all of them).
+// shortcut: only this sandbox's tunnel_ports are known here, not ports another sandbox's project added.
 func (p *publisher) publish(spec string) error {
 	mac, guest, err := parsePublish(spec)
 	if err != nil {
 		return err
+	}
+	if p.tunnel[mac] {
+		return fmt.Errorf("Mac port %d is in tunnel_ports, so other sandboxes can reach it: publish guest port %d on another Mac port, -p <port>:%d", mac, guest, guest)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

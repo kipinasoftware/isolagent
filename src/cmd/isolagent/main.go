@@ -356,7 +356,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	down := make(chan struct{})
 	if err == nil && ln != nil {
 		var once sync.Once
-		pub := newPublisher(func() (net.Conn, error) { return m.Dial(proto.PublishPort) })
+		pub := newPublisher(func() (net.Conn, error) { return m.Dial(proto.PublishPort) }, gw.proxy.TunnelPorts)
 		defer pub.stop()
 		for _, spec := range o.publish {
 			if err := pub.publish(spec); err != nil {

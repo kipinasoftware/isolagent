@@ -133,7 +133,8 @@ func follow(r io.Reader, w io.Writer, color bool, stop <-chan struct{}) {
 		line, err := br.ReadString('\n')
 		partial += line
 		if err == nil {
-			out := strings.TrimSuffix(partial, "\n")
+			// visible: a log from before field escaping may hold guest control bytes.
+			out := visible(strings.TrimSuffix(partial, "\n"))
 			if color {
 				out = colorize(out)
 			}
@@ -195,7 +196,8 @@ func summarize(r io.Reader, w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "COUNT\tVERDICT\tDESTINATION\tRULE / REASON\tLAST")
 	for _, r := range list {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", r.count, r.verdict, r.dest, r.why, r.last.Local().Format("2006-01-02 15:04:05"))
+		// ParseEntry unquotes the reason, which can carry the guest's host: make it visible again.
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", r.count, visible(r.verdict), visible(r.dest), visible(r.why), r.last.Local().Format("2006-01-02 15:04:05"))
 	}
 	return tw.Flush()
 }

@@ -334,3 +334,40 @@ func TestPlanForgedWorktree(t *testing.T) {
 		}
 	}
 }
+
+// Launched from home under another spelling (here a symlink; on macOS also
+// a different case), the plan still shares ~/sandbox, not the whole home.
+func TestPlanHomeAlias(t *testing.T) {
+	f := newFixture(t)
+	alias := filepath.Join(t.TempDir(), "home-alias")
+	if err := os.Symlink(f.home, alias); err != nil {
+		t.Fatal(err)
+	}
+	spellings := []string{alias}
+	if upper := strings.ToUpper(f.home); upper != f.home {
+		if fi, err := os.Stat(upper); err == nil && fi.IsDir() { // only on a case-insensitive disk
+			spellings = append(spellings, upper)
+		}
+	}
+	for _, dir := range spellings {
+		p := f.plan(t, dir)
+		if p.Shares[0].Host != filepath.Join(f.home, "sandbox") {
+			t.Errorf("from %s: /work is %s, want ~/sandbox", dir, p.Shares[0].Host)
+		}
+	}
+}
+
+// A folder above home would share all of it and more: refused.
+func TestPlanRefusesHomeAncestor(t *testing.T) {
+	f := newFixture(t)
+	for _, dir := range []string{filepath.Dir(f.home), "/"} {
+		if _, err := NewPlan(dir, f.home, f.stateRoot, f.flavor(t)); err == nil || !strings.Contains(err.Error(), "contains your home folder") {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	project := filepath.Join(f.home, "git/p")
+	os.MkdirAll(project, 0o755)
+	if _, err := NewPlan(project, f.home, f.stateRoot, f.flavor(t)); err != nil {
+		t.Errorf("a project under home refused: %v", err)
+	}
+}

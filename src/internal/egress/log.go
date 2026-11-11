@@ -21,15 +21,33 @@ type Entry struct {
 //
 //	2026-10-11T12:00:00.123Z ALLOW CONNECT api.github.com:443 rule=.github.com
 //	2026-10-11T12:00:01.456Z DENY  CONNECT example.com:443 reason="no rule matches example.com"
+//
+// Method, Dest and Rule go through field: Dest can come straight from the
+// guest (a tunnel header, a Host header), and the log is printed to terminals.
 func (e Entry) Format() string {
-	s := fmt.Sprintf("%s %-5s %s %s", e.Time.UTC().Format("2006-01-02T15:04:05.000Z"), e.Verdict, e.Method, e.Dest)
+	s := fmt.Sprintf("%s %-5s %s %s", e.Time.UTC().Format("2006-01-02T15:04:05.000Z"), e.Verdict, field(e.Method), field(e.Dest))
 	if e.Rule != "" {
-		s += " rule=" + e.Rule
+		s += " rule=" + field(e.Rule)
 	}
 	if e.Reason != "" {
 		s += " reason=" + strconv.Quote(e.Reason)
 	}
 	return s
+}
+
+// field makes s safe as one space-separated log field: control characters
+// (which a terminal acts on), spaces (which would split the field) and
+// backslashes become \xNN. Ordinary hosts, methods and rules are unchanged.
+func field(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r <= ' ' || r == '\\' || r == 0x7f || r >= 0x80 && r < 0xa0 {
+			fmt.Fprintf(&b, "\\x%02x", r)
+		} else {
+			b.WriteRune(r) // invalid UTF-8 arrives as U+FFFD, which prints harmlessly
+		}
+	}
+	return b.String()
 }
 
 // ParseEntry reads a line written by Format.

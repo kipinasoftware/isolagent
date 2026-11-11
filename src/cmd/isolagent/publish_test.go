@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,7 +57,7 @@ func freePort(t *testing.T) int {
 }
 
 func TestPublisher(t *testing.T) {
-	p := newPublisher(fakeGuest)
+	p := newPublisher(fakeGuest, nil)
 	defer p.stop()
 	macPort := freePort(t)
 	mac := strconv.Itoa(macPort)
@@ -101,7 +102,7 @@ func TestPublishPortInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Close()
-	p := newPublisher(fakeGuest)
+	p := newPublisher(fakeGuest, nil)
 	defer p.stop()
 	if err := p.publish(strconv.Itoa(busy.Addr().(*net.TCPAddr).Port) + ":3000"); err == nil {
 		t.Error("published on a port in use")
@@ -121,5 +122,26 @@ func TestPortSpecs(t *testing.T) {
 	}
 	if len(p) != 1 || p[0] != "8080:3000" {
 		t.Errorf("got %q", p)
+	}
+}
+
+// A Mac port in tunnel_ports is refused: every sandbox can tunnel to it, so
+// publishing there would hand this sandbox's service to the others.
+func TestPublishRefusesTunnelPort(t *testing.T) {
+	p := newPublisher(fakeGuest, map[int]bool{8080: true})
+	defer p.stop()
+	err := p.publish("8080:3000")
+	if err == nil || !strings.Contains(err.Error(), "tunnel_ports") || !strings.Contains(err.Error(), "-p <port>:3000") {
+		t.Errorf("got %v", err)
+	}
+	if len(p.list()) != 0 {
+		t.Errorf("list %q", p.list())
+	}
+	// The guest side may be any port; only the Mac port matters.
+	free, _ := net.Listen("tcp", "127.0.0.1:0")
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	if err := p.publish(strconv.Itoa(port) + ":8080"); err != nil {
+		t.Errorf("Mac port %d to guest 8080: %v", port, err)
 	}
 }

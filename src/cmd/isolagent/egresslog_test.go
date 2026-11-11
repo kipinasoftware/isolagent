@@ -140,3 +140,30 @@ func TestEgressLogPathAnyFlavor(t *testing.T) {
 		t.Errorf("-flavor opencode-sandbox: got %s", got)
 	}
 }
+
+// egress-log shows control characters as text, both in a log written before
+// the log escaped them and in a reason, which -summary prints unquoted.
+func TestEgressLogViewersEscape(t *testing.T) {
+	raw := "2026-11-11T10:00:00.000Z DENY  TUNNEL localhost:1\x1b[2K reason=\"not a configured tunnel port\"\n" +
+		"2026-11-11T10:00:01.000Z DENY  CONNECT x.example:443 reason=\"no rule matches \\x1b[1Ax.example\"\n"
+	var out strings.Builder
+	stop := make(chan struct{})
+	close(stop)
+	follow(strings.NewReader(raw), &out, true, stop)
+	var sum strings.Builder
+	if err := summarize(strings.NewReader(raw), &sum); err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"follow": out.String(), "summary": sum.String()} {
+		// follow's own color codes are ESC too: strip them before looking for raw ones.
+		for _, c := range []string{red, green, yellow, reset} {
+			got = strings.ReplaceAll(got, c, "")
+		}
+		if strings.Contains(got, "\x1b") {
+			t.Errorf("%s printed a raw ESC:\n%q", name, got)
+		}
+		if !strings.Contains(got, `\x1b[`) {
+			t.Errorf("%s lost the escaped text:\n%q", name, got)
+		}
+	}
+}

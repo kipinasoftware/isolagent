@@ -61,6 +61,9 @@ func NewPlan(workdir, home, stateRoot string, f flavor.Flavor) (*Plan, error) {
 		return nil, fmt.Errorf("%s is not a directory", workdir)
 	}
 
+	if containsHome(workdir, home) {
+		return nil, fmt.Errorf("%s contains your home folder: start isolagent in a project folder instead", workdir)
+	}
 	p := &Plan{Flavor: f, Workdir: Workdir(workdir, home)}
 	if p.Workdir != workdir {
 		if err := os.MkdirAll(p.Workdir, 0o755); err != nil {
@@ -224,11 +227,34 @@ func copyFile(src, dst string) error {
 
 // Workdir is the Mac folder a sandbox started in dir works on: dir itself,
 // or ~/sandbox when dir is the home dir.
+//
+// "Is the home dir" is by file identity, not spelling: on a case-insensitive
+// disk, through a symlink or in $PWD, home can be named differently.
 func Workdir(dir, home string) string {
-	if filepath.Clean(dir) == filepath.Clean(home) {
+	if filepath.Clean(dir) == filepath.Clean(home) || sameDir(dir, home) {
 		return filepath.Join(home, "sandbox")
 	}
 	return dir
+}
+
+// containsHome says whether dir is a folder above home (/, /Users), which
+// would share all of home and more as /work. Checked by file identity too.
+func containsHome(dir, home string) bool {
+	for d := filepath.Dir(filepath.Clean(home)); ; d = filepath.Dir(d) {
+		if sameDir(d, dir) {
+			return true
+		}
+		if d == filepath.Dir(d) {
+			return false
+		}
+	}
+}
+
+// sameDir says whether a and b name the same existing directory.
+func sameDir(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 // worktreeMainGit returns the main repository's .git dir when dir is a git

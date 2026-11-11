@@ -514,14 +514,15 @@ port forwards to databases and caches) are reachable inside the sandbox as `loca
 **Publishing (host → guest).** Makes a server in the sandbox reachable from your browser:
 
 ```sh
-isolagent run -p 8080:3000                     # at start
-isolagent ports -p 8080:3000                   # or later, on the running sandbox
-isolagent ports                                # list: 127.0.0.1:8080 -> sandbox port 3000
+isolagent run -p 3000                          # at start
+isolagent ports -p 3000                        # or later, on the running sandbox
+isolagent ports                                # list: 127.0.0.1:3000 -> sandbox port 3000
 ```
 
 Published ports listen on `127.0.0.1` only; there's no option to open them to your network. They
 close when the sandbox stops. A host port that's already in use is reported, and the sandbox still
-starts.
+starts. A host port in `tunnel_ports` is refused: every sandbox can tunnel to it, so publishing it
+would hand this sandbox's server to the others. Publish on another host port (`-p 3001:8080`).
 
 ### Editors over SSH: Cursor, VS Code
 

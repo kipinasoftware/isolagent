@@ -196,7 +196,7 @@ Run the port forward on the host as before. Ports in `tunnel_ports` (default 554
 `ERROR TUNNEL` in the egress log. Verified with host listeners on 2026-10-12.
 
 **How do I see a dev server running in the sandbox?**
-`isolagent run -p 8080:3000` or `isolagent ports -p 8080:3000` later; it listens on the host's
+`isolagent run -p 3000` or `isolagent ports -p 3000` later; it listens on the host's
 `127.0.0.1` only.
 
 **What is rootless Docker and why does it matter?**

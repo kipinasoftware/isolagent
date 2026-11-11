@@ -310,3 +310,32 @@ func TestProxyRefusesZonedLiteral(t *testing.T) {
 		t.Errorf("log %+v", e)
 	}
 }
+
+// A guest picks the tunnel header's port text freely. A bad one is denied,
+// and its bytes reach the log escaped: the log is printed to terminals, and
+// raw control characters could hide lines from whoever reads it.
+func TestTunnelLogEscapesGuestBytes(t *testing.T) {
+	log := &syncBuffer{}
+	p := &Proxy{Log: log, TunnelPorts: map[int]bool{5432: true}}
+	a, b := net.Pipe()
+	defer b.Close()
+	go p.ServeTunnel(a, "1\x1b[1A\x1b[2K\rx rule=fake \\")
+	io.ReadAll(b)
+	line := log.b.String()
+	if strings.ContainsAny(line, "\x1b\r") || strings.Contains(line, " rule=fake") {
+		t.Errorf("raw guest bytes in the log line: %q", line)
+	}
+	e := log.entries(t)
+	if len(e) != 1 || e[0].Verdict != "DENY" || e[0].Rule != "" || !strings.Contains(e[0].Dest, `\x1b[1A`) {
+		t.Errorf("entries %+v", e)
+	}
+}
+
+// Ordinary values are written as before.
+func TestFieldLeavesOrdinaryValues(t *testing.T) {
+	for _, s := range []string{"api.github.com:443", "CONNECT", ".github.com", "localhost:5432", "bücher.example:443"} {
+		if got := field(s); got != s {
+			t.Errorf("field(%q) = %q", s, got)
+		}
+	}
+}
