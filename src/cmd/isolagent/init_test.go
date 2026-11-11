@@ -133,3 +133,21 @@ func TestInitProjectNeedsADirectory(t *testing.T) {
 		t.Errorf("a file: got %v", err)
 	}
 }
+
+// A .isolagent.toml the agent left as a symlink, even a dangling one, is
+// left alone: following it would create the link's target outside the project.
+func TestInitProjectPlantedSymlink(t *testing.T) {
+	devnull, _ := os.Open(os.DevNull)
+	defer devnull.Close()
+	dir, outside := t.TempDir(), t.TempDir()
+	target := filepath.Join(outside, "planted")
+	if err := os.Symlink(target, filepath.Join(dir, config.ProjectFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := initProject(dir, devnull); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Errorf("wrote through the symlink to %s: %v", target, err)
+	}
+}

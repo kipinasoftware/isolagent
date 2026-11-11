@@ -205,7 +205,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		}
 	}
 	var ln net.Listener
-	consoleLog := filepath.Join(os.TempDir(), fmt.Sprintf("isolagent-%d.log", os.Getpid()))
+	var consoleLog string // the instance dir's for a managed run, else a private temp dir's
 	if o.managed {
 		name := instance.Name(plan.Flavor, plan.Workdir)
 		dir := instance.Dir(env.configDir, name)
@@ -301,6 +301,12 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	}
 	defer finish("")
 
+	if consoleLog == "" {
+		if consoleLog, err = tempLog("console.log"); err != nil {
+			log.Print(err)
+			return 1
+		}
+	}
 	vmCfg := vm.Config{Kernel: o.kernel, Initrd: o.initrd, CPUs: *o.cpus, MemoryMiB: *o.memMiB, ConsoleLog: consoleLog}
 	// In the bare initrd there's no image to take defaults from, so ask for a root shell.
 	argv := []string{"/bin/sh", "-l"}
@@ -388,7 +394,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		return code
 	}
 	if !o.managed {
-		_ = os.Remove(consoleLog)
+		_ = os.RemoveAll(filepath.Dir(consoleLog))
 	}
 	return code
 }

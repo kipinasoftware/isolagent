@@ -53,7 +53,9 @@ func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfi
 
 	// shortcut: Ctrl-C leaves <output>.building behind (sparse); the next build overwrites it.
 	vm.Kernel, vm.Initrd = kernel, initrd
-	vm.ConsoleLog = filepath.Join(os.TempDir(), fmt.Sprintf("isolagent-build-%d.log", os.Getpid()))
+	if vm.ConsoleLog, err = tempLog("build-console.log"); err != nil {
+		return err
+	}
 	start := time.Now()
 	err = image.BuildImage(context.Background(), output, vm,
 		image.Options{Dockerfile: dockerfile, Agentd: agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout})
@@ -63,7 +65,7 @@ func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfi
 		}
 		return fmt.Errorf("build failed: %w", err) // failed before a VM started
 	}
-	_ = os.Remove(vm.ConsoleLog)
+	_ = os.RemoveAll(filepath.Dir(vm.ConsoleLog))
 	fmt.Printf("==> Built %s in %v\n", output, time.Since(start).Round(time.Second))
 	return nil
 }

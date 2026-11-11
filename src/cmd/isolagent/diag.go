@@ -71,6 +71,18 @@ func version() string {
 	return "devel (" + buildRev() + ")"
 }
 
+// tempLog is a path named name in a new private directory (0700, random
+// name) in the temp dir, for a console log the VMM opens by path. A fixed
+// name in a shared /tmp could be planted by another local user first.
+// Remove the log with os.RemoveAll(filepath.Dir(path)).
+func tempLog(name string) (string, error) {
+	dir, err := os.MkdirTemp("", "isolagent-")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, name), nil
+}
+
 // joinReport is report for a session joined through a running sandbox's
 // supervisor. When the session breaks off, whether the supervisor is still
 // running says which side failed.

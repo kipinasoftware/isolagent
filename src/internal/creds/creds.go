@@ -18,10 +18,17 @@ import (
 // Runner runs a host command and returns its trimmed stdout. Tests replace it.
 type Runner func(name string, args ...string) (string, error)
 
+// helperDir is the working directory of host helpers. isolagent's own is
+// usually the project, which the agent can write, so a helper that reads
+// config or modules from its cwd could pick up files the agent planted.
+const helperDir = "/"
+
 // Run is the real Runner. A failing command's stderr goes into the error,
 // so e.g. an expired SSO login says so.
 func Run(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).Output()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = helperDir
+	out, err := cmd.Output()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
 		err = fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(ee.Stderr)))
@@ -41,6 +48,7 @@ func RunSecret(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), secretTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = helperDir
 	cmd.WaitDelay = time.Second // a child that keeps stdout open can't hold the start past the timeout
 	out, err := cmd.Output()
 	if ctx.Err() != nil {

@@ -375,3 +375,14 @@ func TestConfigured(t *testing.T) {
 		}
 	})
 }
+
+// Host helpers run in /, not in isolagent's cwd, which is usually the
+// project the agent can write.
+func TestHelpersRunInRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for name, run := range map[string]Runner{"Run": Run, "RunSecret": RunSecret} { // gitleaks:allow (function names, not secrets)
+		if out, err := run("pwd"); err != nil || out != "/" {
+			t.Errorf("%s: cwd %q, %v; want /", name, out, err)
+		}
+	}
+}

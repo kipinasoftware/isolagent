@@ -152,17 +152,24 @@ func initProject(dir string, out *os.File) error {
 }
 
 // writeNew writes content to path unless it exists, creating directories.
+// O_EXCL makes "exists" include a symlink, dangling or not: a project file
+// can be one the agent planted, and following it would write elsewhere.
 func writeNew(path, content string, out *os.File) error {
-	if _, err := os.Stat(path); err == nil {
-		fmt.Fprintf(out, "exists, left alone: %s\n", path)
-		return nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		fmt.Fprintf(out, "exists, left alone: %s\n", path)
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "wrote %s\n", path)

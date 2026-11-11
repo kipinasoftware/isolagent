@@ -32,3 +32,23 @@ func TestOpenDiagRotatesAndTees(t *testing.T) {
 		}
 	}
 }
+
+// A console log goes in a fresh private directory, never at a name another
+// local user could predict and plant in a shared temp dir.
+func TestTempLog(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	a, err := tempLog("console.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := tempLog("console.log")
+	defer os.RemoveAll(filepath.Dir(a))
+	defer os.RemoveAll(filepath.Dir(b))
+	if filepath.Dir(a) == filepath.Dir(b) || filepath.Base(a) != "console.log" {
+		t.Errorf("got %s and %s", a, b)
+	}
+	fi, err := os.Stat(filepath.Dir(a))
+	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Errorf("dir %v %v, want a 0700 directory", fi, err)
+	}
+}
