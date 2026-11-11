@@ -67,6 +67,7 @@ const projectTemplate = `# Project settings for isolagent: what this repository'
 # tunnel_ports = [5432]                                        # extra host localhost ports, reachable as proxy:<port>
 # setup = ["npm ci", "uv sync"]                                # run in /work as the agent user before the agent starts, in order
 # read_only = ["../shared-config", "~/git/data-repo"]          # host folders the agent can read but not change, at the same path inside
+# flavor = ".isolagent/claude-dev"                            # the project's own flavor, a folder in the project; built and approved at run
 `
 
 // initCmd writes the files a first setup needs: the config, the flavors

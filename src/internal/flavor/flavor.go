@@ -20,6 +20,7 @@ import (
 // Flavor is one flavor resolved against the config, with absolute Mac paths.
 type Flavor struct {
 	Name      string
+	State     string     // the name of its agent state folder on the Mac; empty: Name
 	Dir       string     // the flavor dir on the Mac: Dockerfile, isolagent.toml
 	Settings  string     // the flavor's isolagent.toml: egress rules and what else its sandboxes share
 	User      string     // the image's user
@@ -75,6 +76,20 @@ func Get(name string, c *config.Config) (Flavor, error) {
 	}
 	agent, _, _ := strings.Cut(name, "-")
 	return agents[agent](name, filepath.Join(c.FlavorsDir, name), c), nil
+}
+
+// FromDir resolves a flavor kept in a project's repository (flavor in its
+// .isolagent.toml). As in flavors_dir, the directory's name picks the agent.
+// Its agent state is <agent>-sandbox's, so one login serves every project.
+func FromDir(dir string, c *config.Config) (Flavor, error) {
+	name := filepath.Base(dir)
+	if err := CheckName(name); err != nil {
+		return Flavor{}, err
+	}
+	agent, _, _ := strings.Cut(name, "-")
+	f := agents[agent](name, dir, c)
+	f.State = agent + "-sandbox"
+	return f, nil
 }
 
 // Names lists the flavors in flavors_dir: the directories whose names Get

@@ -138,7 +138,7 @@ func commandEnv(name string, args []string) (*flag.FlagSet, hostEnv, *string, bo
 
 // target resolves the running instance for exec and down.
 func target(fs *flag.FlagSet, env hostEnv, flavorName string) (instance.Entry, error) {
-	flavors, err := flavorsFor(flavorName, env.cfg)
+	flavors, err := flavorsFor(flavorName, fs.Args(), env.home, env.cfg)
 	if err != nil {
 		return instance.Entry{}, err
 	}
@@ -150,8 +150,10 @@ func target(fs *flag.FlagSet, env hostEnv, flavorName string) (instance.Entry, e
 	return resolveRunning(fs.Args(), flavors, cwd, env.home, entries)
 }
 
-// flavorsFor is the named flavor, or every flavor in flavors_dir when name is empty.
-func flavorsFor(name string, cfg *config.Config) ([]flavor.Flavor, error) {
+// flavorsFor is the named flavor, or when name is empty every flavor in
+// flavors_dir and the project's own flavor, if the project in dirArgs
+// (default: here) names one.
+func flavorsFor(name string, dirArgs []string, home string, cfg *config.Config) ([]flavor.Flavor, error) {
 	names := []string{name}
 	if name == "" {
 		var err error
@@ -166,6 +168,12 @@ func flavorsFor(name string, cfg *config.Config) ([]flavor.Flavor, error) {
 			return nil, err
 		}
 		out = append(out, f)
+	}
+	if name == "" {
+		// A broken project file only hides its flavor here; run reports it.
+		if pf, _, err := projectFlavor(dirArgs, home, cfg); err == nil && pf != nil {
+			out = append(out, *pf)
+		}
 	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/BurntSushi/toml"
 )
@@ -29,6 +30,7 @@ type Settings struct {
 	TunnelPorts []int    `toml:"tunnel_ports"` // Mac ports the sandbox may reach, on top of the config's
 	Setup       []string `toml:"setup"`        // shell commands run as the image user in /work before the agent
 	ReadOnly    []string `toml:"read_only"`    // host folders shared read-only, at the same path in the sandbox
+	Flavor      string   `toml:"flavor"`       // a project's own flavor: a folder in the project, like .isolagent/claude-dev
 	// Raw is the file as read, which is what the user approves.
 	Raw []byte `toml:"-"`
 }
@@ -66,7 +68,11 @@ func parseSettings(path string, raw []byte) (*Settings, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts)); err != nil {
+	var badFlavor error
+	if s.Flavor != "" && !filepath.IsLocal(s.Flavor) {
+		badFlavor = fmt.Errorf("flavor %q: name a folder inside the project, like .isolagent/claude-dev", s.Flavor)
+	}
+	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil

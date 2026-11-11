@@ -38,6 +38,7 @@ isolagent run                 # Claude Code in a fresh microVM, the project as /
 - [Settings: a flavor's `isolagent.toml`, a project's `.isolagent.toml`](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml)
 - [Flavors and images](#flavors-and-images)
   - [Writing a flavor](#writing-a-flavor)
+  - [A flavor in the project](#a-flavor-in-the-project)
 - [Files on the host](#files-on-the-host)
 - [Development](#development)
 - [Performance](#performance)
@@ -291,7 +292,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | Host ports | The guest reaches only the host ports listed in `tunnel_ports`. Published ports listen on the host's `127.0.0.1` only. |
 | Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, a Bedrock API key and the `[inject]` variables never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
 | Root | The agent runs as a non-root user with no `sudo`, so it can't change the managed policy in `/etc/claude-code` or the trust store. Sessions are accepted only from the host's vsock address, so a guest process can't open a root session. Docker inside is rootless: root in a container is not root in the VM. |
-| Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. |
+| Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. A flavor it names in the project is approved with it, and used from a copy on the host, so edits from inside change nothing until you approve them. |
 
 What it doesn't protect against: anything the agent may legitimately do with the project folder and
 the allowed domains (it can push to allowed GitHub repos with your token, for example). Choose your
@@ -679,6 +680,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `tunnel_ports` | Host ports added to the config's list |
 | `setup` | Shell commands run as the image user in `/work` before the agent, in order; a flavor's run before a project's |
 | `read_only` | Mac folders shared read-only, at the same path inside: absolute, `~/…`, or relative to the project |
+| `flavor` | Project file only: the project's own flavor, a folder in the project ([A flavor in the project](#a-flavor-in-the-project)) |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 
@@ -807,6 +809,34 @@ network through an HTTP proxy over vsock, with `HTTP_PROXY`/`HTTPS_PROXY` set, s
 proxy-aware tools (apt, apk, curl, pip, npm, git over HTTPS, ...) get out; raw TCP, SSH and DNS
 lookups don't.
 
+### A flavor in the project
+
+A project can carry its own flavor, so a fresh clone has the whole sandbox setup, versioned with
+the code. Put a normal flavor folder in the repository and name it in `.isolagent.toml`:
+
+```
+my-project/
+  .isolagent.toml            # flavor = ".isolagent/claude-dev"
+  .isolagent/claude-dev/     # Dockerfile, entrypoint.sh, isolagent.toml, as in flavors_dir
+```
+
+- **`isolagent run`** in the project uses it instead of `claude-sandbox`. `--flavor` or `--image`
+  still picks one of yours.
+- **The folder's name picks the agent**, as in `flavors_dir` (`claude-…`, `opencode-…`, `cursor-…`).
+- **Approved with the project file.** The first approval lists the flavor's files; review them,
+  since the Dockerfile decides what's installed and its `isolagent.toml` what the sandbox reaches.
+  Any change to a file in the folder asks again, showing a diff against what you last approved
+  (as does a change to `.isolagent.toml`). Symlinks in the folder are refused.
+- **Used from a copy.** At start, the folder is copied to the sandbox's instance folder on the
+  host, and the build, the settings and the egress gate use that copy. The agent can edit the
+  folder in `/work`, but that only shows up as a change at the next start, for you to approve.
+- **Built when needed.** With no image yet, or a flavor changed since its image was built, `run`
+  asks to build it (a few minutes, the same build as `isolagent build`). Declining a rebuild starts
+  with the earlier image. The image is `images/<flavor>-<hash of the project path>.ext4`, so two
+  projects can both have a `claude-dev`.
+- **One login.** A project flavor uses the agent state (login, sessions) of `<agent>-sandbox`, e.g.
+  `claude-sandbox`'s, so you log in once, not per project.
+
 ### Writing a flavor
 
 What isolagent expects from a flavor's image; [Getting started](#getting-started) has the steps.
@@ -848,9 +878,10 @@ from `~/.config/isolagent/` on both.
 | `<data>/state/<flavor>/` | Agent state shared into sandboxes (login, sessions, history) |
 | `<data>/state/<flavor>/instances/<name>/opencode.db` | opencode flavors: each sandbox's own database (sessions, and logins made with `/connect`). SQLite can't be written by two VMs at once, so it isn't shared; a first start copies the flavor's older `opencode.db`, if there is one |
 | `<data>/state/<flavor>/plugins/<name>/` | opencode flavors, with the example's entrypoint: a plugin checkout (`package.json` at its root) that opencode loads from there, its npm dependencies installed on first use. For a private plugin the image build can't fetch; `git pull` updates it, no rebuild. The agent user can write here, like the rest of its state |
-| `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved`, and for debugging a crash: `supervisor.log` (every isolagent process on it: sessions starting and ending, control requests, signals, the VM's state, the Mac sleeping, the guest not answering, errors, Go panic traces) and `console.log` (the guest's serial console: agentd's sessions and clock resets, kernel messages such as OOM kills). Both are timestamped in UTC so they line up. Each start keeps the previous run's two as `*.prev.log` |
+| `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved`, `flavor/` (the approved copy of a project flavor), and for debugging a crash: `supervisor.log` (every isolagent process on it: sessions starting and ending, control requests, signals, the VM's state, the Mac sleeping, the guest not answering, errors, Go panic traces) and `console.log` (the guest's serial console: agentd's sessions and clock resets, kernel messages such as OOM kills). Both are timestamped in UTC so they line up. Each start keeps the previous run's two as `*.prev.log` |
 | `<data>/ca/` | The credential CA (`ca-key.pem` is 0600) |
 | `/tmp/isolagent-<uid>/` | Control sockets of running sandboxes (short paths: macOS limits socket paths to 104 bytes) |
+| `<repo>/images/<flavor>-<hash>.ext4`, `.flavor` | A project flavor's image, and the digest of the flavor content it was built from |
 | `<repo>/images/<flavor>.ext4` | Built images; each start boots a clone next to it, removed on exit (APFS clone on macOS; a reflink on btrfs or xfs, else a sparse copy, on Linux) |
 | `$TMPDIR/isolagent-<pid>.log` | `isolagent shell`'s guest console log, kept only when something failed |
 | `$TMPDIR/isolagent-vm-<pid>-*/` | Linux only: a running VM's vsock and `virtiofsd` sockets, removed when it stops (a supervisor killed with SIGKILL leaves one behind; `isolagent prune` removes it once that process is gone) |
@@ -910,6 +941,9 @@ Linux hasn't been measured yet: `vmbench` is built for macOS only.
   the egress rules, `exec`, `ps`, `down` and `prune`, and Claude Code's login and use as an agent.
   On Fedora, published ports (`run -p`) were checked too. Ubuntu and Fedora haven't been tried on
   hardware.
+- **Project flavors** ([A flavor in the project](#a-flavor-in-the-project)): `clean` doesn't
+  remove their images (`images/<flavor>-<hash>.ext4`); delete them by hand. The build runs with
+  `isolagent build`'s defaults: 4 CPUs, 4 GiB of memory and an 8 GiB disk.
 - **Differences on Linux:**
   - Image builds reach the network only through the proxy, so only proxy-aware tools work during
     `RUN` (see [Flavors and images](#flavors-and-images)).

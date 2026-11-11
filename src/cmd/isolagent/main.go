@@ -105,6 +105,19 @@ func run(args []string) int {
 		log.Print(err)
 		return 1
 	}
+	// A project's own flavor, unless --flavor or --image picks one.
+	explicit := false
+	fs.Visit(func(fl *flag.Flag) { explicit = explicit || fl.Name == "flavor" || fl.Name == "image" })
+	if !explicit {
+		pf, img, err := projectFlavor(fs.Args(), env.home, env.cfg)
+		if err != nil {
+			log.Print(err)
+			return 1
+		}
+		if pf != nil {
+			f, o.projectFlavor, *image = *pf, pf, img
+		}
+	}
 	cmd, err := agentCmd(f, *cont, *session, *shellOnly)
 	if err != nil {
 		log.Print(err)
@@ -129,6 +142,9 @@ type sandboxOpts struct {
 	// second run or exec for the same dir joins the running one.
 	managed bool
 	publish []string // -p values (run)
+	// projectFlavor is the project's own flavor (run, from its .isolagent.toml),
+	// used only once the file and the flavor are approved.
+	projectFlavor *flavor.Flavor
 }
 
 // hostEnv is what every command reads from the Mac.
@@ -172,7 +188,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		log.Print("isolagent needs a terminal on stdin")
 		return 1
 	}
-	plan, err := planFor(o.image, o.dirArgs, env.home, env.configDir, env.cfg)
+	plan, err := planFor(o.image, o.dirArgs, o.projectFlavor, env.home, env.configDir, env.cfg)
 	if err != nil {
 		log.Print(err)
 		return 1
@@ -182,7 +198,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	// work, so it's read once here and used only after approval: later edits
 	// wait for the next start.
 	var flavorSettings, project *config.Settings
-	if plan != nil {
+	if plan != nil && o.projectFlavor == nil { // a project's flavor is read from its approved snapshot, below
 		if flavorSettings, err = config.LoadSettings(plan.Flavor.Settings); err != nil {
 			log.Print(err)
 			return 1
@@ -223,8 +239,14 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			log.Print(err)
 			return 1
 		}
-		if project != nil {
-			use, err := approveProject(project, plan.Workdir, dir, os.Stdin, os.Stderr)
+		if o.projectFlavor != nil {
+			if flavorSettings, err = useProjectFlavor(plan, project, dir, o.image, os.Stdin, os.Stderr); err != nil {
+				log.Print(err)
+				return 1
+			}
+			log.Printf("using %s, with the flavor %s", filepath.Join(plan.Workdir, config.ProjectFile), o.projectFlavor.Dir)
+		} else if project != nil {
+			use, err := approveProject(project, nil, plan.Workdir, dir, os.Stdin, os.Stderr)
 			if err != nil {
 				log.Print(err)
 				return 1

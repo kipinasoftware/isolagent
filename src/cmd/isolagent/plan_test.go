@@ -18,10 +18,10 @@ func TestPlanFor(t *testing.T) {
 	project := filepath.Join(home, "project")
 	os.MkdirAll(project, 0o755)
 
-	if p, err := planFor("", nil, home, config, cfgFor(home)); p != nil || err != nil {
+	if p, err := planFor("", nil, nil, home, config, cfgFor(home)); p != nil || err != nil {
 		t.Errorf("no image: got %v, %v; want nothing shared", p, err)
 	}
-	p, err := planFor("images/claude-sandbox.ext4", []string{project}, home, config, cfgFor(home))
+	p, err := planFor("images/claude-sandbox.ext4", []string{project}, nil, home, config, cfgFor(home))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestPlanFor(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := planFor(tt.image, tt.args, home, config, cfgFor(home)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if _, err := planFor(tt.image, tt.args, nil, home, config, cfgFor(home)); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("got %v, want an error containing %q", err, tt.want)
 			}
 		})
