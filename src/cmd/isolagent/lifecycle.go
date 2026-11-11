@@ -297,7 +297,8 @@ func prune(args []string) int {
 }
 
 // clean deletes a flavor's image and its persistent state (Claude's login and
-// history), after asking: isolagent clean [-flavor name] [-y]
+// history), after asking: isolagent clean [-flavor name] [-y]. Inside a
+// project with its own flavor, and no --flavor, it's that project's image.
 func clean(args []string) int {
 	fs, env, flavorName, ok := commandEnv("clean", args)
 	if !ok {
@@ -305,26 +306,23 @@ func clean(args []string) int {
 	}
 	yes := fs.Bool("y", false, "don't ask")
 	_ = fs.Parse(args)
-	if *flavorName == "" {
-		*flavorName = "claude-sandbox" // clean deletes things: one flavor at a time, never "any"
-	}
-	f, err := flavor.Get(*flavorName, env.cfg)
-	if err != nil {
-		log.Print(err)
-		return 1
-	}
 	entries, err := instance.List(env.configDir)
 	if err != nil {
 		log.Print(err)
 		return 1
 	}
-	for _, e := range entries {
-		if e.Running && e.Info.Flavor == f.Name {
-			log.Printf("%s is running: stop it first (isolagent down %s)", e.Name, e.Name)
-			return 1
-		}
+	targets, note, err := cleanPlan(*flavorName, ".", env.home, env.configDir, filepath.Join(repoRoot(), "images"), env.cfg, entries)
+	if note != "" {
+		fmt.Println(note)
 	}
-	targets := []string{filepath.Join(repoRoot(), "images", f.Name+".ext4"), filepath.Join(env.configDir, "isolagent", "state", f.Name)}
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	if len(targets) == 0 {
+		fmt.Println("nothing to delete")
+		return 0
+	}
 	fmt.Println("This deletes:")
 	for _, t := range targets {
 		fmt.Println("  " + t)
@@ -349,6 +347,55 @@ func confirm(r io.Reader, w io.Writer, question string) bool {
 	answer, _ := bufio.NewReader(r).ReadString('\n')
 	a := strings.ToLower(strings.TrimSpace(answer))
 	return a == "y" || a == "yes"
+}
+
+// cleanPlan is what clean deletes, of what exists: one of your flavors'
+// image and agent state (flavorName, default claude-sandbox: clean deletes
+// one flavor at a time, never "any"), or, with no flavorName in a project
+// dir with its own flavor, that project's image and the digest next to it.
+// A project flavor's agent state is <agent>-sandbox's, which other projects
+// use too, so it's kept, and note says so. It's an error while a sandbox
+// using what would be deleted runs.
+func cleanPlan(flavorName, dir, home, configDir, imagesDir string, cfg *config.Config, entries []instance.Entry) (targets []string, note string, err error) {
+	var candidates []string
+	var busy func(instance.Entry) bool
+	if flavorName == "" {
+		pf, img, err := projectFlavor([]string{dir}, home, cfg)
+		if err != nil {
+			return nil, "", err
+		}
+		if pf != nil {
+			abs, err := filepath.Abs(dir)
+			if err != nil {
+				return nil, "", err
+			}
+			name := instance.Name(*pf, instance.Workdir(abs, home))
+			img = filepath.Join(imagesDir, filepath.Base(img))
+			candidates = []string{img, img + ".flavor"}
+			busy = func(e instance.Entry) bool { return e.Name == name }
+			note = fmt.Sprintf("This project's flavor %s shares its agent state (login, sessions) with %s and other projects: kept (isolagent clean --flavor %s deletes it).", pf.Name, pf.State, pf.State)
+		}
+		flavorName = "claude-sandbox"
+	}
+	if candidates == nil {
+		f, err := flavor.Get(flavorName, cfg)
+		if err != nil {
+			return nil, "", err
+		}
+		candidates = []string{filepath.Join(imagesDir, f.Name+".ext4"), filepath.Join(configDir, "isolagent", "state", f.Name)}
+		busy = func(e instance.Entry) bool { return e.Info.Flavor == f.Name }
+	}
+	for _, e := range entries {
+		if e.Running && busy(e) {
+			return nil, note, fmt.Errorf("%s is running: stop it first (isolagent down %s)", e.Name, e.Name)
+		}
+	}
+	for _, c := range candidates {
+		if _, err := os.Lstat(c); err == nil {
+			targets = append(targets, c)
+		}
+	}
+	return targets, note, nil
 }
 
 // allowArgs splits allow's arguments: [dir|name] <host>.

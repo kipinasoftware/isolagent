@@ -149,3 +149,54 @@ func TestFlavorsForProjectFlavor(t *testing.T) {
 		t.Errorf("--flavor: %q", got)
 	}
 }
+
+func TestCleanPlan(t *testing.T) {
+	home, configDir, images := t.TempDir(), t.TempDir(), t.TempDir()
+	cfg := cfgFor(home)
+	proj := filepath.Join(home, "proj")
+	os.MkdirAll(proj, 0o755)
+	state := filepath.Join(configDir, "isolagent", "state", "claude-sandbox")
+	os.MkdirAll(state, 0o700)
+	os.WriteFile(filepath.Join(images, "claude-sandbox.ext4"), nil, 0o644)
+	plan := func(flavorName, dir string, entries []instance.Entry) ([]string, string, error) {
+		return cleanPlan(flavorName, dir, home, configDir, images, cfg, entries)
+	}
+
+	// No project flavor: claude-sandbox's image and state.
+	got, note, err := plan("", proj, nil)
+	if err != nil || note != "" || !slices.Equal(got, []string{filepath.Join(images, "claude-sandbox.ext4"), state}) {
+		t.Errorf("default: %q %q %v", got, note, err)
+	}
+
+	// A project flavor: its image and digest only, never the shared state.
+	os.WriteFile(filepath.Join(proj, config.ProjectFile), []byte("flavor = \".isolagent/claude-node\"\n"), 0o644)
+	_, img, _ := projectFlavor([]string{proj}, home, cfg)
+	img = filepath.Join(images, filepath.Base(img))
+	os.WriteFile(img, nil, 0o644)
+	os.WriteFile(img+".flavor", []byte("d\n"), 0o644)
+	got, note, err = plan("", proj, nil)
+	if err != nil || !slices.Equal(got, []string{img, img + ".flavor"}) || !strings.Contains(note, "claude-sandbox") {
+		t.Errorf("project flavor: %q %q %v", got, note, err)
+	}
+	// --flavor still means one of yours, state included.
+	if got, _, _ := plan("claude-sandbox", proj, nil); !slices.Equal(got, []string{filepath.Join(images, "claude-sandbox.ext4"), state}) {
+		t.Errorf("--flavor: %q", got)
+	}
+
+	// Only what exists: after deleting, nothing.
+	os.Remove(img)
+	os.Remove(img + ".flavor")
+	if got, _, err := plan("", proj, nil); err != nil || len(got) != 0 {
+		t.Errorf("deleted already: %q %v", got, err)
+	}
+
+	// Not while its sandbox runs; another project's claude-node is fine.
+	running := []instance.Entry{{Name: "claude-node-proj", Running: true, Info: instance.Info{Flavor: "claude-node"}}}
+	if _, _, err := plan("", proj, running); err == nil || !strings.Contains(err.Error(), "claude-node-proj is running") {
+		t.Errorf("running: %v", err)
+	}
+	other := []instance.Entry{{Name: "claude-node-other", Running: true, Info: instance.Info{Flavor: "claude-node"}}}
+	if _, _, err := plan("", proj, other); err != nil {
+		t.Errorf("another project's sandbox: %v", err)
+	}
+}

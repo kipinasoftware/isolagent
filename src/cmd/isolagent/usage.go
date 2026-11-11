@@ -73,7 +73,7 @@ var descriptions = map[string]string{
 	"build":      "build a flavor's Dockerfile into images/<flavor>.ext4, without Docker",
 	"shell":      "an interactive shell in a throwaway VM",
 	"prune":      "remove what crashed supervisors left behind",
-	"clean":      "delete a flavor's image and agent state, including the agent login",
+	"clean":      "delete a flavor's image and agent state, including the agent login; in a project with its own flavor, its image",
 }
 
 // commandGroups is how the top-level usage lists the commands.

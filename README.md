@@ -240,7 +240,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
-| `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). |
+| `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). In a project with [its own flavor](#a-flavor-in-the-project) and no `--flavor`: that project's image only, since its agent state is shared. Lists only what exists. |
 | `isolagent --version` | The release it was built from (`git describe`: `v1.3.0`, or `v1.3.0-2-g0620447` after the tag; `-dirty` with uncommitted changes). Built with plain `go build`: `devel` and the commit. |
 
 **`run` flags**
@@ -941,8 +941,7 @@ Linux hasn't been measured yet: `vmbench` is built for macOS only.
   the egress rules, `exec`, `ps`, `down` and `prune`, and Claude Code's login and use as an agent.
   On Fedora, published ports (`run -p`) were checked too. Ubuntu and Fedora haven't been tried on
   hardware.
-- **Project flavors** ([A flavor in the project](#a-flavor-in-the-project)): `clean` doesn't
-  remove their images (`images/<flavor>-<hash>.ext4`); delete them by hand. The build runs with
+- **Project flavors** ([A flavor in the project](#a-flavor-in-the-project)): the build runs with
   `isolagent build`'s defaults: 4 CPUs, 4 GiB of memory and an 8 GiB disk.
 - **Differences on Linux:**
   - Image builds reach the network only through the proxy, so only proxy-aware tools work during
