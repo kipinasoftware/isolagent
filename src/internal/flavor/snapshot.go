@@ -20,28 +20,38 @@ func Snapshot(src, dst string) (digest string, files []string, err error) {
 	if err := os.RemoveAll(dst); err != nil {
 		return "", nil, err
 	}
+	// Read through os.Root, and check the opened file, not the name: the
+	// agent can write the folder, and could swap a file for a symlink after
+	// the walk saw it. A root can't be left through a symlink.
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
 	h := sha256.New()
-	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, rel)
+		target := filepath.Join(dst, filepath.FromSlash(rel))
 		switch {
 		case d.IsDir():
 			return os.MkdirAll(target, 0o755)
 		case !d.Type().IsRegular():
 			return fmt.Errorf("%s: only regular files and folders, not a symlink or device", rel)
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		in, err := os.Open(p) // #nosec G304 -- a file of the project's flavor folder, checked regular above
+		in, err := root.Open(rel)
 		if err != nil {
 			return err
 		}
 		defer in.Close()
+		info, err := in.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s: only regular files and folders, not a symlink or device", rel)
+		}
 		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
 		if err != nil {
 			return err

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -147,8 +146,14 @@ type snapFile struct {
 
 // snapshotFiles reads the regular files under dir by relative path.
 func snapshotFiles(dir string) (map[string]snapFile, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	fsys := root.FS()
 	files := map[string]snapFile{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -156,11 +161,10 @@ func snapshotFiles(dir string) (map[string]snapFile, error) {
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(p) // #nosec G304 -- a flavor snapshot isolagent wrote in the instance dir
+		data, err := fs.ReadFile(fsys, rel)
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
 		files[rel] = snapFile{data, info.Mode().Perm()}
 		return nil
 	})
