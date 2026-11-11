@@ -269,7 +269,7 @@ func worktreeMainGit(dir string) (main, note string) {
 // names dotgit, the worktree's .git file, in its gitdir file, as git writes it
 // (an absolute path, or one relative to gitdir with worktree.useRelativePaths).
 func backLinked(gitdir, dotgit string) bool {
-	data, err := os.ReadFile(filepath.Join(gitdir, "gitdir")) // #nosec G304 -- a fixed name in the worktree directory checked above
+	data, err := os.ReadFile(filepath.Join(gitdir, "gitdir")) // #nosec G304 G703 -- reads git's back-link to compare it; its content never leaves the host
 	if err != nil {
 		return false
 	}
@@ -277,7 +277,7 @@ func backLinked(gitdir, dotgit string) bool {
 	if !filepath.IsAbs(back) {
 		back = filepath.Join(gitdir, back)
 	}
-	a, errA := os.Stat(back)
+	a, errA := os.Stat(back) // #nosec G703 -- only compared with dotgit for identity
 	b, errB := os.Stat(dotgit)
 	return errA == nil && errB == nil && os.SameFile(a, b)
 }
