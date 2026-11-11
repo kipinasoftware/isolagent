@@ -6,6 +6,20 @@ if [ -f "$HOME/.host-claude/CLAUDE.md" ]; then
     cp "$HOME/.host-claude/CLAUDE.md" "$HOME/.config/opencode/AGENTS.md"
 fi
 
+# Host folders shared read-only (read_only in isolagent.toml) are listed in
+# $ISOLAGENT_READ_ONLY. Tell the agent, in a section at the end of AGENTS.md
+# that is rewritten at every start.
+f="$HOME/.config/opencode/AGENTS.md"
+[ -f "$f" ] && sed -i '/^<!-- isolagent: read_only -->$/,$d' "$f"
+if [ -n "$ISOLAGENT_READ_ONLY" ]; then
+    [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ] && echo >> "$f" # the marker must start a line
+    {
+        printf '<!-- isolagent: read_only -->\n\n## Read-only folders\n\n'
+        printf 'Besides /work, these host folders are readable here, at the same path as on the host. They are read-only: suggest changes to them instead of making them.\n\n'
+        echo "$ISOLAGENT_READ_ONLY" | tr ':' '\n' | sed 's/^/- /'
+    } >> "$f"
+fi
+
 # Plugins from the state folder, which isolagent shares from the host as
 # ~/.local/share/opencode (on a Mac: ~/Library/Application Support/isolagent/
 # state/<flavor>/). A checkout under plugins/<name>/, with package.json at its

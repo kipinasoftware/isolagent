@@ -272,7 +272,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 
 | Boundary | How |
 |---|---|
-| Agent ↔ host | A separate kernel in a hardware-virtualized VM. The host shares only the project folder, the flavor's agent state folder and (for git worktrees) the main repository's `.git`. A few host files are copied in, owned by root and read-only for the agent (`CLAUDE.md`, settings, `.p10k.zsh`). |
+| Agent ↔ host | A separate kernel in a hardware-virtualized VM. The host shares only the project folder, the flavor's agent state folder, (for git worktrees) the main repository's `.git`, and the folders you list in `read_only`, which the agent can't write. A few host files are copied in, owned by root and read-only for the agent (`CLAUDE.md`, settings, `.p10k.zsh`). |
 | Network | No network card at runtime. Programs reach the internet only through the egress gate on the host: domain rules, HTTPS (`CONNECT`) only to port 443, plain HTTP only to port 80, no IP addresses. Every decision is logged with the rule that made it. |
 | Host ports | The guest reaches only the host ports listed in `tunnel_ports`. Published ports listen on the host's `127.0.0.1` only. |
 | Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, a Bedrock API key and the `[inject]` variables never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
@@ -664,6 +664,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `allow` | Egress rules: `"host"` exact, `".domain"` with subdomains, `"!host"` deny. In the flavor file this is the policy, re-read on every request; a missing file or key means nothing is reachable. In the project file, added for that project |
 | `tunnel_ports` | Host ports added to the config's list |
 | `setup` | Shell commands run as the image user in `/work` before the agent, in order; a flavor's run before a project's |
+| `read_only` | Mac folders shared read-only, at the same path inside: absolute, `~/…`, or relative to the project |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 
@@ -714,6 +715,7 @@ dotfile for the project (like other per-repository tool settings):
 allow        = ["example.com", ".npmjs.org", "!gist.github.com"]   # egress rules
 tunnel_ports = [5432]                                              # Mac ports the sandbox may reach, on top of the config's
 setup        = ["npm ci", "make deps"]                             # run in /work as the agent user before the agent starts
+read_only    = ["../shared-config", "~/git/data-repo"]             # Mac folders the agent can read but not change
 ```
 
 **`<flavor>/isolagent.toml`** is the flavor's configuration: what every sandbox of that flavor
@@ -730,6 +732,22 @@ rules, more Mac ports, its own setup commands (run after the flavor's).
   `Use it? [y/N]`. Your approval is stored as a hash outside the VM's reach. A no starts the sandbox
   without it.
 - Setup commands run in order; the first failure is reported and the agent still starts.
+
+**`read_only`** gives the agent context from outside its project: a related project, a data
+repository, shared configuration. Each folder appears at **the same path** inside as on the Mac,
+so paths in configs and docs still work, and reads see your local, uncommitted edits as you make
+them. Writes fail with "Read-only file system"; the Mac side refuses them too.
+
+- A path is absolute, `~/…`, or relative to the project (`../data`).
+- The agent is told: the shared paths are in `$ISOLAGENT_READ_ONLY` (colon-separated), and the
+  example claude and opencode entrypoints list them in a "Read-only folders" section at the end of
+  `CLAUDE.md` / `AGENTS.md`, rewritten at every start. A flavor of your own needs the same lines in
+  its entrypoint, and an image built before this needs a rebuild.
+- Skipped with a note at start: a folder that doesn't exist on this Mac (a colleague's checkout
+  you don't have), `/` or your whole home, one that overlaps another share, or one that would cover
+  the image's system folders (`/usr`, `/etc`, …).
+- Everything in the folder is readable by the agent, and from there could leave through any
+  allowed host. Don't list folders holding keys or tokens, like `~/.ssh` or `~/.aws`.
 
 ## Flavors and images
 

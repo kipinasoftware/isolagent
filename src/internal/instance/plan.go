@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kipinasoftware/isolagent/internal/flavor"
@@ -17,9 +18,10 @@ import (
 
 // Share is a Mac folder shared into the guest over virtio-fs.
 type Share struct {
-	Tag   string // virtio-fs tag, how the guest names it when mounting
-	Host  string
-	Guest string
+	Tag      string // virtio-fs tag, how the guest names it when mounting
+	Host     string
+	Guest    string
+	ReadOnly bool
 }
 
 // File is a Mac file copied into the guest at start.
@@ -94,6 +96,77 @@ func NewPlan(workdir, home, stateRoot string, f flavor.Flavor) (*Plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// guestSystemDirs are the image's own folders, which a read-only share
+// mounted over them would hide.
+var guestSystemDirs = []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/run", "/sbin", "/sys", "/usr"}
+
+// AddReadOnly shares each of dirs read-only (read_only in a settings file),
+// at the same path in the guest, so paths the agent finds in configs and docs
+// work as on the host. A dir is absolute, ~/..., or relative to the project.
+// One that isn't a directory here, is / or the home dir, or overlaps another
+// share or the image's system folders is skipped with a note: a project file
+// in a repo can name a sibling checkout a colleague doesn't have.
+// ISOLAGENT_READ_ONLY lists them for the agent, colon-separated like PATH,
+// so the flavor's entrypoint can tell it they're there.
+func (p *Plan) AddReadOnly(dirs []string, home string) {
+	for _, d := range dirs {
+		p.Notes = append(p.Notes, "read_only "+d+": "+p.addReadOnly(d, home))
+	}
+	var paths []string
+	for _, sh := range p.Shares {
+		if sh.ReadOnly {
+			paths = append(paths, sh.Guest)
+		}
+	}
+	p.Env = slices.DeleteFunc(p.Env, func(e string) bool { return strings.HasPrefix(e, "ISOLAGENT_READ_ONLY=") })
+	if len(paths) > 0 {
+		p.Env = append(p.Env, "ISOLAGENT_READ_ONLY="+strings.Join(paths, ":"))
+	}
+}
+
+func (p *Plan) addReadOnly(d, home string) string {
+	switch {
+	case d == "~" || strings.HasPrefix(d, "~/"):
+		d = filepath.Join(home, d[1:])
+	case !filepath.IsAbs(d):
+		d = filepath.Join(p.Workdir, d)
+	}
+	guest := filepath.Clean(d)
+	if guest == "/" || guest == filepath.Clean(home) {
+		return "too much to share, skipped: name a folder inside it"
+	}
+	host, err := filepath.EvalSymlinks(guest)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "not on this machine, skipped"
+	} else if err != nil {
+		return "skipped: " + err.Error()
+	}
+	if fi, err := os.Stat(host); err != nil || !fi.IsDir() {
+		return "not a directory, skipped"
+	}
+	for _, s := range guestSystemDirs {
+		if within(guest, s) {
+			return "would hide the image's " + s + ", skipped"
+		}
+	}
+	n := 0
+	for _, sh := range p.Shares {
+		if within(guest, sh.Guest) || within(sh.Guest, guest) {
+			return "overlaps " + sh.Guest + ", which is already shared, skipped"
+		}
+		if sh.ReadOnly {
+			n++
+		}
+	}
+	p.Shares = append(p.Shares, Share{Tag: fmt.Sprintf("ro%d", n), Host: host, Guest: guest, ReadOnly: true})
+	return "shared read-only at the same path"
+}
+
+// within says whether path a is b or inside it.
+func within(a, b string) bool {
+	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/")
 }
 
 // instanceDB makes sure the sandbox's database at db exists: when it doesn't,

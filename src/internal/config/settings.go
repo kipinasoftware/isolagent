@@ -28,6 +28,7 @@ type Settings struct {
 	Allow       []string `toml:"allow"`        // egress rules: example.com, .example.com (and subdomains), !host (deny)
 	TunnelPorts []int    `toml:"tunnel_ports"` // Mac ports the sandbox may reach, on top of the config's
 	Setup       []string `toml:"setup"`        // shell commands run as the image user in /work before the agent
+	ReadOnly    []string `toml:"read_only"`    // host folders shared read-only, at the same path in the sandbox
 	// Raw is the file as read, which is what the user approves.
 	Raw []byte `toml:"-"`
 }

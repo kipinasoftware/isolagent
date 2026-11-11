@@ -66,6 +66,7 @@ const projectTemplate = `# Project settings for isolagent: what this repository'
 # allow = ["example.com", ".npmjs.org", "!gist.github.com"]   # extra egress rules: host, .domain (with subdomains), !host (deny)
 # tunnel_ports = [5432]                                        # extra host localhost ports, reachable as proxy:<port>
 # setup = ["npm ci", "uv sync"]                                # run in /work as the agent user before the agent starts, in order
+# read_only = ["../shared-config", "~/git/data-repo"]          # host folders the agent can read but not change, at the same path inside
 `
 
 // initCmd writes the files a first setup needs: the config, the flavors

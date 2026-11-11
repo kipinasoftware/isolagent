@@ -31,12 +31,12 @@ func approveProject(p *config.Settings, workdir, instDir string, in io.Reader, o
 	if string(bytes.TrimSpace(old)) == hash {
 		return true, nil
 	}
-	fmt.Fprintf(out, "%s is new or changed since you last approved it:\n----\n%s", filepath.Join(workdir, config.ProjectFile), p.Raw)
-	if len(p.Raw) > 0 && p.Raw[len(p.Raw)-1] != '\n' {
-		fmt.Fprintln(out)
-	}
-	fmt.Fprintln(out, "----\nIt can let the sandbox reach more hosts and Mac ports, and runs its setup commands in the sandbox.")
-	if !confirm(in, out, "Use it? [y/N] ") {
+	// Colored on a terminal: the file stands out from the text around it.
+	c := useColor(out)
+	fmt.Fprintf(out, "%s %s\n----\n%s\n----\n", paint(c, bold, filepath.Join(workdir, config.ProjectFile)),
+		paint(c, yellow, "is new or changed since you last approved it:"), paint(c, cyan, string(bytes.TrimRight(p.Raw, "\n"))))
+	fmt.Fprintln(out, paint(c, yellow, "It can let the sandbox reach more hosts and Mac ports, share Mac folders read-only, and runs its setup commands in the sandbox."))
+	if !confirm(in, out, paint(c, bold, "Use it? [y/N]")+" ") {
 		return false, nil
 	}
 	return true, os.WriteFile(approved, []byte(hash+"\n"), 0o600)

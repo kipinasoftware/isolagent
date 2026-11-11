@@ -18,8 +18,9 @@ type Guest interface {
 const (
 	helperPath = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	// Apple's virtio-fs shows every shared file as root's, but any guest user
-	// can write: the Mac side does every write as the Mac user.
-	mountScript = `mkdir -p "$2" && mount -t virtiofs "$1" "$2"`
+	// can write: the Mac side does every write as the Mac user. $3 is rw or
+	// ro; a read-only share is refused on the host too.
+	mountScript = `mkdir -p "$2" && mount -t virtiofs -o "$3" "$1" "$2"`
 	// Images from Docker have no /etc/hosts (Docker adds one at runtime), so
 	// one is written with localhost and the guest's hostname. "proxy" is the
 	// guest's name for the host side (proxy:5432 for a tunnel): agentd's
@@ -39,7 +40,7 @@ grep -qw proxy /etc/hosts || echo '127.0.0.1 proxy' >> /etc/hosts`
 func (p *Plan) VMShares() []vm.Share {
 	var out []vm.Share
 	for _, sh := range p.Shares {
-		out = append(out, vm.Share{Tag: sh.Tag, Path: sh.Host})
+		out = append(out, vm.Share{Tag: sh.Tag, Path: sh.Host, ReadOnly: sh.ReadOnly})
 	}
 	return out
 }
@@ -51,7 +52,11 @@ func Setup(g Guest, p *Plan, log io.Writer) error {
 		return fmt.Errorf("/etc/hosts: %w", err)
 	}
 	for _, sh := range p.Shares {
-		if err := asRoot(g, log, mountScript, nil, sh.Tag, sh.Guest); err != nil {
+		mode := "rw"
+		if sh.ReadOnly {
+			mode = "ro"
+		}
+		if err := asRoot(g, log, mountScript, nil, sh.Tag, sh.Guest, mode); err != nil {
 			return fmt.Errorf("mount %s at %s: %w", sh.Tag, sh.Guest, err)
 		}
 	}

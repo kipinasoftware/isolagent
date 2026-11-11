@@ -40,7 +40,7 @@ func TestSetup(t *testing.T) {
 	claudeMD := filepath.Join(dir, "CLAUDE.md")
 	os.WriteFile(claudeMD, []byte("my instructions"), 0o644)
 	p := &Plan{
-		Shares: []Share{{"work", "/Users/me/project", "/work"}, {"gitmain", "/Users/me/main/.git", "/Users/me/main/.git"}, {"state", "/state", "/home/claude/.claude-data"}},
+		Shares: []Share{{"work", "/Users/me/project", "/work", false}, {"gitmain", "/Users/me/main/.git", "/Users/me/main/.git", false}, {"state", "/state", "/home/claude/.claude-data", false}, {"ro0", "/Users/me/data", "/Users/me/data", true}},
 		Files:  []File{{claudeMD, "/home/claude/.host-claude/CLAUDE.md"}},
 	}
 	g := &fakeGuest{}
@@ -57,16 +57,17 @@ func TestSetup(t *testing.T) {
 	}
 	want := []string{
 		"hosts []",
-		"mount [work /work]",
-		"mount [gitmain /Users/me/main/.git]",
-		"mount [state /home/claude/.claude-data]",
+		"mount [work /work rw]",
+		"mount [gitmain /Users/me/main/.git rw]",
+		"mount [state /home/claude/.claude-data rw]",
+		"mount [ro0 /Users/me/data ro]",
 		"push [/home/claude/.host-claude/CLAUDE.md]",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("sessions:\n got  %q\n want %q", got, want)
 	}
-	if g.sessions[4].stdin != "my instructions" {
-		t.Errorf("pushed %q", g.sessions[3].stdin)
+	if g.sessions[5].stdin != "my instructions" {
+		t.Errorf("pushed %q", g.sessions[5].stdin)
 	}
 }
 
@@ -74,7 +75,7 @@ func TestSetupFailures(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "f")
 	os.WriteFile(f, []byte("x"), 0o644)
-	p := &Plan{Shares: []Share{{"work", "/w", "/work"}, {"state", "/s", "/state"}}, Files: []File{{f, "/g/f"}}}
+	p := &Plan{Shares: []Share{{"work", "/w", "/work", false}, {"state", "/s", "/state", false}}, Files: []File{{f, "/g/f"}}}
 	tests := []struct {
 		failOn int
 		want   string
@@ -101,9 +102,9 @@ func TestSetupFailures(t *testing.T) {
 }
 
 func TestVMShares(t *testing.T) {
-	p := &Plan{Shares: []Share{{"work", "/Users/me/p", "/work"}, {"state", "/s", "/home/claude/.claude-data"}}}
+	p := &Plan{Shares: []Share{{"work", "/Users/me/p", "/work", false}, {"ro0", "/Users/me/data", "/Users/me/data", true}}}
 	got := p.VMShares()
-	if len(got) != 2 || got[0].Tag != "work" || got[0].Path != "/Users/me/p" || got[1].Tag != "state" || got[0].ReadOnly {
+	if len(got) != 2 || got[0].Tag != "work" || got[0].Path != "/Users/me/p" || got[0].ReadOnly || got[1].Tag != "ro0" || !got[1].ReadOnly {
 		t.Errorf("got %+v", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -244,6 +245,58 @@ func TestPlanRejects(t *testing.T) {
 	for _, dir := range []string{filepath.Join(f.home, "missing"), file} {
 		if _, err := NewPlan(dir, f.home, f.stateRoot, f.flavor(t)); err == nil {
 			t.Errorf("NewPlan(%s) succeeded", dir)
+		}
+	}
+}
+
+func TestPlanReadOnly(t *testing.T) {
+	f := newFixture(t)
+	project := filepath.Join(f.home, "git/project")
+	data := filepath.Join(f.home, "git/data")
+	other := filepath.Join(f.home, "other")
+	for _, d := range []string{project, data, other} {
+		os.MkdirAll(d, 0o755)
+	}
+	write(t, filepath.Join(f.home, "file"), "x")
+	p := f.plan(t, project)
+	before := len(p.Shares)
+
+	p.AddReadOnly([]string{"../data", "~/other", data, "~/git", "~", "/", "/usr/share", "~/missing", "~/file"}, f.home)
+	added := p.Shares[before:]
+	if len(added) != 2 {
+		t.Fatalf("added %+v, want ../data and ~/other", added)
+	}
+	for i, want := range []string{data, other} {
+		sh := added[i]
+		real, _ := filepath.EvalSymlinks(want) // a temp dir can sit behind a symlink (macOS /var)
+		if sh.Tag != fmt.Sprintf("ro%d", i) || sh.Guest != want || sh.Host != real || !sh.ReadOnly {
+			t.Errorf("share %d: %+v, want %s read-only from %s", i, sh, want, real)
+		}
+	}
+	if want := "ISOLAGENT_READ_ONLY=" + data + ":" + other; !slices.Contains(p.Env, want) {
+		t.Errorf("env %q, want %s", p.Env, want)
+	}
+	p.AddReadOnly(nil, f.home) // a second call (the project's after the flavor's) keeps one entry
+	if n := len(slices.DeleteFunc(slices.Clone(p.Env), func(e string) bool { return !strings.HasPrefix(e, "ISOLAGENT_READ_ONLY=") })); n != 1 {
+		t.Errorf("env %q: want one ISOLAGENT_READ_ONLY", p.Env)
+	}
+	wantNotes := []string{
+		"shared read-only",
+		"shared read-only",
+		"overlaps " + data,  // the same dir again
+		"overlaps " + data,  // a parent of one already shared
+		"too much to share", // the home dir
+		"too much to share", // /
+		"would hide the image's /usr",
+		"not on this machine", // doesn't exist
+		"not a directory",
+	}
+	if len(p.Notes) != len(wantNotes) {
+		t.Fatalf("notes %q", p.Notes)
+	}
+	for i, w := range wantNotes {
+		if !strings.Contains(p.Notes[i], w) {
+			t.Errorf("note %d: %q, want it to say %q", i, p.Notes[i], w)
 		}
 	}
 }

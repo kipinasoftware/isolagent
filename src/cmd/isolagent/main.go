@@ -248,6 +248,11 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		defer ln.Close()
 	}
 	if plan != nil {
+		for _, s := range []*config.Settings{flavorSettings, project} {
+			if s != nil {
+				plan.AddReadOnly(s.ReadOnly, env.home)
+			}
+		}
 		for _, n := range plan.Notes {
 			log.Print(n)
 		}
