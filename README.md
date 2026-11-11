@@ -240,6 +240,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
 | `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). |
+| `isolagent --version` | The release it was built from (`git describe`: `v1.3.0`, or `v1.3.0-2-g0620447` after the tag; `-dirty` with uncommitted changes). Built with plain `go build`: `devel` and the commit. |
 
 **`run` flags**
 

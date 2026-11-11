@@ -58,6 +58,19 @@ func buildRev() string {
 	return rev + dirty
 }
 
+// release is the version make stamps in with git describe: v1.3.0 at a tag,
+// v1.3.0-2-g0620447-dirty after it. (The go command can't: the module is in
+// src/, so it would look for src/v1.3.0 tags.) Empty for a plain go build.
+var release string
+
+// version is what --version prints: the release, else the commit.
+func version() string {
+	if release != "" {
+		return release
+	}
+	return "devel (" + buildRev() + ")"
+}
+
 // joinReport is report for a session joined through a running sandbox's
 // supervisor. When the session breaks off, whether the supervisor is still
 // running says which side failed.

@@ -49,6 +49,9 @@ func main() {
 	case len(os.Args) >= 2 && (os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help"):
 		topUsage(os.Stdout)
 		os.Exit(0)
+	case len(os.Args) >= 2 && (os.Args[1] == "--version" || os.Args[1] == "-version"):
+		fmt.Println("isolagent", version())
+		os.Exit(0)
 	case len(os.Args) >= 2 && os.Args[1] == "shell":
 		os.Exit(shell(os.Args[2:]))
 	case len(os.Args) >= 2 && os.Args[1] == "run":

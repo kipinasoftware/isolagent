@@ -89,8 +89,11 @@ vmbench:
 	go -C src build -o $(CURDIR)/bin/vmbench ./cmd/vmbench
 	codesign --force --sign - --entitlements vz.entitlements bin/vmbench
 
+# --version prints the release: the tag, or the tag plus commits since and -dirty.
+RELEASE = $(shell git describe --tags --always --dirty 2>/dev/null)
+
 isolagent:
-	go -C src build -o $(CURDIR)/bin/isolagent ./cmd/isolagent
+	go -C src build -ldflags '-X main.release=$(RELEASE)' -o $(CURDIR)/bin/isolagent ./cmd/isolagent
 ifneq ($(UNAME_S),Linux)
 	codesign --force --sign - --entitlements vz.entitlements bin/isolagent
 endif

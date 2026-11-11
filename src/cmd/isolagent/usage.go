@@ -161,7 +161,7 @@ func topUsage(w io.Writer) {
 		}
 	}
 	fmt.Fprintln(w, "\nRun 'isolagent <command> -h' for a command's usage and flags.")
-	fmt.Fprintln(w, "Long flags take -- (one dash is accepted too).")
+	fmt.Fprintln(w, "Long flags take -- (one dash is accepted too). 'isolagent --version' prints the release.")
 }
 
 // sortedNames is for tests: the commands the usage knows.
