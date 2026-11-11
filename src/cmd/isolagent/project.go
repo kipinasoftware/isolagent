@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/proto"
@@ -19,9 +21,19 @@ import (
 // the project directory, so a file it edited could open egress or Mac ports
 // on the next start: a file you approved before (same content) is used, a
 // new or changed one is shown and needs a yes. The approval is the file's
-// hash in the instance dir, which the VM can't reach.
-func approveProject(p *config.Settings, workdir, instDir string, in io.Reader, out io.Writer) (bool, error) {
-	sum := sha256.Sum256(p.Raw)
+// hash in the instance dir, which the VM can't reach, next to a copy of the
+// file, so a change is shown as a diff against what you approved.
+//
+// With pf (the project's own flavor, from flavor = ...), the approval covers
+// that flavor's snapshot too: its digest is part of the hash, and the prompt
+// shows its diff against the last approved snapshot, or lists its files the
+// first time.
+func approveProject(p *config.Settings, pf *projectFlavorSnap, workdir, instDir string, in io.Reader, out io.Writer) (bool, error) {
+	approvedContent := p.Raw
+	if pf != nil {
+		approvedContent = append(slices.Clip(p.Raw), "\x00flavor\x00"+pf.digest...)
+	}
+	sum := sha256.Sum256(approvedContent)
 	hash := hex.EncodeToString(sum[:])
 	approved := filepath.Join(instDir, "project-approved")
 	old, err := os.ReadFile(approved)
@@ -33,13 +45,65 @@ func approveProject(p *config.Settings, workdir, instDir string, in io.Reader, o
 	}
 	// Colored on a terminal: the file stands out from the text around it.
 	c := useColor(out)
-	fmt.Fprintf(out, "%s %s\n----\n%s\n----\n", paint(c, bold, filepath.Join(workdir, config.ProjectFile)),
-		paint(c, yellow, "is new or changed since you last approved it:"), paint(c, cyan, string(bytes.TrimRight(p.Raw, "\n"))))
-	fmt.Fprintln(out, paint(c, yellow, "It can let the sandbox reach more hosts and Mac ports, share Mac folders read-only, and runs its setup commands in the sandbox."))
+	path := paint(c, bold, filepath.Join(workdir, config.ProjectFile))
+	approvedCopy := filepath.Join(instDir, "project-approved.toml")
+	prev, err := os.ReadFile(approvedCopy)
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	case err != nil: // never approved (or approved before copies were kept): all of it
+		fmt.Fprintf(out, "%s %s\n----\n%s\n----\n", path, paint(c, yellow, "is new or changed since you last approved it:"),
+			paint(c, cyan, string(bytes.TrimRight(p.Raw, "\n"))))
+	case bytes.Equal(prev, p.Raw):
+		fmt.Fprintf(out, "%s %s\n", path, paint(c, yellow, "is unchanged."))
+	default:
+		fmt.Fprintf(out, "%s %s\n----\n", path, paint(c, yellow, "changed since you last approved it:"))
+		printDiff(out, c, diffLines(string(prev), string(p.Raw)))
+		fmt.Fprintln(out, "----")
+	}
+	if pf != nil {
+		src := paint(c, bold, pf.src)
+		if _, err := os.Stat(pf.approvedDir); err == nil {
+			d, err := dirDiff(pf.approvedDir, pf.dir)
+			if err != nil {
+				return false, err
+			}
+			if len(d) == 0 {
+				fmt.Fprintf(out, "%s %s %s\n", paint(c, yellow, "Its flavor"), src, paint(c, yellow, "is unchanged."))
+			} else {
+				fmt.Fprintf(out, "%s %s %s\n----\n", paint(c, yellow, "Its flavor"), src, paint(c, yellow, "changed since you last approved it:"))
+				printDiff(out, c, d)
+				fmt.Fprintln(out, "----")
+			}
+		} else {
+			fmt.Fprintf(out, "%s %s\n----\n%s\n----\n", paint(c, yellow, "With the flavor it names, which builds the sandbox's image (review these files):"),
+				src, paint(c, cyan, strings.Join(pf.files, "\n")))
+		}
+	}
+	fmt.Fprintln(out, paint(c, yellow, "It can let the sandbox reach more hosts and Mac ports, share Mac folders read-only, run setup commands, and build the sandbox from a flavor in the project."))
 	if !confirm(in, out, paint(c, bold, "Use it? [y/N]")+" ") {
 		return false, nil
 	}
+	if err := os.WriteFile(approvedCopy, p.Raw, 0o600); err != nil {
+		return false, err
+	}
 	return true, os.WriteFile(approved, []byte(hash+"\n"), 0o600)
+}
+
+// printDiff prints diffLines or dirDiff output: added lines green, removed
+// red, file headers bold.
+func printDiff(out io.Writer, c bool, lines []string) {
+	for _, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "+"):
+			l = paint(c, green, l)
+		case strings.HasPrefix(l, "-"):
+			l = paint(c, red, l)
+		case !strings.HasPrefix(l, " ") && !strings.HasPrefix(l, "…"):
+			l = paint(c, bold, l)
+		}
+		fmt.Fprintln(out, l)
+	}
 }
 
 // runSetup runs a project's setup commands in order, each in its own session

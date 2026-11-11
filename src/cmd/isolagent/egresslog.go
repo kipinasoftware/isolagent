@@ -67,7 +67,7 @@ func egressLogPath(args []string, flavorName, home, configDir string, cfg *confi
 	if len(args) > 1 {
 		return "", fmt.Errorf("one project directory at most")
 	}
-	flavors, err := flavorsFor(flavorName, cfg)
+	flavors, err := flavorsFor(flavorName, args, home, cfg)
 	if err != nil {
 		return "", err
 	}

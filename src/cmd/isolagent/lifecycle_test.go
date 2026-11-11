@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/flavor"
 	"github.com/kipinasoftware/isolagent/internal/instance"
 )
@@ -120,5 +121,31 @@ func TestResolveRunningAnyFlavor(t *testing.T) {
 	if _, err := resolveRunning([]string{repo}, []flavor.Flavor{claudeFlavor}, home, home, es); err == nil ||
 		!strings.Contains(err.Error(), "no sandbox claude-sandbox-repo running") {
 		t.Errorf("narrowed to claude: %v", err)
+	}
+}
+
+func TestFlavorsForProjectFlavor(t *testing.T) {
+	home := t.TempDir()
+	cfg := cfgFor(home)
+	os.MkdirAll(filepath.Join(cfg.FlavorsDir, "claude-sandbox"), 0o755)
+	proj := filepath.Join(home, "proj")
+	os.MkdirAll(proj, 0o755)
+	os.WriteFile(filepath.Join(proj, config.ProjectFile), []byte("flavor = \".isolagent/claude-dev\"\n"), 0o644)
+	names := func(name string) (out []string) {
+		fs, err := flavorsFor(name, []string{proj}, home, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range fs {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	// exec, down and egress-log find a project's sandbox by its folder.
+	if got := names(""); !slices.Equal(got, []string{"claude-sandbox", "claude-dev"}) {
+		t.Errorf("every flavor: %q", got)
+	}
+	if got := names("claude-sandbox"); !slices.Equal(got, []string{"claude-sandbox"}) {
+		t.Errorf("--flavor: %q", got)
 	}
 }

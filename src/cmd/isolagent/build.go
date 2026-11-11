@@ -33,33 +33,39 @@ func imageBuild(args []string) int {
 		return 2
 	}
 
-	dockerfile, output, err := buildPaths(root, fs.Arg(0), *out, *kernel, *initrd, *agentd)
-	if err != nil {
+	if err := buildFlavor(root, fs.Arg(0), *out, *kernel, *initrd, *agentd, image.VMConfig{CPUs: *cpus, MemoryMiB: *memMiB, DiskGiB: *diskGiB}); err != nil {
 		log.Print(err)
 		return 1
 	}
+	return 0
+}
+
+// buildFlavor builds the flavor in dir into out (default: images/<dir name>.ext4)
+// with vm's CPUs, memory and disk size, printing the build's steps.
+func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfig) error {
+	dockerfile, output, err := buildPaths(root, dir, out, kernel, initrd, agentd)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
-		log.Print(err)
-		return 1
+		return err
 	}
 
 	// shortcut: Ctrl-C leaves <output>.building behind (sparse); the next build overwrites it.
-	consoleLog := filepath.Join(os.TempDir(), fmt.Sprintf("isolagent-build-%d.log", os.Getpid()))
+	vm.Kernel, vm.Initrd = kernel, initrd
+	vm.ConsoleLog = filepath.Join(os.TempDir(), fmt.Sprintf("isolagent-build-%d.log", os.Getpid()))
 	start := time.Now()
-	err = image.BuildImage(context.Background(), output,
-		image.VMConfig{Kernel: *kernel, Initrd: *initrd, CPUs: *cpus, MemoryMiB: *memMiB, DiskGiB: *diskGiB, ConsoleLog: consoleLog},
-		image.Options{Dockerfile: dockerfile, Agentd: *agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout})
+	err = image.BuildImage(context.Background(), output, vm,
+		image.Options{Dockerfile: dockerfile, Agentd: agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout})
 	if err != nil {
-		if _, statErr := os.Stat(consoleLog); statErr == nil {
-			log.Printf("build failed: %v (builder console log: %s)", err, consoleLog)
-		} else {
-			log.Printf("build failed: %v", err) // failed before a VM started
+		if _, statErr := os.Stat(vm.ConsoleLog); statErr == nil {
+			return fmt.Errorf("build failed: %w (builder console log: %s)", err, vm.ConsoleLog)
 		}
-		return 1
+		return fmt.Errorf("build failed: %w", err) // failed before a VM started
 	}
-	_ = os.Remove(consoleLog)
+	_ = os.Remove(vm.ConsoleLog)
 	fmt.Printf("==> Built %s in %v\n", output, time.Since(start).Round(time.Second))
-	return 0
+	return nil
 }
 
 // buildPaths finds the Dockerfile in dir and decides the output image path,

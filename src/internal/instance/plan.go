@@ -3,6 +3,7 @@
 package instance
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -76,7 +77,7 @@ func NewPlan(workdir, home, stateRoot string, f flavor.Flavor) (*Plan, error) {
 		p.Notes = append(p.Notes, note)
 	}
 
-	state := filepath.Join(stateRoot, f.Name)
+	state := filepath.Join(stateRoot, cmp.Or(f.State, f.Name))
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, err
 	}
