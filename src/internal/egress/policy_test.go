@@ -118,3 +118,25 @@ func TestLoadRealAllowlists(t *testing.T) {
 		}
 	}
 }
+
+// A zoned IPv6 literal isn't an IP to net.ParseIP, but the dialer takes it
+// as one; with a free-form zone it would match a .domain rule. Only plain
+// host names reach the rules.
+func TestCheckRefusesNonNames(t *testing.T) {
+	p, _ := NewPolicy([]string{".github.com"}, "rules")
+	for _, host := range []string{
+		"::ffff:127.0.0.1%.github.com",
+		"[::ffff:127.0.0.1%.github.com]",
+		"::1%.github.com",
+		"fe80::1%en0.github.com",
+		"evil.example/.github.com",
+		"",
+	} {
+		if d := p.Check(host, 443, true); d.Allow {
+			t.Errorf("%q allowed by %s", host, d.Rule)
+		}
+	}
+	if d := p.Check("api.github.com", 443, true); !d.Allow {
+		t.Errorf("a plain name stopped: %s", d.Reason)
+	}
+}

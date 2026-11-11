@@ -232,8 +232,13 @@ func Workdir(dir, home string) string {
 }
 
 // worktreeMainGit returns the main repository's .git dir when dir is a git
-// worktree, whose .git is a file reading "gitdir: <main>/.git/worktrees/<name>".
-// The note explains what was found, or warns when the main .git is missing.
+// worktree, whose .git is a file reading "gitdir: <main>/worktrees/<name>".
+// The note explains what was found, or warns when it isn't shared.
+//
+// The agent can rewrite dir/.git, and main becomes a read-write share, so
+// the gitdir is trusted only when git's own back-link agrees: the worktree's
+// directory in the main repository holds a gitdir file naming dir/.git.
+// That file is outside the project, where the agent can't write.
 func worktreeMainGit(dir string) (main, note string) {
 	data, err := os.ReadFile(filepath.Join(dir, ".git"))
 	if err != nil {
@@ -246,9 +251,33 @@ func worktreeMainGit(dir string) (main, note string) {
 	if !filepath.IsAbs(gitdir) {
 		gitdir = filepath.Join(dir, gitdir)
 	}
-	main, _, _ = strings.Cut(filepath.Clean(gitdir), string(filepath.Separator)+"worktrees"+string(filepath.Separator))
+	gitdir = filepath.Clean(gitdir)
+	main = filepath.Dir(filepath.Dir(gitdir))
+	if filepath.Base(filepath.Dir(gitdir)) != "worktrees" {
+		return "", fmt.Sprintf("warning: %s/.git points at %s, which isn't a git worktree's directory: not sharing it", dir, gitdir)
+	}
 	if fi, err := os.Stat(main); err != nil || !fi.IsDir() { // #nosec G703 -- read-only existence check of the path the user's own .git file names
 		return "", fmt.Sprintf("warning: %s/.git points at %s, which doesn't exist: git won't work inside", dir, gitdir)
 	}
+	if !backLinked(gitdir, filepath.Join(dir, ".git")) {
+		return "", fmt.Sprintf("warning: %s/.git points at %s, which doesn't name this worktree back: not sharing %s", dir, gitdir, main)
+	}
 	return main, "git worktree: also sharing " + main
+}
+
+// backLinked says whether the worktree directory gitdir (<main>/worktrees/<name>)
+// names dotgit, the worktree's .git file, in its gitdir file, as git writes it
+// (an absolute path, or one relative to gitdir with worktree.useRelativePaths).
+func backLinked(gitdir, dotgit string) bool {
+	data, err := os.ReadFile(filepath.Join(gitdir, "gitdir")) // #nosec G304 -- a fixed name in the worktree directory checked above
+	if err != nil {
+		return false
+	}
+	back := strings.TrimSpace(string(data))
+	if !filepath.IsAbs(back) {
+		back = filepath.Join(gitdir, back)
+	}
+	a, errA := os.Stat(back)
+	b, errB := os.Stat(dotgit)
+	return errA == nil && errB == nil && os.SameFile(a, b)
 }

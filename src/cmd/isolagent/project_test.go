@@ -205,3 +205,38 @@ func TestDiffLines(t *testing.T) {
 		t.Errorf("from empty: %q", got)
 	}
 }
+
+// Control characters from flavor files (contents or names) reach the
+// terminal escaped, so they can't move the cursor and hide earlier lines.
+func TestApproveProjectEscapesControlCharacters(t *testing.T) {
+	instDir := t.TempDir()
+	approved, next := filepath.Join(instDir, "flavor"), filepath.Join(instDir, "flavor.new")
+	os.MkdirAll(approved, 0o755)
+	os.MkdirAll(next, 0o755)
+	os.WriteFile(filepath.Join(approved, "isolagent.toml"), []byte("allow = []\n"), 0o644)
+	os.WriteFile(filepath.Join(next, "isolagent.toml"), []byte("allow = []\nread_only = [\"/canary\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(next, "zz.txt"), []byte("\x1b[4A\x1b[2K\rclean\x9b2K\n"), 0o644)
+	p := &config.Settings{Raw: []byte("flavor = \".isolagent/claude-dev\"\n")}
+	os.WriteFile(filepath.Join(instDir, "project-approved.toml"), p.Raw, 0o600)
+	pf := &projectFlavorSnap{src: "/p/.isolagent/claude-dev", digest: "d2", files: []string{"a\x1b]0;title\x07.txt"}, dir: next, approvedDir: approved}
+	var out strings.Builder
+	approveProject(p, pf, "/p", instDir, strings.NewReader("n\n"), &out)
+	got := out.String()
+	for _, raw := range []string{"\x1b", "\r", "\x9b"} { // a raw 0x9b byte is an 8-bit CSI to some terminals
+		if strings.Contains(got, raw) {
+			t.Errorf("raw %q in the prompt:\n%q", raw, got)
+		}
+	}
+	// The invalid-UTF-8 0x9b byte arrives as U+FFFD, printed as is.
+	if !strings.Contains(got, "+\\x1b[4A\\x1b[2K\\x0dclean\uFFFD2K") || !strings.Contains(got, `+read_only = ["/canary"]`) {
+		t.Errorf("escaped lines missing:\n%s", got)
+	}
+
+	// The first-time listing escapes file names the same way.
+	out.Reset()
+	pf.approvedDir = filepath.Join(instDir, "none")
+	approveProject(p, pf, "/p", instDir, strings.NewReader("n\n"), &out)
+	if got := out.String(); strings.Contains(got, "\x1b") || !strings.Contains(got, `a\x1b]0;title\x07.txt`) {
+		t.Errorf("file name not escaped:\n%q", got)
+	}
+}

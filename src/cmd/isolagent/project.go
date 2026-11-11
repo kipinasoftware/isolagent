@@ -76,8 +76,12 @@ func approveProject(p *config.Settings, pf *projectFlavorSnap, workdir, instDir 
 				fmt.Fprintln(out, "----")
 			}
 		} else {
+			names := make([]string, len(pf.files))
+			for i, f := range pf.files {
+				names[i] = visible(f)
+			}
 			fmt.Fprintf(out, "%s %s\n----\n%s\n----\n", paint(c, yellow, "With the flavor it names, which builds the sandbox's image (review these files):"),
-				src, paint(c, cyan, strings.Join(pf.files, "\n")))
+				src, paint(c, cyan, strings.Join(names, "\n")))
 		}
 	}
 	fmt.Fprintln(out, paint(c, yellow, "It can let the sandbox reach more hosts and Mac ports, share Mac folders read-only, run setup commands, and build the sandbox from a flavor in the project."))
@@ -91,9 +95,11 @@ func approveProject(p *config.Settings, pf *projectFlavorSnap, workdir, instDir 
 }
 
 // printDiff prints diffLines or dirDiff output: added lines green, removed
-// red, file headers bold.
+// red, file headers bold. Lines are made visible first: they come from files
+// the agent can write, and the user decides from what the terminal shows.
 func printDiff(out io.Writer, c bool, lines []string) {
 	for _, l := range lines {
+		l = visible(l)
 		switch {
 		case strings.HasPrefix(l, "+"):
 			l = paint(c, green, l)
@@ -104,6 +110,24 @@ func printDiff(out io.Writer, c bool, lines []string) {
 		}
 		fmt.Fprintln(out, l)
 	}
+}
+
+// visible replaces control characters in s, which a terminal would act on
+// (moving the cursor, erasing lines, retitling the window), with escapes like
+// \x1b, so text from an untrusted file shows as text. Tabs stay.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f || r >= 0x80 && r < 0xa0:
+			fmt.Fprintf(&b, "\\x%02x", r)
+		default:
+			b.WriteRune(r) // invalid UTF-8 arrives as U+FFFD, which prints harmlessly
+		}
+	}
+	return b.String()
 }
 
 // runSetup runs a project's setup commands in order, each in its own session

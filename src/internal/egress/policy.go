@@ -83,6 +83,12 @@ func (p *Policy) check(host string, port int, connect bool, extra []string) Deci
 	if net.ParseIP(strings.Trim(host, "[]")) != nil {
 		return Decision{Reason: "IP addresses aren't allowed, only names"}
 	}
+	// Only plain names get to the rules: the dialer parses more than ParseIP
+	// does, e.g. a zoned IPv6 literal like [::ffff:127.0.0.1%.github.com],
+	// which would otherwise match a .github.com rule and be dialed as an IP.
+	if !validName(host) {
+		return Decision{Reason: "not a host name"}
+	}
 	if deny := match(p.denies, host); deny != "" {
 		return Decision{Reason: "denied by rule !" + deny}
 	}

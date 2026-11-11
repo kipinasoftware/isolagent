@@ -298,3 +298,15 @@ func TestProxyTunnel(t *testing.T) {
 		t.Errorf("log %+v", e)
 	}
 }
+
+// The zoned-literal trick end to end: refused, and never dialed.
+func TestProxyRefusesZonedLiteral(t *testing.T) {
+	proxy, log := testProxy(t, nil) // its Dial fails the test's unexpected targets
+	status, _, _ := connect(t, proxy, "[::ffff:127.0.0.1%25.dead.test]:443")
+	if !strings.HasPrefix(status, "403") || !strings.Contains(status, "not a host name") {
+		t.Errorf("got %q, want 403 not a host name", status)
+	}
+	if e := log.entries(t); len(e) != 1 || e[0].Verdict != "DENY" {
+		t.Errorf("log %+v", e)
+	}
+}

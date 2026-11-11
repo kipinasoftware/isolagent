@@ -118,6 +118,7 @@ func TestPlanWorktree(t *testing.T) {
 			wt := filepath.Join(f.home, "git/wt")
 			os.MkdirAll(filepath.Join(main, ".git/worktrees/feat"), 0o755)
 			write(t, filepath.Join(wt, ".git"), "gitdir: "+tt.gitdir(main, wt)+"\n")
+			write(t, filepath.Join(main, ".git/worktrees/feat/gitdir"), filepath.Join(wt, ".git")+"\n") // git's back-link
 
 			p := f.plan(t, wt)
 			mainGit := filepath.Join(main, ".git")
@@ -297,6 +298,39 @@ func TestPlanReadOnly(t *testing.T) {
 	for i, w := range wantNotes {
 		if !strings.Contains(p.Notes[i], w) {
 			t.Errorf("note %d: %q, want it to say %q", i, p.Notes[i], w)
+		}
+	}
+}
+
+// The agent can rewrite /work/.git. A gitdir is shared only when it has a
+// worktree's shape and git's back-link in the main repository names this
+// worktree; otherwise nothing is shared, so a forged one can't expose home.
+func TestPlanForgedWorktree(t *testing.T) {
+	f := newFixture(t)
+	wt := filepath.Join(f.home, "git/wt")
+	other := filepath.Join(f.home, "git/other")
+	main := filepath.Join(f.home, "git/main")
+	os.MkdirAll(filepath.Join(main, ".git/worktrees/feat"), 0o755)
+	write(t, filepath.Join(main, ".git/worktrees/feat/gitdir"), filepath.Join(other, ".git")+"\n") // names another worktree
+	write(t, filepath.Join(other, ".git"), "gitdir: x\n")
+	os.MkdirAll(filepath.Join(main, ".git/worktrees/nolink"), 0o755)
+	for _, gitdir := range []string{
+		f.home,                      // the whole home
+		"..",                        // a parent of the project
+		"/",                         // everything
+		filepath.Join(main, ".git"), // a real .git, but not a worktree dir
+		filepath.Join(main, ".git/worktrees/nolink"), // worktree shape, no back-link
+		filepath.Join(main, ".git/worktrees/feat"),   // back-link names another worktree
+	} {
+		write(t, filepath.Join(wt, ".git"), "gitdir: "+gitdir+"\n")
+		p := f.plan(t, wt)
+		for _, sh := range p.Shares {
+			if sh.Tag == "gitmain" {
+				t.Errorf("gitdir %s: shared %s", gitdir, sh.Host)
+			}
+		}
+		if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "warning") {
+			t.Errorf("gitdir %s: notes %q", gitdir, p.Notes)
 		}
 	}
 }
