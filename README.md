@@ -122,6 +122,19 @@ each fix, were checked on Ubuntu 24.04.5.
 
 ### 2. Build and install isolagent
 
+**Linux, from a release.** Each tagged release has an x86_64 tarball with the binary, the guest
+kernel and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from
+step 1 are still needed (`scripts/install-virtiofsd.sh` in the tarball installs virtiofsd).
+
+```sh
+mkdir -p ~/git ~/.local/bin
+curl -fsSL https://github.com/kipinasoftware/isolagent/releases/latest/download/isolagent-linux-amd64.tar.gz | tar -xz -C ~/git
+ln -sfn ~/git/isolagent-linux-amd64/bin/isolagent ~/.local/bin/isolagent
+```
+
+The binary finds the kernel and initrd next to itself, so keep the directory and link to it, as
+`make install` does. Otherwise, build from source:
+
 ```sh
 git clone git@github.com:kipinasoftware/isolagent.git ~/git/isolagent
 cd ~/git/isolagent
