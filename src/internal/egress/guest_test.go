@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,7 +20,7 @@ func TestServeGuest(t *testing.T) {
 	}
 	defer ln.Close()
 	p := &Proxy{Policy: policy, Log: log}
-	go ServeGuest(ln, map[string]func(net.Conn, string){"proxy": func(c net.Conn, _ string) { p.ServeConn(c) }})
+	go ServeGuest(ln, map[string]func(net.Conn, string){"proxy": func(c net.Conn, _ string) { p.ServeConn(c) }}, t.Logf)
 
 	dial := func(t *testing.T) net.Conn {
 		c, err := net.Dial("tcp", ln.Addr().String())
@@ -50,5 +51,59 @@ func TestServeGuest(t *testing.T) {
 	fmt.Fprint(c, "unknown 5432\n")
 	if _, err := c.Read(make([]byte, 1)); err != io.EOF {
 		t.Errorf("unknown header: read got %v, want EOF", err)
+	}
+}
+
+// scriptListener returns its results in order, then net.ErrClosed.
+type scriptListener struct {
+	results []acceptResult
+	net.Listener
+}
+
+type acceptResult struct {
+	c   net.Conn
+	err error
+}
+
+func (l *scriptListener) Accept() (net.Conn, error) {
+	if len(l.results) == 0 {
+		return nil, net.ErrClosed
+	}
+	r := l.results[0]
+	l.results = l.results[1:]
+	return r.c, r.err
+}
+
+// A failed Accept is one connection, not the end: the next one is still
+// served, and the failure is logged. Only a closed listener stops it.
+func TestServeGuestAcceptError(t *testing.T) {
+	guest, host := net.Pipe()
+	defer guest.Close()
+	emfile := fmt.Errorf("accept: too many open files")
+	ln := &scriptListener{results: []acceptResult{{nil, emfile}, {nil, emfile}, {host, nil}}}
+	served := make(chan string, 1)
+	var logged []string
+	done := make(chan struct{})
+	go func() {
+		ServeGuest(ln, map[string]func(net.Conn, string){"tunnel": func(c net.Conn, arg string) { served <- arg; c.Close() }},
+			func(format string, a ...any) { logged = append(logged, fmt.Sprintf(format, a...)) })
+		close(done)
+	}()
+	fmt.Fprint(guest, "tunnel 5432\n")
+	select {
+	case arg := <-served:
+		if arg != "5432" {
+			t.Errorf("arg %q", arg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection after the failed accepts wasn't served")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("didn't return on a closed listener")
+	}
+	if len(logged) != 2 || !strings.Contains(logged[0], "too many open files") {
+		t.Errorf("logged %q", logged)
 	}
 }

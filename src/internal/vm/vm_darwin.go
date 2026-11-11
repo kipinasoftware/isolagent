@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/Code-Hex/vz/v3"
@@ -196,7 +197,40 @@ func (m *Machine) Run(h proto.SessionHeader, stdin io.Reader, out io.Writer) (in
 // Listen accepts connections the guest opens to the host on a vsock port,
 // such as proto.GuestPort.
 func (m *Machine) Listen(port uint32) (net.Listener, error) {
-	return m.vm.SocketDevices()[0].Listen(port)
+	ln, err := m.vm.SocketDevices()[0].Listen(port)
+	if err != nil {
+		return nil, err
+	}
+	return &vsockListener{VirtioSocketListener: ln}, nil
+}
+
+// vsockListener makes vz's listener end like a net one: Accept returns
+// net.ErrClosed once it's closed. vz's own returns an error of its own once
+// and then nil, nil, which a caller that keeps accepting through other
+// errors would take for a connection. It accepts through vz's typed method:
+// vz's Accept puts a nil *VirtioSocketConnection in a non-nil net.Conn.
+type vsockListener struct {
+	*vz.VirtioSocketListener
+	closed atomic.Bool
+}
+
+func (l *vsockListener) Close() error {
+	l.closed.Store(true)
+	return l.VirtioSocketListener.Close()
+}
+
+func (l *vsockListener) Accept() (net.Conn, error) {
+	c, err := l.AcceptVirtioSocketConnection()
+	switch {
+	case l.closed.Load() || c == nil && err == nil:
+		if c != nil {
+			c.Close()
+		}
+		return nil, net.ErrClosed
+	case err != nil:
+		return nil, err
+	}
+	return c, nil
 }
 
 // Shutdown asks agentd to power the guest off and waits for the VM to stop.

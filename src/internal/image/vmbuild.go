@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"runtime"
@@ -91,7 +92,7 @@ func serveBuilderProxy(m vsockListener) (stop func(), err error) {
 	p := &egress.Proxy{Policy: allowAll{}, Log: io.Discard}
 	go egress.ServeGuest(ln, map[string]func(net.Conn, string){
 		proto.HeaderProxy: func(c net.Conn, _ string) { p.ServeConn(c) },
-	})
+	}, log.Printf)
 	return func() { ln.Close() }, nil
 }
 

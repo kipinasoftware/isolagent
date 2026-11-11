@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -71,7 +72,11 @@ func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.M
 	if md != nil {
 		routes[proto.HeaderCreds] = func(c net.Conn, _ string) { md.ServeConn(c) }
 	}
-	go egress.ServeGuest(ln, routes)
+	go egress.ServeGuest(ln, routes, func(format string, a ...any) {
+		msg := fmt.Sprintf(format, a...)
+		diag.Print(msg)        // the supervisor log
+		g.proxy.Note("-", msg) // and the egress log, where a sandbox without network gets looked into
+	})
 	g.stop = func() { ln.Close(); f.Close() }
 	return g, nil
 }
