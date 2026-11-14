@@ -31,6 +31,7 @@ type Settings struct {
 	Setup       []string `toml:"setup"`        // shell commands run as the image user in /work before the agent
 	ReadOnly    []string `toml:"read_only"`    // host folders shared read-only, at the same path in the sandbox
 	Flavor      string   `toml:"flavor"`       // a project's own flavor: a folder in the project, like .isolagent/claude-dev
+	ModelAccess string   `toml:"model_access"` // subscription, bedrock or vertex, one configured in config.toml
 	// Raw is the file as read, which is what the user approves.
 	Raw []byte `toml:"-"`
 }
@@ -72,7 +73,11 @@ func parseSettings(path string, raw []byte) (*Settings, error) {
 	if s.Flavor != "" && !filepath.IsLocal(s.Flavor) {
 		badFlavor = fmt.Errorf("flavor %q: name a folder inside the project, like .isolagent/claude-dev", s.Flavor)
 	}
-	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor); err != nil {
+	var badModel error
+	if s.ModelAccess != "" {
+		badModel = CheckModelAccess(s.ModelAccess)
+	}
+	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil

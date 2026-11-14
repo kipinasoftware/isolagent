@@ -31,6 +31,7 @@ isolagent run                 # Claude Code in a fresh microVM, the project as /
 - [Security model](#security-model)
 - [Egress: rules, log and runtime changes](#egress-rules-log-and-runtime-changes)
 - [Credentials](#credentials)
+- [Per-project model access](#per-project-model-access)
 - [Amazon Bedrock](#amazon-bedrock)
 - [Host ports: tunnels and publishing](#host-ports-tunnels-and-publishing)
 - [Docker inside the sandbox](#docker-inside-the-sandbox)
@@ -437,13 +438,40 @@ CURSOR_API_KEY           = { command = ["bw", "get", "password", "cursor-api-key
 - **Only `config.toml` can declare these.** A command in a flavor's or project's settings would
   run on the host with your login, and the agent can edit a project's.
 
+## Per-project model access
+
+`config.toml` says how each provider is reached (`[bedrock]`, `[vertex]`) and which one sandboxes
+use by default (`model_access`). A flavor's `isolagent.toml` or a project's `.isolagent.toml` can
+pick another one, for example Bedrock for one project and your Claude subscription for the rest:
+
+```toml
+# ~/.config/isolagent/config.toml
+model_access = "subscription"
+[bedrock]
+region = "eu-north-1"
+```
+
+```toml
+# <project>/.isolagent.toml
+model_access = "bedrock"
+```
+
+- **The project's file wins over the flavor's,** which wins over `config.toml`. The start says which
+  one chose: `model access: bedrock (from .isolagent.toml)`.
+- **It's a choice only.** Regions, accounts, keys and the GCP project stay in `config.toml`, so a
+  project can't send your credentials anywhere new. Naming a provider `config.toml` doesn't
+  configure stops the start.
+- **It's approved with the project file,** since it decides which of your accounts the agent uses:
+  `vertex` gives the sandbox your gcloud token, `bedrock` uses your AWS account.
+- **Without `model_access`,** a configured `[bedrock]` or `[vertex]` is everyone's default, as before.
+
 ## Amazon Bedrock
 
 With `[bedrock]` in the config, the agent uses Claude on Amazon Bedrock instead of its own login.
 isolagent sets the provider, region and models, and allows `bedrock.<region>.amazonaws.com` (the
 inference profiles, listed at start) and `bedrock-runtime.<region>.amazonaws.com` (the models) for
-that sandbox, logged as `POLICY … added by [bedrock]`. `[bedrock]` and `[vertex]` can't be used
-together.
+that sandbox, logged as `POLICY … added by [bedrock]`. By default every sandbox uses it; to use it
+for some projects only, see [Per-project model access](#per-project-model-access).
 
 ```toml
 [bedrock]
@@ -633,8 +661,9 @@ their own `config.toml` and changes nothing in the flavors.
 | `cpus` | `4` | vCPUs per VM (at most 64) |
 | `memory_mib` | `4096` | Memory per VM |
 | `tunnel_ports` | `[55432, 63799, 44443, 8080]` | Host localhost ports reachable inside as `proxy:<port>`; not 3128, 3129 or 8181, which isolagent uses |
+| `model_access` | the provider configured, else `subscription` | How sandboxes reach their model by default: `subscription` (the agent's own login), `bedrock` or `vertex`. Required when both `[bedrock]` and `[vertex]` are set. A flavor or project can pick another ([Per-project model access](#per-project-model-access)) |
 
-**`[vertex]`**: Claude Code and opencode on Vertex AI. Omit it, and `[bedrock]`, for the agents' own login.
+**`[vertex]`**: Claude Code and opencode on Vertex AI, for the sandboxes whose model access is `vertex`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -650,7 +679,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `role_name` | The role assumed, the same name in every account |
 | `accounts` | Required. `"id:alias"` or `"id"`; the first is the sandbox's `default` profile |
 
-**`[bedrock]`**: Claude on Amazon Bedrock ([Amazon Bedrock](#amazon-bedrock)). Not together with `[vertex]`.
+**`[bedrock]`**: Claude on Amazon Bedrock ([Amazon Bedrock](#amazon-bedrock)), for the sandboxes whose model access is `bedrock`.
 
 | Key | Meaning |
 |---|---|
@@ -682,6 +711,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `setup` | Shell commands run as the image user in `/work` before the agent, in order; a flavor's run before a project's |
 | `read_only` | Mac folders shared read-only, at the same path inside: absolute, `~/…`, or relative to the project |
 | `flavor` | Project file only: the project's own flavor, a folder in the project ([A flavor in the project](#a-flavor-in-the-project)) |
+| `model_access` | `subscription`, `bedrock` or `vertex`, one configured in `config.toml` ([Per-project model access](#per-project-model-access)) |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 

@@ -92,6 +92,15 @@ func FromDir(dir string, c *config.Config) (Flavor, error) {
 	return f, nil
 }
 
+// WithConfig is f with its agent's model env (Vertex, Bedrock or none)
+// taken from c: for a sandbox whose model access differs from the one f was
+// resolved with (config.Config.WithModelAccess).
+func (f Flavor) WithConfig(c *config.Config) Flavor {
+	agent, _, _ := strings.Cut(f.Name, "-")
+	f.Env = agents[agent](f.Name, f.Dir, c).Env
+	return f
+}
+
 // Names lists the flavors in flavors_dir: the directories whose names Get
 // accepts, sorted. Anything else there (notes/, a README) is ignored.
 func Names(c *config.Config) ([]string, error) {

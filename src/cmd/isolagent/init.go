@@ -26,8 +26,11 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 # memory_mib      = 4096              # memory per VM
 # tunnel_ports    = [55432, 63799, 44443, 8080]   # host localhost ports reachable inside as proxy:<port>; not 3128, 3129, 8181
 
-# Model access: at most one of [vertex] and [bedrock]. With neither, Claude Code uses its own
-# /login (or ANTHROPIC_API_KEY from the environment, or the keychain / Secret Service item anthropic-api-key).
+# Model access: [vertex] and [bedrock] say how to reach each; model_access picks the default, and a
+# flavor's or project's settings can pick another. Unset: the one configured, else "subscription":
+# Claude Code's own /login (or ANTHROPIC_API_KEY from the environment, or the keychain / Secret Service
+# item anthropic-api-key). With both [vertex] and [bedrock], model_access is required.
+# model_access = "subscription"      # subscription, bedrock or vertex
 
 # [vertex]                            # Claude Code and opencode on Vertex AI, with this host's gcloud application-default login
 # project_id = "my-gcp-project"       # required
@@ -39,7 +42,7 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 # role_name = "sandbox-readonly-role" # the same role name in every account
 # accounts  = ["111111111111:prod", "222222222222:dev"]   # "id:alias" or "id"; the first is the sandbox's default profile
 
-# [bedrock]                           # Claude on Amazon Bedrock; see README, Amazon Bedrock. Not with [vertex].
+# [bedrock]                           # Claude on Amazon Bedrock; see README, Amazon Bedrock
 # region  = "us-east-1"               # required
 # account = "prod"                    # role mode: an [aws] account. Omit for API-key mode ($AWS_BEARER_TOKEN_BEDROCK, else the keychain / Secret Service item bedrock-api-key)
 
@@ -68,6 +71,7 @@ const projectTemplate = `# Project settings for isolagent: what this repository'
 # setup = ["npm ci", "uv sync"]                                # run in /work as the agent user before the agent starts, in order
 # read_only = ["../shared-config", "~/git/data-repo"]          # host folders the agent can read but not change, at the same path inside
 # flavor = ".isolagent/claude-dev"                            # the project's own flavor, a folder in the project; built and approved at run
+# model_access = "bedrock"                                     # subscription, bedrock or vertex: one configured in config.toml
 `
 
 // initCmd writes the files a first setup needs: the config, the flavors

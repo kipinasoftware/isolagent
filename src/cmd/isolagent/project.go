@@ -84,7 +84,7 @@ func approveProject(p *config.Settings, pf *projectFlavorSnap, workdir, instDir 
 				src, paint(c, cyan, strings.Join(names, "\n")))
 		}
 	}
-	fmt.Fprintln(out, paint(c, yellow, "It can let the sandbox reach more hosts and Mac ports, share Mac folders read-only, run setup commands, and build the sandbox from a flavor in the project."))
+	fmt.Fprintln(out, paint(c, yellow, "It can let the sandbox reach more hosts and Mac ports, share Mac folders read-only, run setup commands, build the sandbox from a flavor in the project, and choose how the agent reaches its model (model_access)."))
 	if !confirm(in, out, paint(c, bold, "Use it? [y/N]")+" ") {
 		return false, nil
 	}

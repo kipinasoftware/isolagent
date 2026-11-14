@@ -139,7 +139,7 @@ func TestBedrock(t *testing.T) {
 		{"region with a host name", "[bedrock]\nregion = \"eu-north-1.evil.com\"\n", Bedrock{}, "not an AWS region"},
 		{"account without [aws]", "[bedrock]\nregion = \"eu-north-1\"\naccount = \"prod\"\n", Bedrock{}, "isn't one of [aws] accounts"},
 		{"account not in [aws]", aws + "[bedrock]\nregion = \"eu-north-1\"\naccount = \"staging\"\n", Bedrock{}, "isn't one of [aws] accounts"},
-		{"with vertex", "[vertex]\nproject_id = \"p\"\n[bedrock]\nregion = \"eu-north-1\"\n", Bedrock{}, "not both"},
+		{"with vertex, no default", "[vertex]\nproject_id = \"p\"\n[bedrock]\nregion = \"eu-north-1\"\n", Bedrock{}, "set model_access"},
 		{"model with a space", "[bedrock]\nregion = \"eu-north-1\"\n[bedrock.models]\nopus = \"eu.anthropic x\"\n", Bedrock{}, "models.opus"},
 		{"model with a newline", "[bedrock]\nregion = \"eu-north-1\"\n[bedrock.models]\nsonnet = \"eu.anthropic\\n\"\n", Bedrock{}, "models.sonnet"},
 		{"unknown key", "[bedrock]\nregoin = \"eu-north-1\"\n", Bedrock{}, "unknown keys: bedrock.regoin"},
@@ -233,5 +233,65 @@ MY_API_KEY = { ref = "op://Work/Proxy/key" }
 				t.Errorf("got %v, want an error containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestModelAccess(t *testing.T) {
+	const both = "[vertex]\nproject_id = \"p\"\n[bedrock]\nregion = \"eu-north-1\"\n"
+	for _, tt := range []struct {
+		name, body, want, err string
+	}{
+		{"nothing configured", "", Subscription, ""},
+		{"bedrock alone, as before", "[bedrock]\nregion = \"eu-north-1\"\n", UseBedrock, ""},
+		{"vertex alone, as before", "[vertex]\nproject_id = \"p\"\n", UseVertex, ""},
+		{"bedrock configured, subscription by default", "model_access = \"subscription\"\n[bedrock]\nregion = \"eu-north-1\"\n", Subscription, ""},
+		{"both, bedrock by default", "model_access = \"bedrock\"\n" + both, UseBedrock, ""},
+		{"both, no default", both, "", "set model_access"},
+		{"default not configured", "model_access = \"vertex\"\n[bedrock]\nregion = \"eu-north-1\"\n", "", "no [vertex]"},
+		{"unknown value", "model_access = \"openai\"\n", "", "use subscription, bedrock or vertex"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := load(t, flavors+tt.body)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Errorf("got %v, want an error containing %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.DefaultModelAccess(); got != tt.want {
+				t.Errorf("default %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// WithModelAccess keeps only the chosen provider, refuses an unconfigured
+// one, and leaves the original config alone.
+func TestWithModelAccess(t *testing.T) {
+	c, err := load(t, flavors+"model_access = \"subscription\"\n[aws]\naccounts = [\"111111111111:prod\"]\n[vertex]\nproject_id = \"p\"\n[bedrock]\nregion = \"eu-north-1\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		m               string
+		bedrock, vertex bool
+	}{{Subscription, false, false}, {UseBedrock, true, false}, {UseVertex, false, true}} {
+		e, err := c.WithModelAccess(tt.m)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.m, err)
+		}
+		if (e.Bedrock != nil) != tt.bedrock || (e.Vertex != nil) != tt.vertex || e.AWS == nil {
+			t.Errorf("%s: bedrock %v vertex %v aws %v", tt.m, e.Bedrock != nil, e.Vertex != nil, e.AWS != nil)
+		}
+	}
+	if c.Bedrock == nil || c.Vertex == nil {
+		t.Error("the original config was changed")
+	}
+	none, _ := load(t, flavors)
+	if _, err := none.WithModelAccess(UseBedrock); err == nil || !strings.Contains(err.Error(), "no [bedrock]") {
+		t.Errorf("unconfigured bedrock: %v", err)
 	}
 }

@@ -273,6 +273,16 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		defer ln.Close()
 	}
 	if plan != nil {
+		// From here on, env.cfg keeps only the provider this sandbox uses.
+		cfg, choice, from, err := modelAccess(env.cfg, flavorSettings, project)
+		if err != nil {
+			log.Print(err)
+			return 1
+		}
+		env.cfg, plan.Flavor = cfg, plan.Flavor.WithConfig(cfg)
+		if from != "" {
+			log.Printf("model access: %s (from %s)", choice, from)
+		}
 		for _, s := range []*config.Settings{flavorSettings, project} {
 			if s != nil {
 				plan.AddReadOnly(s.ReadOnly, env.home)

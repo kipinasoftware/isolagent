@@ -248,3 +248,21 @@ func TestBedrockEnv(t *testing.T) {
 	}
 	// No [bedrock]: TestClaude and TestOpencode check that there's no provider env at all.
 }
+
+// WithConfig swaps only the model env: a flavor resolved with [bedrock] gets
+// no Bedrock env when the sandbox uses the subscription, and back.
+func TestWithConfig(t *testing.T) {
+	withBedrock := cfg(nil)
+	withBedrock.Bedrock = &config.Bedrock{Region: "eu-north-1"}
+	f, _ := Get("claude-sandbox", withBedrock)
+	if !slices.Contains(f.Env, "CLAUDE_CODE_USE_BEDROCK=1") {
+		t.Fatalf("env %q", f.Env)
+	}
+	plain := f.WithConfig(cfg(nil))
+	if len(plain.Env) != 0 || plain.Name != f.Name || plain.StateDir != f.StateDir {
+		t.Errorf("subscription: %+v", plain)
+	}
+	if back := plain.WithConfig(withBedrock); !slices.Contains(back.Env, "AWS_REGION=eu-north-1") {
+		t.Errorf("bedrock again: %q", back.Env)
+	}
+}

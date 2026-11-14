@@ -35,8 +35,13 @@ type Config struct {
 	// from assuming RoleName on the Mac with Profile.
 	AWS *AWS `toml:"aws"`
 	// Bedrock, when set, makes the agent use Amazon Bedrock instead of its
-	// own login. Not together with Vertex.
+	// own login (see ModelAccess for which sandboxes).
 	Bedrock *Bedrock `toml:"bedrock"`
+	// ModelAccess is how sandboxes reach their model by default: subscription
+	// (the agent's own login), bedrock or vertex. A flavor's or project's
+	// settings can pick another configured one. Empty: the one configured,
+	// else subscription. See DefaultModelAccess and WithModelAccess.
+	ModelAccess string `toml:"model_access"`
 	// Secrets says where a host secret comes from instead of its env var or
 	// keychain item, by the env var it fills: a secret manager's CLI.
 	Secrets map[string]Secret `toml:"secrets"`
@@ -206,6 +211,9 @@ func (c *Config) fill(home string) error {
 			return fmt.Errorf("[bedrock]: %w", err)
 		}
 	}
+	if err := c.checkModelAccess(); err != nil {
+		return err
+	}
 	if err := c.checkInject(); err != nil {
 		return err
 	}
@@ -274,6 +282,79 @@ func (c *Config) checkSecrets() error {
 	return nil
 }
 
+// Model access choices, for model_access.
+const (
+	Subscription = "subscription"
+	UseBedrock   = "bedrock"
+	UseVertex    = "vertex"
+)
+
+// CheckModelAccess says whether m is a model_access value.
+func CheckModelAccess(m string) error {
+	switch m {
+	case Subscription, UseBedrock, UseVertex:
+		return nil
+	}
+	return fmt.Errorf("model_access %q: use subscription, bedrock or vertex", m)
+}
+
+// checkModelAccess checks config.toml's model_access: a known choice that is
+// configured, and set when both [bedrock] and [vertex] are, since then
+// neither is the obvious default.
+func (c *Config) checkModelAccess() error {
+	if c.ModelAccess == "" {
+		if c.Bedrock != nil && c.Vertex != nil {
+			return errors.New(`with both [bedrock] and [vertex], set model_access to the default ("subscription", "bedrock" or "vertex")`)
+		}
+		return nil
+	}
+	if err := CheckModelAccess(c.ModelAccess); err != nil {
+		return err
+	}
+	_, err := c.WithModelAccess(c.ModelAccess)
+	return err
+}
+
+// DefaultModelAccess is the model access for a sandbox whose flavor and
+// project don't pick one: model_access, else the provider configured (as
+// before model_access existed), else subscription.
+func (c *Config) DefaultModelAccess() string {
+	switch {
+	case c.ModelAccess != "":
+		return c.ModelAccess
+	case c.Bedrock != nil:
+		return UseBedrock
+	case c.Vertex != nil:
+		return UseVertex
+	}
+	return Subscription
+}
+
+// WithModelAccess is a copy of c for a sandbox that uses m: only m's table
+// of [bedrock] and [vertex] is kept, so everything that reads them (the
+// gate's rules, the Bedrock key, the credential endpoint, the agent's env)
+// follows the choice. m must be configured. [aws] is kept either way.
+func (c *Config) WithModelAccess(m string) (*Config, error) {
+	if err := CheckModelAccess(m); err != nil {
+		return nil, err
+	}
+	out := *c
+	out.Bedrock, out.Vertex = nil, nil
+	switch m {
+	case UseBedrock:
+		if c.Bedrock == nil {
+			return nil, errors.New("model_access = \"bedrock\", but config.toml has no [bedrock]")
+		}
+		out.Bedrock = c.Bedrock
+	case UseVertex:
+		if c.Vertex == nil {
+			return nil, errors.New("model_access = \"vertex\", but config.toml has no [vertex]")
+		}
+		out.Vertex = c.Vertex
+	}
+	return &out, nil
+}
+
 // awsRegion is what an AWS region looks like. The region becomes part of host
 // names (the gate's rules and, with an API key, its CA's name constraints), so
 // nothing else may get through.
@@ -281,9 +362,6 @@ var awsRegion = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
 
 func (c *Config) checkBedrock() error {
 	b := c.Bedrock
-	if c.Vertex != nil {
-		return errors.New("use [bedrock] or [vertex], not both")
-	}
 	if b.Region == "" {
 		return errors.New(`needs region, like "eu-north-1"`)
 	}

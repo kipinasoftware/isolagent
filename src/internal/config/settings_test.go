@@ -69,3 +69,19 @@ func TestAllowRules(t *testing.T) {
 		t.Errorf("a typo in a key was accepted: %v", err)
 	}
 }
+
+func TestSettingsModelAccess(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) (*Settings, error) {
+		p := filepath.Join(dir, ProjectFile)
+		os.WriteFile(p, []byte(body), 0o644)
+		return LoadSettings(p)
+	}
+	s, err := write("model_access = \"bedrock\"\n")
+	if err != nil || s.ModelAccess != UseBedrock {
+		t.Errorf("got %+v, %v", s, err)
+	}
+	if _, err := write("model_access = \"openai\"\n"); err == nil || !strings.Contains(err.Error(), "use subscription, bedrock or vertex") {
+		t.Errorf("unknown value: %v", err)
+	}
+}
