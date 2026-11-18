@@ -398,26 +398,32 @@ func cleanPlan(flavorName, dir, home, configDir, imagesDir string, cfg *config.C
 	return targets, note, nil
 }
 
-// allowArgs splits allow's arguments: [dir|name] <host>.
-func allowArgs(args []string) (target []string, host string, err error) {
-	switch len(args) {
-	case 1:
+// allowArgs splits allow's arguments: [dir|name] <host>, or with save
+// [dir|name] [<host>].
+func allowArgs(args []string, save bool) (target []string, host string, err error) {
+	switch {
+	case save && len(args) <= 1:
+		return args, "", nil
+	case !save && len(args) == 1:
 		return nil, args[0], nil
-	case 2:
+	case len(args) == 2:
 		return args[:1], args[1], nil
 	}
-	return nil, "", errors.New("usage: isolagent allow [dir|name] <host>")
+	return nil, "", errors.New("usage: isolagent allow [dir|name] <host>, or isolagent allow --save [dir|name] [<host>]")
 }
 
 // allow lets one running sandbox reach a host until it stops, without
-// touching the shared rules file: isolagent allow [dir|name] <host>
+// touching the shared rules file: isolagent allow [dir|name] <host>. With
+// --save, the rules allow added to the sandbox go into its project's
+// .isolagent.toml, so the next start has them too (after you approve it).
 func allow(args []string) int {
 	fs, env, flavorName, ok := commandEnv("allow", args)
 	if !ok {
 		return 1
 	}
+	save := fs.Bool("save", false, "also write the hosts allowed in this sandbox to its project's "+config.ProjectFile)
 	_ = fs.Parse(args)
-	targetArgs, host, err := allowArgs(fs.Args())
+	targetArgs, host, err := allowArgs(fs.Args(), *save)
 	if err != nil {
 		log.Print(err)
 		return 2
@@ -433,12 +439,33 @@ func allow(args []string) int {
 		log.Print(err)
 		return 1
 	}
-	rule, err := requestAllow(sock, host)
+	if host != "" {
+		rule, err := requestAllow(sock, host)
+		if err != nil {
+			log.Printf("allow %s in %s: %v", host, e.Name, err)
+			return 1
+		}
+		fmt.Printf("%s may now reach %s until it stops\n", e.Name, rule)
+	}
+	if !*save {
+		return 0
+	}
+	rules, err := requestAllowed(sock)
 	if err != nil {
-		log.Printf("allow %s in %s: %v", host, e.Name, err)
+		log.Printf("allowed rules of %s: %v", e.Name, err)
 		return 1
 	}
-	fmt.Printf("%s may now reach %s until it stops\n", e.Name, rule)
+	path := filepath.Join(e.Info.Workdir, config.ProjectFile)
+	added, err := saveAllows(path, rules)
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	if len(added) == 0 {
+		fmt.Printf("nothing to save: %s has every host allowed in %s\n", path, e.Name)
+		return 0
+	}
+	fmt.Printf("added to %s: %s\nthe next start shows the change and asks you to approve it\n", path, strings.Join(added, ", "))
 	return 0
 }
 
