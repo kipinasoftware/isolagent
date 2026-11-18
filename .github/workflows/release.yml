@@ -1,0 +1,23 @@
+name: release
+
+# Announces each published release in #isolagent through kipina-infra's alert agent
+# (source kipina.isolagent, role GitHubActionsIsolagentRelease).
+on:
+  release:
+    types: [published]
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC for the publish role
+    steps:
+      - uses: kipinasoftware/kipina-infra/.github/actions/alert@main
+        with:
+          source: isolagent
+          role: GitHubActionsIsolagentRelease
+          severity: INFO
+          title: isolagent ${{ github.event.release.tag_name }} released
+          text: ${{ github.event.release.body || github.event.release.name }}
+          url: ${{ github.event.release.html_url }}
+          key: ${{ github.event.release.tag_name }} # re-publishing the same release posts once a day at most
