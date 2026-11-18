@@ -1,7 +1,6 @@
 package creds
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kipinasoftware/isolagent/internal/proto"
 )
 
 // tokenLifetime is how long a token from gcloud is handed out. Google's
@@ -63,9 +64,9 @@ func GcloudToken(run Runner) func() (string, error) {
 // ServeConn answers HTTP requests on one connection from the guest.
 func (m *Metadata) ServeConn(c net.Conn) {
 	defer c.Close()
-	br := bufio.NewReader(c)
+	rr := proto.NewRequestReader(c)
 	for {
-		req, err := http.ReadRequest(br)
+		req, err := rr.ReadRequest()
 		if err != nil {
 			return
 		}

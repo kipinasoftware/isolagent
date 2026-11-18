@@ -339,3 +339,26 @@ func TestFieldLeavesOrdinaryValues(t *testing.T) {
 		}
 	}
 }
+
+// A guest that never ends its request line gets its connection closed once
+// the head passes the cap, instead of growing the host's memory (issue #22).
+func TestProxyClosesEndlessRequestLine(t *testing.T) {
+	p := &Proxy{Log: io.Discard}
+	host, guest := net.Pipe()
+	done := make(chan struct{})
+	go func() { p.ServeConn(host); close(done) }()
+	guest.SetDeadline(time.Now().Add(5 * time.Second))
+	chunk := bytes.Repeat([]byte("a"), 64<<10)
+	io.WriteString(guest, "GET ")
+	sent := 4
+	var err error
+	for sent < 4<<20 && err == nil {
+		var n int
+		n, err = guest.Write(chunk)
+		sent += n
+	}
+	if err == nil {
+		t.Fatalf("the proxy still read after %d bytes of one request line", sent)
+	}
+	<-done
+}
