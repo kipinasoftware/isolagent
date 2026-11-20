@@ -31,11 +31,15 @@ type File struct{ Host, Guest string }
 // Plan is what one sandbox for a workdir gets from the Mac.
 type Plan struct {
 	Flavor  flavor.Flavor
-	Workdir string   // the Mac folder that appears as /work
-	Shares  []Share  // work first
-	Files   []File   // only host files that exist
-	Env     []string // env the agent needs for this sandbox's state layout
-	Notes   []string // things to tell the user, like a worktree being detected
+	Name    string // the sandbox's name: Options.Name, else Name(Flavor, Workdir)
+	Workdir string // the Mac folder that appears as /work
+	// GuestWorkdir is where Workdir is mounted: /work, or Workdir itself
+	// with Options.SamePath.
+	GuestWorkdir string
+	Shares       []Share  // work first
+	Files        []File   // only host files that exist
+	Env          []string // env the agent needs for this sandbox's state layout
+	Notes        []string // things to tell the user, like a worktree being detected
 }
 
 // NewPlan decides the shares and files for a sandbox started in workdir:
@@ -51,6 +55,29 @@ type Plan struct {
 // It creates ~/sandbox, the state folder and the sandbox's database if
 // they're missing.
 func NewPlan(workdir, home, stateRoot string, f flavor.Flavor) (*Plan, error) {
+	return NewPlanWith(workdir, home, stateRoot, f, Options{})
+}
+
+// Options are what the caller of a start chooses, on the command line.
+type Options struct {
+	// Name is the sandbox's name, instead of Name(flavor, workdir); checked
+	// with CheckName.
+	Name string
+	// SamePath mounts the workdir at its host path in the guest instead of
+	// /work, so paths mean the same on both sides.
+	SamePath bool
+}
+
+// GuestWork is where the workdir is mounted without Options.SamePath.
+const GuestWork = "/work"
+
+// NewPlanWith is NewPlan with the caller's options.
+func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*Plan, error) {
+	if o.Name != "" {
+		if err := CheckName(o.Name); err != nil {
+			return nil, err
+		}
+	}
 	workdir, err := filepath.Abs(workdir)
 	if err != nil {
 		return nil, err
@@ -64,18 +91,34 @@ func NewPlan(workdir, home, stateRoot string, f flavor.Flavor) (*Plan, error) {
 	if containsHome(workdir, home) {
 		return nil, fmt.Errorf("%s contains your home folder: start isolagent in a project folder instead", workdir)
 	}
-	p := &Plan{Flavor: f, Workdir: Workdir(workdir, home)}
+	p := &Plan{Flavor: f, Workdir: Workdir(workdir, home), GuestWorkdir: GuestWork}
+	p.Name = cmp.Or(o.Name, Name(f, p.Workdir))
 	if p.Workdir != workdir {
 		if err := os.MkdirAll(p.Workdir, 0o755); err != nil {
 			return nil, err
 		}
 		p.Notes = append(p.Notes, "launched from your home dir: sharing ~/sandbox as /work instead of your whole home")
 	}
-	p.Shares = append(p.Shares, Share{Tag: "work", Host: p.Workdir, Guest: "/work"})
+	if o.SamePath {
+		// The guest path is the one the caller named; the folder behind it
+		// may be reached through a symlink (/tmp on a Mac).
+		if why := guestPathTaken(p.Workdir, home); why != "" {
+			return nil, fmt.Errorf("--same-path: %s %s", p.Workdir, why)
+		}
+		if within(f.StateDir, p.Workdir) || within(p.Workdir, f.StateDir) {
+			return nil, fmt.Errorf("--same-path: %s overlaps %s, where the agent's state is mounted", p.Workdir, f.StateDir)
+		}
+		p.GuestWorkdir = p.Workdir
+	}
+	p.Shares = append(p.Shares, Share{Tag: "work", Host: p.Workdir, Guest: p.GuestWorkdir})
 
 	if main, note := worktreeMainGit(p.Workdir); main != "" {
-		p.Shares = append(p.Shares, Share{Tag: "gitmain", Host: main, Guest: main})
-		p.Notes = append(p.Notes, note)
+		// With SamePath a worktree inside its main repository's folder has
+		// its .git covered by the workdir's own share already.
+		if !p.overlaps(main) {
+			p.Shares = append(p.Shares, Share{Tag: "gitmain", Host: main, Guest: main})
+			p.Notes = append(p.Notes, note)
+		}
 	} else if note != "" {
 		p.Notes = append(p.Notes, note)
 	}
@@ -87,7 +130,7 @@ func NewPlan(workdir, home, stateRoot string, f flavor.Flavor) (*Plan, error) {
 	p.Shares = append(p.Shares, Share{Tag: "state", Host: state, Guest: f.StateDir})
 
 	if f.DB != nil {
-		name := Name(f, p.Workdir)
+		name := p.Name
 		if err := instanceDB(filepath.Join(state, f.DB.File), filepath.Join(state, "instances", name, f.DB.File)); err != nil {
 			return nil, err
 		}
@@ -116,8 +159,40 @@ var guestSystemDirs = []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64"
 // so the flavor's entrypoint can tell it they're there.
 func (p *Plan) AddReadOnly(dirs []string, home string) {
 	for _, d := range dirs {
-		p.Notes = append(p.Notes, "read_only "+d+": "+p.addReadOnly(d, home))
+		note, _ := p.addShare(d, home, "ro", true)
+		p.Notes = append(p.Notes, "read_only "+d+": "+note)
 	}
+	p.listReadOnly()
+}
+
+// AddShares shares the folders a start's flags name, each at its host path:
+// rw (--share) and gitDirs (--git-dir, a repository's .git whose worktrees
+// are, or will be, in a shared folder) read-write, ro (--read-only)
+// read-only. The rules are AddReadOnly's, but these are the caller's own
+// words, so a folder that can't be shared is an error, not a note. One that
+// a read-write share at the same path already covers is fine: with
+// --same-path, a project's own .git is. Read-write shares come only from
+// flags, never from a settings file: a project's file is the agent's to write.
+func (p *Plan) AddShares(rw, ro, gitDirs []string, home string) error {
+	for _, k := range []struct {
+		flag, tag string
+		dirs      []string
+		readOnly  bool
+	}{{"--share", "rw", rw, false}, {"--git-dir", "gitdir", gitDirs, false}, {"--read-only", "ro", ro, true}} {
+		for _, d := range k.dirs {
+			note, ok := p.addShare(d, home, k.tag, k.readOnly)
+			if !ok {
+				return fmt.Errorf("%s %s: %s", k.flag, d, strings.TrimSuffix(note, ", skipped"))
+			}
+			p.Notes = append(p.Notes, k.flag+" "+d+": "+note)
+		}
+	}
+	p.listReadOnly()
+	return nil
+}
+
+// listReadOnly sets ISOLAGENT_READ_ONLY from the plan's read-only shares.
+func (p *Plan) listReadOnly() {
 	var paths []string
 	for _, sh := range p.Shares {
 		if sh.ReadOnly {
@@ -130,7 +205,9 @@ func (p *Plan) AddReadOnly(dirs []string, home string) {
 	}
 }
 
-func (p *Plan) addReadOnly(d, home string) string {
+// addShare adds one folder at its host path, tagged tag plus a number, and
+// says what happened; ok is false when it wasn't shared.
+func (p *Plan) addShare(d, home, tag string, readOnly bool) (note string, ok bool) {
 	switch {
 	case d == "~" || strings.HasPrefix(d, "~/"):
 		d = filepath.Join(home, d[1:])
@@ -138,34 +215,90 @@ func (p *Plan) addReadOnly(d, home string) string {
 		d = filepath.Join(p.Workdir, d)
 	}
 	guest := filepath.Clean(d)
-	if guest == "/" || guest == filepath.Clean(home) {
-		return "too much to share, skipped: name a folder inside it"
+	if why := guestPathTaken(guest, home); why != "" {
+		return why + ", skipped", false
 	}
 	host, err := filepath.EvalSymlinks(guest)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "not on this machine, skipped"
+		return "not on this machine, skipped", false
 	} else if err != nil {
-		return "skipped: " + err.Error()
+		return "skipped: " + err.Error(), false
 	}
 	if fi, err := os.Stat(host); err != nil || !fi.IsDir() {
-		return "not a directory, skipped"
-	}
-	for _, s := range guestSystemDirs {
-		if within(guest, s) {
-			return "would hide the image's " + s + ", skipped"
-		}
+		return "not a directory, skipped", false
 	}
 	n := 0
 	for _, sh := range p.Shares {
-		if within(guest, sh.Guest) || within(sh.Guest, guest) {
-			return "overlaps " + sh.Guest + ", which is already shared, skipped"
+		// Inside a read-write share of the same folder at the same path,
+		// there's nothing to add for another read-write one.
+		if !readOnly && !sh.ReadOnly && within(guest, sh.Guest) && sh.Guest == sh.Host && within(host, resolved(sh.Host)) {
+			return "already shared, inside " + sh.Guest, true
 		}
-		if sh.ReadOnly {
+		if within(guest, sh.Guest) || within(sh.Guest, guest) {
+			return "overlaps " + sh.Guest + ", which is already shared, skipped", false
+		}
+		if strings.HasPrefix(sh.Tag, tag) {
 			n++
 		}
 	}
-	p.Shares = append(p.Shares, Share{Tag: fmt.Sprintf("ro%d", n), Host: host, Guest: guest, ReadOnly: true})
-	return "shared read-only at the same path"
+	p.Shares = append(p.Shares, Share{Tag: fmt.Sprintf("%s%d", tag, n), Host: host, Guest: guest, ReadOnly: readOnly})
+	if readOnly {
+		return "shared read-only at the same path", true
+	}
+	return "shared at the same path", true
+}
+
+// guestPathTaken says why a host folder can't appear at its own path in the
+// guest, or "" when it can: it's all of the disk or of home, or the image
+// has its own folders there.
+func guestPathTaken(guest, home string) string {
+	if guest == "/" || guest == filepath.Clean(home) {
+		return "is too much to share: name a folder inside it"
+	}
+	for _, s := range guestSystemDirs {
+		if within(guest, s) {
+			return "would hide the image's " + s
+		}
+	}
+	return ""
+}
+
+// resolved is path with its symlinks followed, or path itself when that fails.
+func resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return path
+}
+
+// overlaps says whether a folder at the guest path is inside a share, or
+// holds one.
+func (p *Plan) overlaps(guest string) bool {
+	for _, sh := range p.Shares {
+		if within(guest, sh.Guest) || within(sh.Guest, guest) {
+			return true
+		}
+	}
+	return false
+}
+
+// ShareInfos is the plan's shares as an instance's Info lists them.
+func (p *Plan) ShareInfos() []ShareInfo {
+	var out []ShareInfo
+	for _, sh := range p.Shares {
+		out = append(out, ShareInfo{Host: sh.Host, Guest: sh.Guest, ReadOnly: sh.ReadOnly})
+	}
+	return out
+}
+
+// StateHost is the flavor's state folder on the host.
+func (p *Plan) StateHost() string {
+	for _, sh := range p.Shares {
+		if sh.Tag == "state" {
+			return sh.Host
+		}
+	}
+	return ""
 }
 
 // within says whether path a is b or inside it.

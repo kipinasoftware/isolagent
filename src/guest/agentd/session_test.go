@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +27,9 @@ type testSession struct {
 	frames chan frame      // every frame agentd sends, in order
 	done   chan struct{}   // closed when serveSession returns
 	out    strings.Builder // all Stdout seen so far
+	errOut strings.Builder // all Stderr seen so far (sessions with SeparateStderr)
+	acked  bool            // the empty Stderr frame that answers such a session's Open came first
+	seen   int             // frames read by waitExit
 }
 
 type frame struct {
@@ -103,8 +109,14 @@ func (s *testSession) waitExit() (code int, msg string) {
 			if !ok {
 				s.t.Fatalf("connection closed without an exit frame; output %q", s.out.String())
 			}
+			s.seen++
 			if f.typ == proto.FrameStdout {
 				s.out.Write(f.payload)
+				continue
+			}
+			if f.typ == proto.FrameStderr {
+				s.acked = s.acked || s.seen == 1 && len(f.payload) == 0
+				s.errOut.Write(f.payload)
 				continue
 			}
 			if f.typ != proto.FrameExit {
@@ -398,5 +410,152 @@ func TestLookPath(t *testing.T) {
 	}
 	if _, err := lookPath("claude", nil, root); err == nil {
 		t.Error("found it with no PATH at all")
+	}
+}
+
+func TestSessionSeparateStderr(t *testing.T) {
+	s := startSession(t, proto.SessionHeader{SeparateStderr: true, Argv: []string{"/bin/sh", "-c", "echo out; echo err >&2; exit 4"}})
+	if code, msg := s.waitExit(); code != 4 || msg != "" {
+		t.Errorf("exit (%d, %q), want (4, \"\")", code, msg)
+	}
+	if !s.acked {
+		t.Error("the Open frame wasn't answered with an empty stderr frame first")
+	}
+	if s.out.String() != "out\n" || s.errOut.String() != "err\n" {
+		t.Errorf("stdout %q, stderr %q; want them apart", s.out.String(), s.errOut.String())
+	}
+}
+
+// Without the header field the streams stay merged, and no stderr frame is sent.
+func TestSessionMergedByDefault(t *testing.T) {
+	s := startSession(t, proto.SessionHeader{Argv: []string{"/bin/sh", "-c", "echo out; echo err >&2"}})
+	s.waitExit()
+	if s.acked || s.errOut.Len() != 0 || !strings.Contains(s.out.String(), "err") {
+		t.Errorf("stdout %q, stderr %q, acked %v; want one merged output", s.out.String(), s.errOut.String(), s.acked)
+	}
+}
+
+// A failure to start still answers the Open frame first, so the host doesn't
+// take the error for an older agentd.
+func TestSessionSeparateStderrStartError(t *testing.T) {
+	s := startSession(t, proto.SessionHeader{SeparateStderr: true, Argv: []string{"/nonexistent/program"}})
+	if code, msg := s.waitExit(); code != -1 || msg == "" {
+		t.Errorf("exit (%d, %q), want -1 and a message", code, msg)
+	}
+	if !s.acked {
+		t.Error("no stderr frame before the error")
+	}
+}
+
+func TestSessionSeparateStderrNeedsPipes(t *testing.T) {
+	s := startSession(t, proto.SessionHeader{SeparateStderr: true, TTY: true, Argv: []string{"/bin/sh", "-c", "true"}})
+	if code, msg := s.waitExit(); code != -1 || !strings.Contains(msg, "tty") {
+		t.Errorf("exit (%d, %q), want an error about the tty", code, msg)
+	}
+}
+
+// catSession sends payload through cat in frames, ends the input and checks
+// that the same bytes come back, with nothing on stderr.
+func catSession(t *testing.T, payload []byte) {
+	t.Helper()
+	s := startSession(t, proto.SessionHeader{SeparateStderr: true, Argv: []string{"/bin/cat"}})
+	go func() {
+		for rest := payload; len(rest) > 0; {
+			n := min(len(rest), 48*1024)
+			if proto.WriteFrame(s.conn, proto.FrameStdin, rest[:n]) != nil {
+				return
+			}
+			rest = rest[n:]
+		}
+		proto.WriteFrame(s.conn, proto.FrameStdin, nil)
+	}()
+	var got bytes.Buffer
+	timeout := time.After(60 * time.Second)
+	for {
+		select {
+		case f, ok := <-s.frames:
+			if !ok {
+				t.Fatalf("connection closed after %d of %d bytes", got.Len(), len(payload))
+			}
+			switch f.typ {
+			case proto.FrameStdout:
+				got.Write(f.payload)
+			case proto.FrameStderr:
+				if len(f.payload) > 0 {
+					t.Errorf("stderr: %q", f.payload)
+				}
+			case proto.FrameExit:
+				if code, msg, _ := proto.DecodeExit(f.payload); code != 0 || msg != "" {
+					t.Errorf("exit (%d, %q)", code, msg)
+				}
+				if !bytes.Equal(got.Bytes(), payload) {
+					t.Errorf("got %d bytes back of %d sent, or other bytes", got.Len(), len(payload))
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatalf("timed out after %d of %d bytes", got.Len(), len(payload))
+		}
+	}
+}
+
+// Large binary payloads arrive whole and unchanged in both directions.
+func TestSessionLargeBinaryPayload(t *testing.T) {
+	payload := make([]byte, 8<<20)
+	rand.Read(payload)
+	catSession(t, payload)
+}
+
+func TestSessionsInParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			payload := make([]byte, 1<<20+i*4099)
+			rand.Read(payload)
+			catSession(t, payload)
+		}()
+	}
+	wg.Wait()
+}
+
+// Everything written before the exit arrives, even when the host reads slowly:
+// the drain deadline counts from the last output, not from the exit.
+func TestSessionOutputSurvivesSlowHost(t *testing.T) {
+	const size = 512 * 1024
+	s := startSession(t, proto.SessionHeader{SeparateStderr: true, Argv: []string{"/bin/sh", "-c", fmt.Sprintf("head -c %d /dev/zero", size)}})
+	time.Sleep(4 * drainTimeout) // the process is done (or blocked on a full pipe) long before anything is read
+	n := 0
+	for f := range s.frames {
+		time.Sleep(time.Millisecond)
+		if f.typ == proto.FrameStdout {
+			n += len(f.payload)
+		}
+		if f.typ == proto.FrameExit {
+			break
+		}
+	}
+	if n != size {
+		t.Errorf("got %d bytes, want %d", n, size)
+	}
+}
+
+// A process that stops reading its input still ends with its own exit code,
+// whatever the host keeps sending.
+func TestSessionInputAfterProcessClosedIt(t *testing.T) {
+	s := startSession(t, proto.SessionHeader{SeparateStderr: true, Argv: []string{"/bin/sh", "-c", "exec <&-; sleep 0.3; exit 5"}})
+	go func() {
+		chunk := make([]byte, 32*1024)
+		for range 200 {
+			if proto.WriteFrame(s.conn, proto.FrameStdin, chunk) != nil {
+				return
+			}
+		}
+		proto.WriteFrame(s.conn, proto.FrameStdin, nil)
+		proto.WriteFrame(s.conn, proto.FrameStdin, nil)
+	}()
+	if code, msg := s.waitExit(); code != 5 || msg != "" {
+		t.Errorf("exit (%d, %q), want (5, \"\")", code, msg)
 	}
 }

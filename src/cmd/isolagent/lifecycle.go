@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -70,17 +72,43 @@ func resolveRunning(args []string, flavors []flavor.Flavor, cwd, home string, en
 	if len(args) > 1 {
 		return instance.Entry{}, errors.New("one directory or instance name at most")
 	}
+	// A sandbox started with --name isn't named after its folder: it's
+	// found by the folder it was started for, when that's the only one.
+	forDir := func(dir string) (instance.Entry, bool) {
+		abs, _ := filepath.Abs(dir)
+		workdir := instance.Workdir(abs, home)
+		var found []instance.Entry
+		for _, e := range running {
+			if e.Info.Workdir == workdir {
+				found = append(found, e)
+			}
+		}
+		if len(found) != 1 {
+			return instance.Entry{}, false
+		}
+		return found[0], true
+	}
 	if len(args) == 1 {
 		names := []string{args[0]}
 		if fi, err := os.Stat(args[0]); err == nil && fi.IsDir() {
 			names = namesFor(args[0])
+			if e, ok := find(names...); ok {
+				return e, nil
+			}
+			if e, ok := forDir(args[0]); ok {
+				return e, nil
+			}
 		}
-		if e, ok := find(names...); ok {
+		// A name; a folder here can have a running sandbox's name too.
+		if e, ok := find(append([]string{args[0]}, names...)...); ok {
 			return e, nil
 		}
 		return instance.Entry{}, notRunning(strings.Join(names, " or "), running)
 	}
 	if e, ok := find(namesFor(cwd)...); ok {
+		return e, nil
+	}
+	if e, ok := forDir(cwd); ok {
 		return e, nil
 	}
 	if len(running) == 1 {
@@ -178,34 +206,189 @@ func flavorsFor(name string, dirArgs []string, home string, cfg *config.Config) 
 	return out, nil
 }
 
-// execShell opens a second terminal (zsh) into a running sandbox:
-// isolagent exec [dir|name]
+// targetNamed is the running instance with exactly this name (--name).
+func targetNamed(name string, env hostEnv) (instance.Entry, error) {
+	entries, err := instance.List(env.configDir)
+	if err != nil {
+		return instance.Entry{}, err
+	}
+	var running []instance.Entry
+	for _, e := range entries {
+		if e.Running && e.Name == name {
+			return e, nil
+		}
+		if e.Running {
+			running = append(running, e)
+		}
+	}
+	return instance.Entry{}, notRunning(name, running)
+}
+
+// cutCommand splits a command line at its first "--": what's before it is
+// isolagent's, what's after is the command to run in the sandbox.
+func cutCommand(args []string) (before, cmd []string, found bool) {
+	if i := slices.Index(args, "--"); i >= 0 {
+		return args[:i], args[i+1:], true
+	}
+	return args, nil, false
+}
+
+// parseAround parses fs's flags from args, where they may come before or
+// after one positional argument (the target), and returns that argument, if
+// any. ok is false when there's more than one.
+func parseAround(fs *flag.FlagSet, args []string) (target []string, ok bool) {
+	_ = fs.Parse(args)
+	if rest := fs.Args(); len(rest) > 0 {
+		target = rest[:1]
+		_ = fs.Parse(rest[1:])
+		if fs.NArg() > 0 {
+			return nil, false
+		}
+	}
+	return target, true
+}
+
+// envFlags collects repeated --env KEY=value flags.
+type envFlags []string
+
+func (e *envFlags) String() string { return strings.Join(*e, " ") }
+func (e *envFlags) Set(s string) error {
+	k, _, ok := strings.Cut(s, "=")
+	if !ok || !envName.MatchString(k) {
+		return fmt.Errorf("want KEY=value, with a name of letters, digits and _")
+	}
+	*e = append(*e, s)
+	return nil
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// exitOwnFailure is exec --no-tty's exit code when isolagent, not the
+// command, failed (no such sandbox, the command not found, the session
+// broke off): the code docker run uses for the same, so a caller can tell
+// it from the command's own. Signals that stop it give 128 + the signal.
+const exitOwnFailure = 125
+
+// execShell opens another session in a running sandbox: a second terminal
+// (zsh, or the command after --), or with --no-tty a command on the caller's
+// own stdin, stdout and stderr, for a program to drive:
+// isolagent exec [--name n | dir|name] [--no-tty] [--cwd path] [--env K=V]... [-- cmd [args...]]
 func execShell(args []string) int {
-	fs, env, flavorName, ok := commandEnv("exec", args)
+	before, argv, hasCmd := cutCommand(args)
+	fs, env, flavorName, ok := commandEnv("exec", before)
 	if !ok {
 		return 1
 	}
-	_ = fs.Parse(args)
-	e, err := target(fs, env, *flavorName)
+	name := fs.String("name", "", "the sandbox's `name`, as given to --name when it was started")
+	noTTY := fs.Bool("no-tty", false, "no terminal: the command's stdin, stdout and stderr are this process's, and its exit code too")
+	cwd := fs.String("cwd", "", "the directory in the sandbox to run in (default: the project's)")
+	var envs envFlags
+	fs.Var(&envs, "env", "`KEY=value` for the command; repeatable. Not for names isolagent sets itself (the proxy, credentials)")
+	targetArgs, ok := parseAround(fs, before)
+	failed := 1
+	if *noTTY {
+		failed = exitOwnFailure
+	}
+	switch {
+	case !ok || *name != "" && len(targetArgs) > 0:
+		log.Print("one sandbox at most: a directory, a name, or --name")
+		return 2
+	case hasCmd && len(argv) == 0, *noTTY && !hasCmd:
+		log.Print("--no-tty needs a command: isolagent exec --no-tty -- cmd [args...]")
+		return 2
+	case *cwd != "" && !filepath.IsAbs(*cwd):
+		log.Printf("--cwd %s: want an absolute path in the sandbox", *cwd)
+		return 2
+	}
+	var e instance.Entry
+	var err error
+	if *name != "" {
+		e, err = targetNamed(*name, env)
+	} else {
+		_ = fs.Parse(targetArgs)
+		e, err = target(fs, env, *flavorName)
+	}
 	if err != nil {
 		log.Print(err)
-		return 1
-	}
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		log.Print("isolagent needs a terminal on stdin")
-		return 1
+		return failed
 	}
 	sock, err := instance.SocketPath(e.Name)
 	if err != nil {
 		log.Print(err)
-		return 1
+		return failed
 	}
 	if err := openDiag(e.Dir, false); err != nil {
 		log.Printf("supervisor log: %v", err)
 	}
-	code, err := runShell(joinDial(sock), fd, proto.SessionHeader{Argv: []string{"zsh"}}, nil)
+	h := proto.SessionHeader{Argv: []string{"zsh"}, Cwd: *cwd, ExtraEnv: envs}
+	if hasCmd {
+		h.Argv = argv
+	}
+	if *noTTY {
+		code, err := runPipes(joinDial(sock), h)
+		if code = joinReport(e.Dir, code, err); err != nil || code < 0 {
+			return exitOwnFailure
+		}
+		return code
+	}
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		log.Print("isolagent needs a terminal on stdin (exec --no-tty -- cmd runs a command without one)")
+		return 1
+	}
+	code, err := runShell(joinDial(sock), fd, h, nil)
 	return joinReport(e.Dir, code, err)
+}
+
+// psEntry is one running sandbox in ps --json.
+type psEntry struct {
+	Name         string               `json:"name"`
+	Flavor       string               `json:"flavor"`
+	Workdir      string               `json:"workdir"`
+	GuestWorkdir string               `json:"guest_workdir,omitempty"`
+	Shares       []instance.ShareInfo `json:"shares"`
+	PID          int                  `json:"pid"`
+	Started      time.Time            `json:"started"`
+	Ports        []portPair           `json:"ports"`
+	// Sessions is null when the supervisor doesn't say: it's still starting,
+	// or it was started by an older isolagent.
+	Sessions *int `json:"sessions"`
+}
+
+// psEntries is what ps --json prints: the running instances, each with what
+// its supervisor reports through status.
+func psEntries(entries []instance.Entry, status func(name string) (controlStatus, error)) []psEntry {
+	out := []psEntry{}
+	for _, e := range entries {
+		if !e.Running {
+			continue
+		}
+		p := psEntry{Name: e.Name, Flavor: e.Info.Flavor, Workdir: e.Info.Workdir, GuestWorkdir: e.Info.GuestWorkdir,
+			Shares: e.Info.Shares, PID: e.Info.PID, Started: e.Info.Started, Ports: []portPair{}}
+		if p.Shares == nil {
+			p.Shares = []instance.ShareInfo{}
+		}
+		if st, err := status(e.Name); err == nil {
+			p.Sessions = &st.Sessions
+			if st.Ports != nil {
+				p.Ports = st.Ports
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// printJSON writes v to stdout, indented, for the commands with --json.
+func printJSON(v any) int {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false) // a diff line keeps its > and &
+	if err := enc.Encode(v); err != nil {
+		log.Print(err)
+		return 1
+	}
+	return 0
 }
 
 // ps lists running sandboxes.
@@ -214,11 +397,21 @@ func ps(args []string) int {
 	if !ok {
 		return 1
 	}
+	asJSON := fs.Bool("json", false, "print a JSON array: name, flavor, workdir, shares, pid, started, published ports, open sessions")
 	_ = fs.Parse(args)
 	entries, err := instance.List(env.configDir)
 	if err != nil {
 		log.Print(err)
 		return 1
+	}
+	if *asJSON {
+		return printJSON(psEntries(entries, func(name string) (controlStatus, error) {
+			sock, err := instance.SocketPath(name)
+			if err != nil {
+				return controlStatus{}, err
+			}
+			return requestStatus(sock, 2*time.Second)
+		}))
 	}
 	psTable(entries, time.Now(), os.Stdout)
 	return 0
@@ -372,7 +565,11 @@ func cleanPlan(flavorName, dir, home, configDir, imagesDir string, cfg *config.C
 			name := instance.Name(*pf, instance.Workdir(abs, home))
 			img = filepath.Join(imagesDir, filepath.Base(img))
 			candidates = []string{img, img + ".flavor"}
-			busy = func(e instance.Entry) bool { return e.Name == name }
+			workdir := instance.Workdir(abs, home)
+			// Its own name, or one given with --name for the same folder.
+			busy = func(e instance.Entry) bool {
+				return e.Name == name || e.Info.Flavor == pf.Name && e.Info.Workdir == workdir
+			}
 			note = fmt.Sprintf("This project's flavor %s shares its agent state (login, sessions) with %s and other projects: kept (isolagent clean --flavor %s deletes it).", pf.Name, pf.State, pf.State)
 		}
 		flavorName = "claude-sandbox"
@@ -474,22 +671,37 @@ type portSpecs []string
 
 func (p *portSpecs) String() string { return strings.Join(*p, ",") }
 func (p *portSpecs) Set(s string) error {
-	if _, _, err := parsePublish(s); err != nil {
+	if _, err := expandPublish(s); err != nil {
 		return err
 	}
 	*p = append(*p, s)
 	return nil
 }
 
+// unpublishSpecs collects repeated --rm flags.
+type unpublishSpecs []string
+
+func (u *unpublishSpecs) String() string { return strings.Join(*u, ",") }
+func (u *unpublishSpecs) Set(s string) error {
+	if _, _, err := portRange(s); err != nil {
+		return fmt.Errorf("want a published host port, or <first>-<last>")
+	}
+	*u = append(*u, s)
+	return nil
+}
+
 // ports publishes ports of a running sandbox on the Mac's 127.0.0.1 until it
-// stops, and lists them: isolagent ports [dir|name] [-p mac:guest]...
+// stops or --rm takes them back, and lists them:
+// isolagent ports [dir|name] [-p mac:guest]... [--rm port]...
 func ports(args []string) int {
 	fs, env, flavorName, ok := commandEnv("ports", args)
 	if !ok {
 		return 1
 	}
 	var specs portSpecs
-	fs.Var(&specs, "p", "publish `mac:guest` (or one port for both); repeatable")
+	fs.Var(&specs, "p", "publish `mac:guest` (or one port for both; or a range, 41000-41009); repeatable")
+	var remove unpublishSpecs
+	fs.Var(&remove, "rm", "stop publishing this `host port` (or range, 41000-41009); repeatable")
 	// Flags may come before or after the target.
 	_ = fs.Parse(args)
 	var targetArgs []string
@@ -497,7 +709,7 @@ func ports(args []string) int {
 		targetArgs = rest[:1]
 		_ = fs.Parse(rest[1:])
 		if fs.NArg() > 0 {
-			log.Print("usage: isolagent ports [dir|name] [-p mac:guest]...")
+			log.Print("usage: isolagent ports [dir|name] [-p mac:guest]... [--rm port]...")
 			return 2
 		}
 	}
@@ -512,7 +724,7 @@ func ports(args []string) int {
 		log.Print(err)
 		return 1
 	}
-	list, err := requestPorts(sock, specs)
+	list, err := requestPorts(sock, specs, remove...)
 	if err != nil {
 		log.Printf("ports in %s: %v", e.Name, err)
 		return 1

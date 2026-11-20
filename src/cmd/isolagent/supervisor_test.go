@@ -15,7 +15,7 @@ import (
 	"github.com/kipinasoftware/isolagent/internal/proto"
 )
 
-// controlServer runs serveControl on a temporary socket. The fake VM reads
+// controlServer serves a control on a temporary socket. The fake VM reads
 // the Open frame it's given, echoes Stdin back as Stdout, and exits with 7 on
 // end of input.
 func controlServer(t *testing.T, dialErr error) (sock string, opened chan proto.SessionHeader, downs *atomic.Int32) {
@@ -62,7 +62,9 @@ func controlServer(t *testing.T, dialErr error) (sock string, opened chan proto.
 		}
 		return strings.ToLower(h), nil
 	}
-	go serveControl(ln, dial, []string{"HTTPS_PROXY=http://127.0.0.1:3128", "GIT_AUTHOR_NAME=Erkka"}, func() { downs.Add(1) }, allow, func() []string { return []string{"example.com", ".npmjs.org"} }, newPublisher(fakeGuest, nil), fakeQuery)
+	ct := &control{dial: dial, env: []string{"HTTPS_PROXY=http://127.0.0.1:3128", "GIT_AUTHOR_NAME=Erkka"},
+		features: []string{proto.FeatureStderr}, down: func() { downs.Add(1) }, allow: allow, allowed: func() []string { return []string{"example.com", ".npmjs.org"} }, pub: newPublisher(fakeGuest, nil), query: fakeQuery}
+	go ct.serve(ln)
 	return sock, opened, downs
 }
 

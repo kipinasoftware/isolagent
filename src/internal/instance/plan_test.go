@@ -371,3 +371,146 @@ func TestPlanRefusesHomeAncestor(t *testing.T) {
 		t.Errorf("a project under home refused: %v", err)
 	}
 }
+
+func TestCheckName(t *testing.T) {
+	for _, ok := range []string{"steffe-myproject", "a", "x1-2-y"} {
+		if err := CheckName(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "My-Project", "a--b", "-a", "a-", "a/b", "../x", "a b", strings.Repeat("a", 65)} {
+		if CheckName(bad) == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// Two folders with the same basename get the same default name; --name keeps
+// them apart, down to the per-sandbox database.
+func TestPlanName(t *testing.T) {
+	f := newFixture(t)
+	a, b := filepath.Join(f.home, "one/app"), filepath.Join(f.home, "two/app")
+	os.MkdirAll(a, 0o755)
+	os.MkdirAll(b, 0o755)
+	if pa, pb := f.plan(t, a), f.plan(t, b); pa.Name != "claude-sandbox-app" || pb.Name != pa.Name {
+		t.Errorf("default names %q and %q", pa.Name, pb.Name)
+	}
+	p, err := NewPlanWith(b, f.home, f.stateRoot, f.opencodeFlavor(t), Options{Name: "steffe-app"})
+	if err != nil || p.Name != "steffe-app" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if want := "OPENCODE_DB=/home/opencode/.local/share/opencode/instances/steffe-app/opencode.db"; !slices.Contains(p.Env, want) {
+		t.Errorf("env %q, want %s", p.Env, want)
+	}
+	if _, err := NewPlanWith(b, f.home, f.stateRoot, f.flavor(t), Options{Name: "Not/Valid"}); err == nil {
+		t.Error("a bad name was accepted")
+	}
+}
+
+func TestPlanSamePath(t *testing.T) {
+	f := newFixture(t)
+	project := filepath.Join(f.home, "git/project")
+	os.MkdirAll(project, 0o755)
+	p, err := NewPlanWith(project, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.GuestWorkdir != project || p.Shares[0] != (Share{Tag: "work", Host: project, Guest: project}) {
+		t.Errorf("guest workdir %q, share %+v: want the host path", p.GuestWorkdir, p.Shares[0])
+	}
+	if d := f.plan(t, project); d.GuestWorkdir != "/work" || d.Shares[0].Guest != "/work" {
+		t.Errorf("without the option: %q, %+v", d.GuestWorkdir, d.Shares[0])
+	}
+	// The home dir's stand-in, ~/sandbox, is mounted at its own path too.
+	if h, err := NewPlanWith(f.home, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true}); err != nil || h.GuestWorkdir != filepath.Join(f.home, "sandbox") {
+		t.Errorf("home: %+v %v", h, err)
+	}
+	// A path the image has its own folders at can't be the project's.
+	fl := f.flavor(t)
+	for _, bad := range []string{"/usr/share", "/etc"} {
+		if fi, err := os.Stat(bad); err != nil || !fi.IsDir() {
+			continue
+		}
+		if _, err := NewPlanWith(bad, f.home, f.stateRoot, fl, Options{SamePath: true}); err == nil || !strings.Contains(err.Error(), "would hide the image's") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	// Nor one around, or inside, where the agent's state is mounted.
+	fl.StateDir = filepath.Join(project, "state")
+	if _, err := NewPlanWith(project, f.home, f.stateRoot, fl, Options{SamePath: true}); err == nil || !strings.Contains(err.Error(), "agent's state") {
+		t.Errorf("overlapping the state dir: %v", err)
+	}
+}
+
+func TestPlanAddShares(t *testing.T) {
+	f := newFixture(t)
+	project := filepath.Join(f.home, "git/project")
+	worktrees := filepath.Join(f.home, ".steffe/worktrees/project")
+	plugin := filepath.Join(f.home, "git/steffe/plugin")
+	otherGit := filepath.Join(f.home, "git/other/.git")
+	for _, d := range []string{filepath.Join(project, ".git"), worktrees, plugin, otherGit} {
+		os.MkdirAll(d, 0o755)
+	}
+	real := func(p string) string { r, _ := filepath.EvalSymlinks(p); return r }
+
+	// As Steffe starts it: the project at its own path, a folder for worktrees,
+	// the project's .git (inside the project, so already there), a plugin read-only.
+	p, err := NewPlanWith(project, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(p.Shares)
+	if err := p.AddShares([]string{worktrees}, []string{plugin}, []string{filepath.Join(project, ".git"), otherGit}, f.home); err != nil {
+		t.Fatal(err)
+	}
+	want := []Share{
+		{Tag: "rw0", Host: real(worktrees), Guest: worktrees},
+		{Tag: "gitdir0", Host: real(otherGit), Guest: otherGit},
+		{Tag: "ro0", Host: real(plugin), Guest: plugin, ReadOnly: true},
+	}
+	if got := p.Shares[before:]; !slices.Equal(got, want) {
+		t.Errorf("added %+v\nwant  %+v", got, want)
+	}
+	if !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.Contains(n, "already shared, inside "+project) }) {
+		t.Errorf("notes %q: want the project's own .git noted as covered", p.Notes)
+	}
+	if want := "ISOLAGENT_READ_ONLY=" + plugin; !slices.Contains(p.Env, want) {
+		t.Errorf("env %q, want %s", p.Env, want)
+	}
+	// A settings file's read_only that overlaps a flag's share is the one skipped.
+	p.AddReadOnly([]string{worktrees, "~/git/steffe"}, f.home)
+	if len(p.Shares) != before+3 {
+		t.Errorf("read_only over a flag's share was added: %+v", p.Shares[before:])
+	}
+
+	// Without --same-path the project is at /work, so its .git is a share of its own.
+	q := f.plan(t, project)
+	if err := q.AddShares(nil, nil, []string{filepath.Join(project, ".git")}, f.home); err != nil {
+		t.Fatal(err)
+	}
+	if last := q.Shares[len(q.Shares)-1]; last.Guest != filepath.Join(project, ".git") || last.ReadOnly {
+		t.Errorf("--git-dir at /work: %+v", last)
+	}
+
+	// What can't be shared is an error for a flag, not a note.
+	for _, tt := range []struct {
+		rw, ro []string
+		want   string
+	}{
+		{[]string{filepath.Join(f.home, "missing")}, nil, "--share " + filepath.Join(f.home, "missing") + ": not on this machine"},
+		{[]string{f.home}, nil, "too much to share"},
+		{nil, []string{"/usr/share"}, "would hide the image's /usr"},
+		{[]string{worktrees, worktrees}, nil, "overlaps " + worktrees},
+		{[]string{filepath.Join(f.home, ".steffe")}, []string{worktrees}, "--read-only " + worktrees + ": overlaps"},
+		// Read-only inside the read-write project isn't "already shared": it would have to be a mount of its own.
+		{nil, []string{filepath.Join(project, ".git")}, "overlaps " + project},
+	} {
+		r, err := NewPlanWith(project, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.AddShares(tt.rw, tt.ro, nil, f.home); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("share %q read-only %q: %v, want %q", tt.rw, tt.ro, err, tt.want)
+		}
+	}
+}

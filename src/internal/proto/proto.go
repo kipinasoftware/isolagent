@@ -60,7 +60,14 @@ type Hello struct {
 	// i.e. kernel boot + init time as seen from inside the guest.
 	Uptime float64 `json:"uptime"`
 	Kernel string  `json:"kernel"`
+	// Features names what this agentd can do beyond the first protocol, so
+	// the host can refuse what an older one in an image would get wrong.
+	Features []string `json:"features,omitempty"`
 }
+
+// FeatureStderr: sessions can ask for stderr apart from stdout
+// (SessionHeader.SeparateStderr).
+const FeatureStderr = "stderr"
 
 type Request struct {
 	ID   int      `json:"id"`

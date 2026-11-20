@@ -24,8 +24,14 @@ type SessionHeader struct {
 	// process gets plain pipes, as in a docker build, and Resize is an error.
 	TTY  bool   `json:"tty,omitempty"`
 	Root string `json:"root,omitempty"` // chroot into this directory first; User is looked up there
-	Rows uint16 `json:"rows"`
-	Cols uint16 `json:"cols"`
+	// SeparateStderr keeps the process's stderr apart from its stdout, in
+	// FrameStderr frames, for a caller that parses stdout. Without a TTY only.
+	// An agentd that knows it (FeatureStderr in its Hello) answers the Open
+	// frame with an empty FrameStderr before anything else, so a host can tell
+	// it from an older one, which would merge the two without saying so.
+	SeparateStderr bool   `json:"separate_stderr,omitempty"`
+	Rows           uint16 `json:"rows"`
+	Cols           uint16 `json:"cols"`
 }
 
 // SessionPort is the vsock port agentd listens on for pty sessions. Each
@@ -41,6 +47,7 @@ const (
 	FrameStdout                      // guest → host: raw terminal output
 	FrameResize                      // host → guest: new window size
 	FrameExit                        // guest → host, last frame: exit code and optional error
+	FrameStderr                      // guest → host: raw stderr, in a session with SeparateStderr
 )
 
 // MaxFrame caps a frame's payload, so a corrupt length field can't make the
@@ -93,7 +100,7 @@ func ReadFrame(r io.Reader) (FrameType, []byte, error) {
 	return t, payload, nil
 }
 
-func (t FrameType) valid() bool { return t >= FrameOpen && t <= FrameExit }
+func (t FrameType) valid() bool { return t >= FrameOpen && t <= FrameStderr }
 
 // EncodeResize builds a FrameResize payload: rows then cols, 2 bytes each.
 func EncodeResize(rows, cols uint16) []byte {

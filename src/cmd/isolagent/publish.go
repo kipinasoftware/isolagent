@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -46,17 +47,80 @@ func parsePublish(spec string) (mac, guest int, err error) {
 	return mac, guest, nil
 }
 
-// publish starts forwarding 127.0.0.1:<mac> to the guest port, until stop.
-// Publishing the same pair again is a no-op. A Mac port in tunnel_ports is
-// refused: every sandbox may tunnel to it, so publishing it would hand this
-// sandbox's service to the others (tunnel_ports defaults to the same list in
-// all of them).
+// portPair is one published port: the Mac's, and the guest's it goes to.
+type portPair struct {
+	Host  int `json:"host"`
+	Guest int `json:"guest"`
+}
+
+// maxPortRange caps a -p range, so a typo doesn't open thousands of listeners.
+const maxPortRange = 1000
+
+// expandPublish reads a -p value that may name a range: "41000-41009" is ten
+// ports, the same on both sides, and "8000-8009:3000-3009" maps one range
+// onto another of the same length. Without a dash it's parsePublish.
+func expandPublish(spec string) ([]portPair, error) {
+	if !strings.Contains(spec, "-") {
+		mac, guest, err := parsePublish(spec)
+		if err != nil {
+			return nil, err
+		}
+		return []portPair{{mac, guest}}, nil
+	}
+	bad := fmt.Errorf("bad port range %q: want <first>-<last>, or <first>-<last>:<first>-<last> with as many ports on both sides", spec)
+	m, g, found := strings.Cut(spec, ":")
+	if !found {
+		g = m
+	}
+	mFirst, mLast, err1 := portRange(m)
+	gFirst, gLast, err2 := portRange(g)
+	if err1 != nil || err2 != nil || mLast-mFirst != gLast-gFirst {
+		return nil, bad
+	}
+	if mLast-mFirst >= maxPortRange {
+		return nil, fmt.Errorf("port range %q: %d ports at most", spec, maxPortRange)
+	}
+	var out []portPair
+	for i := 0; i <= mLast-mFirst; i++ {
+		out = append(out, portPair{mFirst + i, gFirst + i})
+	}
+	return out, nil
+}
+
+// portRange reads "<first>-<last>", or one port as a range of one.
+func portRange(s string) (first, last int, err error) {
+	a, b, found := strings.Cut(s, "-")
+	if !found {
+		b = a
+	}
+	first, err1 := strconv.Atoi(a)
+	last, err2 := strconv.Atoi(b)
+	if err1 != nil || err2 != nil || first < 1 || last > 65535 || first > last {
+		return 0, 0, fmt.Errorf("bad port range %q", s)
+	}
+	return first, last, nil
+}
+
+// publish starts forwarding 127.0.0.1:<mac> to the guest port, until stop or
+// unpublish; a range is published port by port, and the ones before a failure
+// stay. Publishing the same pair again is a no-op. A Mac port in tunnel_ports
+// is refused: every sandbox may tunnel to it, so publishing it would hand
+// this sandbox's service to the others (tunnel_ports defaults to the same
+// list in all of them).
 // shortcut: only this sandbox's tunnel_ports are known here, not ports another sandbox's project added.
 func (p *publisher) publish(spec string) error {
-	mac, guest, err := parsePublish(spec)
+	pairs, err := expandPublish(spec)
 	if err != nil {
 		return err
 	}
+	var errs []error
+	for _, pp := range pairs {
+		errs = append(errs, p.publishOne(pp.Host, pp.Guest))
+	}
+	return errors.Join(errs...)
+}
+
+func (p *publisher) publishOne(mac, guest int) error {
 	if p.tunnel[mac] {
 		return fmt.Errorf("Mac port %d is in tunnel_ports, so other sandboxes can reach it: publish guest port %d on another Mac port, -p <port>:%d", mac, guest, guest)
 	}
@@ -103,13 +167,45 @@ func (p *publisher) relay(c net.Conn, guest int) {
 	<-done
 }
 
-// list describes the published ports, one per line, by Mac port.
-func (p *publisher) list() []string {
+// unpublish stops publishing the Mac port, or range of Mac ports, in spec
+// (isolagent ports --rm). Connections already open stay until they end. A
+// port that isn't published is an error, and the others in a range still go.
+func (p *publisher) unpublish(spec string) error {
+	first, last, err := portRange(spec)
+	if err != nil {
+		return fmt.Errorf("bad port %q: want a published host port, or <first>-<last>", spec)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	var out []string
+	var errs []error
+	for mac := first; mac <= last; mac++ {
+		pp, ok := p.ports[mac]
+		if !ok {
+			errs = append(errs, fmt.Errorf("Mac port %d isn't published", mac))
+			continue
+		}
+		pp.ln.Close()
+		delete(p.ports, mac)
+	}
+	return errors.Join(errs...)
+}
+
+// pairs is the published ports, by Mac port.
+func (p *publisher) pairs() []portPair {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := []portPair{}
 	for _, mac := range slices.Sorted(maps.Keys(p.ports)) {
-		out = append(out, fmt.Sprintf("127.0.0.1:%d -> sandbox port %d", mac, p.ports[mac].guest))
+		out = append(out, portPair{mac, p.ports[mac].guest})
+	}
+	return out
+}
+
+// list describes the published ports, one per line, by Mac port.
+func (p *publisher) list() []string {
+	var out []string
+	for _, pp := range p.pairs() {
+		out = append(out, fmt.Sprintf("127.0.0.1:%d -> sandbox port %d", pp.Host, pp.Guest))
 	}
 	return out
 }
