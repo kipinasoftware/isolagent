@@ -231,7 +231,7 @@ func (p *Plan) addShare(d, home, tag string, readOnly bool) (note string, ok boo
 	for _, sh := range p.Shares {
 		// Inside a read-write share of the same folder at the same path,
 		// there's nothing to add for another read-write one.
-		if !readOnly && !sh.ReadOnly && within(guest, sh.Guest) && sh.Guest == sh.Host && within(host, resolved(sh.Host)) {
+		if !readOnly && !sh.ReadOnly && within(guest, sh.Guest) && resolved(sh.Guest) == resolved(sh.Host) && within(host, resolved(sh.Host)) {
 			return "already shared, inside " + sh.Guest, true
 		}
 		if within(guest, sh.Guest) || within(sh.Guest, guest) {

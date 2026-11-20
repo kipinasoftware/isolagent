@@ -492,6 +492,16 @@ func TestPlanAddShares(t *testing.T) {
 		t.Errorf("--git-dir at /work: %+v", last)
 	}
 
+	// The same folder twice is one share, however its path resolves.
+	d, err := NewPlanWith(project, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = len(d.Shares)
+	if err := d.AddShares([]string{worktrees, worktrees}, nil, nil, f.home); err != nil || len(d.Shares) != before+1 {
+		t.Errorf("the same share twice: %v, %+v", err, d.Shares[before:])
+	}
+
 	// What can't be shared is an error for a flag, not a note.
 	for _, tt := range []struct {
 		rw, ro []string
@@ -500,7 +510,6 @@ func TestPlanAddShares(t *testing.T) {
 		{[]string{filepath.Join(f.home, "missing")}, nil, "--share " + filepath.Join(f.home, "missing") + ": not on this machine"},
 		{[]string{f.home}, nil, "too much to share"},
 		{nil, []string{"/usr/share"}, "would hide the image's /usr"},
-		{[]string{worktrees, worktrees}, nil, "overlaps " + worktrees},
 		{[]string{filepath.Join(f.home, ".steffe")}, []string{worktrees}, "--read-only " + worktrees + ": overlaps"},
 		// Read-only inside the read-write project isn't "already shared": it would have to be a mount of its own.
 		{nil, []string{filepath.Join(project, ".git")}, "overlaps " + project},
