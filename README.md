@@ -208,7 +208,7 @@ isolagent run                  # Claude Code in a fresh microVM, the project as 
 The first time, log in inside Claude Code (`/login`). The login is kept on the host and reused by
 every later sandbox of that flavor.
 
-In a second terminal:
+In a second terminal, in the same project folder:
 
 ```sh
 isolagent exec                 # a zsh in the same sandbox
