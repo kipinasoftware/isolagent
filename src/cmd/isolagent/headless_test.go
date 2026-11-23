@@ -395,8 +395,8 @@ func TestResolveRunningNamed(t *testing.T) {
 	os.MkdirAll(repo, 0o755)
 	os.MkdirAll(other, 0o755)
 	es := []instance.Entry{
-		{Name: "steffe-repo", Running: true, Info: instance.Info{Workdir: repo}},
-		{Name: "steffe-other", Running: true, Info: instance.Info{Workdir: other}},
+		{Name: "steffe-repo", Running: true, Info: instance.Info{Workdir: repo, Flavor: claudeFlavor.Name}},
+		{Name: "steffe-other", Running: true, Info: instance.Info{Workdir: other, Flavor: claudeFlavor.Name}},
 	}
 	pick := func(args []string, cwd string, es []instance.Entry) (string, error) {
 		e, err := resolveRunning(args, []flavor.Flavor{claudeFlavor}, cwd, home, es)
@@ -411,7 +411,7 @@ func TestResolveRunningNamed(t *testing.T) {
 	if n, err := pick([]string{"steffe-other"}, repo, es); n != "steffe-other" || err != nil {
 		t.Errorf("by name: %q %v", n, err)
 	}
-	two := append(es, instance.Entry{Name: "steffe-repo-2", Running: true, Info: instance.Info{Workdir: repo}})
+	two := append(es, instance.Entry{Name: "steffe-repo-2", Running: true, Info: instance.Info{Workdir: repo, Flavor: claudeFlavor.Name}})
 	if _, err := pick(nil, repo, two); err == nil {
 		t.Error("two sandboxes for one folder: picked one")
 	}
@@ -621,7 +621,41 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 
 	// build --project asks nothing: unapproved content is what to approve.
 	var need *approvalNeeded
-	if err := buildProject([]string{proj}, env, "k", "i", "a", image.VMConfig{}); !errors.As(err, &need) || need.Flavor == "" {
+	if err := buildProject([]string{proj}, "", env, "k", "i", "a", image.VMConfig{}); !errors.As(err, &need) || need.Flavor == "" {
 		t.Errorf("build --project, unapproved: %v", err)
+	}
+	// Approved at the prompt of a sandbox started with --name: that one's approval counts.
+	named := instance.Dir(env.configDir, "mine")
+	os.MkdirAll(named, 0o700)
+	os.WriteFile(filepath.Join(named, "project-approved"), []byte(need.Hash+"\n"), 0o600)
+	if err := buildProject([]string{proj}, "mine", env, "k", "i", "a", image.VMConfig{}); err == nil || errors.As(err, &need) {
+		t.Errorf("build --project --name mine, approved there: %v, want the build itself to fail", err)
+	}
+}
+
+// exec --no-tty's own failures, usage errors included, exit 125, never a code
+// the command could have returned.
+func TestExecNoTTYUsageErrorsExit125(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(config.Path(home)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path(home), []byte("flavors_dir = \"~\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--no-tty", "--cwd", "rel", "--", "true"},
+		{"--no-tty", "--bogus", "--", "true"},
+		{"--no-tty", "a", "b", "--", "true"},
+		{"--no-tty"},
+	} {
+		if code := execShell(args); code != exitOwnFailure {
+			t.Errorf("%q: exit %d, want %d", args, code, exitOwnFailure)
+		}
+	}
+	if code := execShell([]string{"--cwd", "rel", "--", "true"}); code != 2 {
+		t.Errorf("without --no-tty: exit %d, want 2", code)
 	}
 }

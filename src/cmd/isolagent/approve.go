@@ -47,7 +47,7 @@ func reviewProject(dirArgs []string, env hostEnv) (*projectReview, error) {
 		return nil, err
 	}
 	if r.settings == nil {
-		return nil, fmt.Errorf("no %s in %s", config.ProjectFile, r.workdir)
+		return nil, fmt.Errorf("%w in %s", errNoProjectFile, r.workdir)
 	}
 	if r.flavor, r.image, err = projectFlavor(dirArgs, env.home, env.cfg); err != nil || r.flavor == nil {
 		return r, err
@@ -139,11 +139,13 @@ func approve(args []string) int {
 	return exitNeedsApproval
 }
 
+var errNoProjectFile = errors.New("no " + config.ProjectFile)
+
 // buildProject builds the image of a project's own flavor (build --project),
 // from a snapshot of the flavor as it is now, which must be approved: on the
-// terminal for the project's sandbox, or with isolagent approve. It asks
-// nothing; an unapproved flavor is an *approvalNeeded.
-func buildProject(dirArgs []string, env hostEnv, kernel, initrd, agentd string, vm image.VMConfig) error {
+// terminal for the project's sandbox (the one called name, if given), or with
+// isolagent approve. It asks nothing; an unapproved flavor is an *approvalNeeded.
+func buildProject(dirArgs []string, name string, env hostEnv, kernel, initrd, agentd string, vm image.VMConfig) error {
 	r, err := reviewProject(dirArgs, env)
 	if err != nil {
 		return err
@@ -152,7 +154,10 @@ func buildProject(dirArgs []string, env hostEnv, kernel, initrd, agentd string, 
 	if r.flavor == nil {
 		return fmt.Errorf("%s names no flavor of its own (flavor = \".isolagent/<name>\"): build one of yours with isolagent build <flavor-dir>", filepath.Join(r.workdir, config.ProjectFile))
 	}
-	instDir := instance.Dir(env.configDir, instance.Name(*r.flavor, r.workdir))
+	if name == "" {
+		name = instance.Name(*r.flavor, r.workdir)
+	}
+	instDir := instance.Dir(env.configDir, name)
 	if err := os.MkdirAll(instDir, 0o700); err != nil {
 		return err
 	}
@@ -211,7 +216,7 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 	}
 	r, err := reviewProject(dirArgs, env)
 	if err != nil {
-		if strings.HasPrefix(err.Error(), "no "+config.ProjectFile) {
+		if errors.Is(err, errNoProjectFile) {
 			err = nil // most folders have none
 		}
 		return out, err

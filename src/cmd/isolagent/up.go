@@ -210,9 +210,13 @@ func up(args []string) int {
 		return 1
 	}
 	rep, err := startSupervisor(args, os.Stderr)
+	if err == nil && rep.Failure == nil && rep.Result == nil {
+		err = errors.New("the supervisor said nothing about the start")
+	}
 	if err != nil {
+		// Still one object on stdout for --json, as for any other failure.
+		rep = upReport{Code: 1, Failure: &upFailure{Error: err.Error()}}
 		log.Print(err)
-		return 1
 	}
 	switch {
 	case rep.Failure != nil:
@@ -220,9 +224,6 @@ func up(args []string) int {
 			printJSON(rep.Failure)
 		}
 		return max(rep.Code, 1)
-	case rep.Result == nil:
-		log.Print("the supervisor said nothing about the start")
-		return 1
 	case asJSON:
 		return printJSON(rep.Result)
 	case rep.Result.AlreadyRunning:
@@ -309,15 +310,16 @@ func startSupervisor(args []string, progress io.Writer) (upReport, error) {
 // supervise is the supervisor up starts (superviseCmd): the sandbox itself,
 // reporting to up over the two pipes it was given.
 func supervise(args []string) int {
+	// os.NewFile never returns nil for these, so check they're up's pipes.
+	if !isPipe(3) || !isPipe(4) {
+		log.Printf("%s is isolagent up's own; run isolagent up", superviseCmd)
+		return 2
+	}
 	// Not for the processes this one starts: the VMM would hold up's pipes open.
 	syscall.CloseOnExec(3)
 	syscall.CloseOnExec(4)
 	out := &reportWriter{f: os.NewFile(3, "up-progress")}
 	result := os.NewFile(4, "up-report")
-	if out.f == nil || result == nil {
-		log.Printf("%s is isolagent up's own; run isolagent up", superviseCmd)
-		return 2
-	}
 	setLogOutput(out)
 	o, env, u, _, ok := upOpts(args)
 	if !ok {
@@ -335,4 +337,9 @@ func supervise(args []string) int {
 	code := sandbox(o, env)
 	u.report(upReport{Code: code, Failure: &upFailure{Error: "the start failed"}}) // only if nothing was reported
 	return code
+}
+
+func isPipe(fd int) bool {
+	var st syscall.Stat_t
+	return syscall.Fstat(fd, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFIFO
 }

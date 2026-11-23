@@ -300,10 +300,14 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				break
 			}
 			// A name made from the folder's is also another folder's of the
-			// same name, whose sandbox has another project as its workdir.
+			// same name, whose sandbox has another project as its workdir; a
+			// --name can be one already in use for another folder.
 			running, _ := instance.ReadInfo(dir) // not written yet when it has just started
-			if o.name == "" && running.Workdir != "" && running.Workdir != plan.Workdir {
-				return fail(fmt.Errorf("%s is already running, for %s: this folder has the same name, and would get that one's files. Give this sandbox its own name: --name <name>", name, running.Workdir))
+			if running.Workdir != "" && running.Workdir != plan.Workdir {
+				if o.name == "" {
+					return fail(fmt.Errorf("%s is already running, for %s: this folder has the same name, and would get that one's files. Give this sandbox its own name: --name <name>", name, running.Workdir))
+				}
+				return fail(fmt.Errorf("%s is already running, for %s, not %s: stop it first (isolagent down %s), or use another --name", name, running.Workdir, plan.Workdir, name))
 			}
 			if o.up == nil {
 				if err := openDiag(dir, false); err != nil {
@@ -327,6 +331,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			// reported, or the lock is free and this one starts.
 			st, serr := requestStatus(sock, 2*time.Second)
 			if serr == nil && !st.Stopping || errors.Is(serr, errOldSupervisor) {
+				if o.samePath || len(o.share)+len(o.readOnly)+len(o.gitDir) > 0 || o.up.idle > 0 || o.up.noProjectFile {
+					log.Print("what a sandbox shares, and its --idle-timeout and --no-project-file, are decided when it starts: ignored for this one, which is running already")
+				}
 				if len(o.publish) > 0 {
 					if _, err := requestPorts(sock, o.publish); err != nil {
 						log.Printf("ports: %v", err)

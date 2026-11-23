@@ -29,6 +29,9 @@ const (
 	// the session alive. Under a pty it's counted from the exit; with pipes,
 	// from the last output (see pumpOutput).
 	drainTimeout = 100 * time.Millisecond
+	// drainCap bounds the pipe drain as a whole: a background job writing more
+	// often than drainTimeout would otherwise keep the session open forever.
+	drainCap = 2 * time.Second
 	// hangupGrace is how long a process gets to exit after SIGHUP before SIGKILL.
 	hangupGrace = 2 * time.Second
 )
@@ -151,15 +154,24 @@ func runSession(conn io.ReadWriter) (code int, err error) {
 // process exits, so a background job holding f open can't keep the session
 // alive. With pipes the deadline is moved on before each read once the
 // process has exited: what it wrote is all sent, however long the host takes
-// to read it, and the session ends once nothing has come for drainTimeout.
+// to read it, and the session ends once nothing has come for drainTimeout,
+// or drainCap after the exit was first seen, whichever comes first.
 // (A deadline that passed while a frame waited for the host would otherwise
 // drop the rest of a large output.) A pty keeps the fixed deadline: a
 // background job printing to the terminal must not hold the session.
 func pumpOutput(conn io.Writer, f *os.File, typ proto.FrameType, exited *atomic.Bool, tty bool) {
 	buf := make([]byte, 32*1024)
+	var last time.Time
 	for {
 		if !tty && exited.Load() {
-			_ = f.SetReadDeadline(time.Now().Add(drainTimeout))
+			if last.IsZero() {
+				last = time.Now().Add(drainCap)
+			}
+			d := time.Now().Add(drainTimeout)
+			if d.After(last) {
+				d = last
+			}
+			_ = f.SetReadDeadline(d)
 		}
 		n, err := f.Read(buf)
 		if n > 0 && proto.WriteFrame(conn, typ, buf[:n]) != nil {

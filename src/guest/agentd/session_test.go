@@ -541,6 +541,15 @@ func TestSessionOutputSurvivesSlowHost(t *testing.T) {
 	}
 }
 
+// A background job that keeps writing to the pipe can't hold the session open
+// past drainCap (waitExit fails the test if it does).
+func TestSessionChattyBackgroundJobEnds(t *testing.T) {
+	s := startSession(t, proto.SessionHeader{SeparateStderr: true, Argv: []string{"/bin/sh", "-c", "(while :; do echo x; sleep 0.02; done) & exit 7"}})
+	if code, _ := s.waitExit(); code != 7 {
+		t.Errorf("exit %d, want 7", code)
+	}
+}
+
 // A process that stops reading its input still ends with its own exit code,
 // whatever the host keeps sending.
 func TestSessionInputAfterProcessClosedIt(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -73,13 +74,14 @@ func resolveRunning(args []string, flavors []flavor.Flavor, cwd, home string, en
 		return instance.Entry{}, errors.New("one directory or instance name at most")
 	}
 	// A sandbox started with --name isn't named after its folder: it's
-	// found by the folder it was started for, when that's the only one.
+	// found by the folder it was started for, when that's the only one of
+	// the flavors asked for.
 	forDir := func(dir string) (instance.Entry, bool) {
 		abs, _ := filepath.Abs(dir)
 		workdir := instance.Workdir(abs, home)
 		var found []instance.Entry
 		for _, e := range running {
-			if e.Info.Workdir == workdir {
+			if e.Info.Workdir == workdir && slices.ContainsFunc(flavors, func(f flavor.Flavor) bool { return f.Name == e.Info.Flavor }) {
 				found = append(found, e)
 			}
 		}
@@ -235,13 +237,14 @@ func cutCommand(args []string) (before, cmd []string, found bool) {
 
 // parseAround parses fs's flags from args, where they may come before or
 // after one positional argument (the target), and returns that argument, if
-// any. ok is false when there's more than one.
+// any. ok is false when there's more than one, or a flag doesn't parse.
 func parseAround(fs *flag.FlagSet, args []string) (target []string, ok bool) {
-	_ = fs.Parse(args)
+	if fs.Parse(args) != nil {
+		return nil, false
+	}
 	if rest := fs.Args(); len(rest) > 0 {
 		target = rest[:1]
-		_ = fs.Parse(rest[1:])
-		if fs.NArg() > 0 {
+		if fs.Parse(rest[1:]) != nil || fs.NArg() > 0 {
 			return nil, false
 		}
 	}
@@ -275,9 +278,20 @@ const exitOwnFailure = 125
 // isolagent exec [--name n | dir|name] [--no-tty] [--cwd path] [--env K=V]... [-- cmd [args...]]
 func execShell(args []string) int {
 	before, argv, hasCmd := cutCommand(args)
+	// Known before parsing, so that even a usage error gives a --no-tty
+	// caller exitOwnFailure rather than a code its command could have exited with.
+	failed, usage := 1, 2
+	if slices.ContainsFunc(before, func(a string) bool {
+		return strings.TrimLeft(a, "-") == "no-tty" || strings.TrimLeft(a, "-") == "no-tty=true"
+	}) {
+		failed, usage = exitOwnFailure, exitOwnFailure
+	}
 	fs, env, flavorName, ok := commandEnv("exec", before)
 	if !ok {
-		return 1
+		return failed
+	}
+	if failed == exitOwnFailure {
+		fs.Init("exec", flag.ContinueOnError) // flag errors come back to parseAround instead of exiting 2
 	}
 	name := fs.String("name", "", "the sandbox's `name`, as given to --name when it was started")
 	noTTY := fs.Bool("no-tty", false, "no terminal: the command's stdin, stdout and stderr are this process's, and its exit code too")
@@ -285,20 +299,16 @@ func execShell(args []string) int {
 	var envs envFlags
 	fs.Var(&envs, "env", "`KEY=value` for the command; repeatable. Not for names isolagent sets itself (the proxy, credentials)")
 	targetArgs, ok := parseAround(fs, before)
-	failed := 1
-	if *noTTY {
-		failed = exitOwnFailure
-	}
 	switch {
 	case !ok || *name != "" && len(targetArgs) > 0:
 		log.Print("one sandbox at most: a directory, a name, or --name")
-		return 2
+		return usage
 	case hasCmd && len(argv) == 0, *noTTY && !hasCmd:
 		log.Print("--no-tty needs a command: isolagent exec --no-tty -- cmd [args...]")
-		return 2
+		return usage
 	case *cwd != "" && !filepath.IsAbs(*cwd):
 		log.Printf("--cwd %s: want an absolute path in the sandbox", *cwd)
-		return 2
+		return usage
 	}
 	var e instance.Entry
 	var err error
@@ -368,14 +378,21 @@ func psEntries(entries []instance.Entry, status func(name string) (controlStatus
 		if p.Shares == nil {
 			p.Shares = []instance.ShareInfo{}
 		}
-		if st, err := status(e.Name); err == nil {
-			p.Sessions = &st.Sessions
-			if st.Ports != nil {
-				p.Ports = st.Ports
-			}
-		}
 		out = append(out, p)
 	}
+	// Asked all at once: each can take status's whole timeout to answer.
+	var wg sync.WaitGroup
+	for i := range out {
+		wg.Go(func() {
+			if st, err := status(out[i].Name); err == nil {
+				out[i].Sessions = &st.Sessions
+				if st.Ports != nil {
+					out[i].Ports = st.Ports
+				}
+			}
+		})
+	}
+	wg.Wait()
 	return out
 }
 
@@ -702,16 +719,10 @@ func ports(args []string) int {
 	fs.Var(&specs, "p", "publish `mac:guest` (or one port for both; or a range, 41000-41009); repeatable")
 	var remove unpublishSpecs
 	fs.Var(&remove, "rm", "stop publishing this `host port` (or range, 41000-41009); repeatable")
-	// Flags may come before or after the target.
-	_ = fs.Parse(args)
-	var targetArgs []string
-	if rest := fs.Args(); len(rest) > 0 {
-		targetArgs = rest[:1]
-		_ = fs.Parse(rest[1:])
-		if fs.NArg() > 0 {
-			log.Print("usage: isolagent ports [dir|name] [-p mac:guest]... [--rm port]...")
-			return 2
-		}
+	targetArgs, ok := parseAround(fs, args)
+	if !ok {
+		log.Print("usage: isolagent ports [dir|name] [-p mac:guest]... [--rm port]...")
+		return 2
 	}
 	_ = fs.Parse(targetArgs)
 	e, err := target(fs, env, *flavorName)

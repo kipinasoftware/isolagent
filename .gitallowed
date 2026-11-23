@@ -1,2 +1,3 @@
 # git-secrets false positives: fake values in tests
 Account: "222222222222"
+KEY=value

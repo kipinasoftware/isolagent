@@ -245,7 +245,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent ports [dir\|name] [-p host:guest]... [--rm port]...` | Publish sandbox ports on the host's `127.0.0.1`, or stop publishing them (`--rm`); with neither, list them. Both take a range, `41000-41009`. |
 | `isolagent logs [--console] [--prev] [-f] [dir\|name]` | Print a sandbox's supervisor log (sessions, errors, crash traces) or, with `--console`, its guest console (OOM kills, kernel panics). `--prev` is the run before the last start. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
-| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. `build --project [dir]` builds the project's [own flavor](#a-flavor-in-the-project) from its approved content, without asking. |
+| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. `build --project [dir]` builds the project's [own flavor](#a-flavor-in-the-project) from its approved content, without asking; `--name` for a sandbox started with one, whose approval counts. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
 | `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). In a project with [its own flavor](#a-flavor-in-the-project) and no `--flavor`: that project's image only, since its agent state is shared. Lists only what exists. |
@@ -272,7 +272,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 same name (`~/a/app`, `~/b/app`) would get the same sandbox, so a second start from the other
 folder is refused, with the folder the running one is for; give one of them a `--name`. With
 `--name`, `[dir|name]` takes that name, and a command run in the project's folder still finds its
-sandbox.
+sandbox. A `--name` already running for another folder is refused the same way.
 
 **Shares from flags** follow the rules of `read_only`: not `/`, not your whole home, not over the
 image's system folders, not overlapping another share. Unlike `read_only` in a settings file, a
@@ -690,7 +690,9 @@ sessions can be opened.
   caller may exit or be killed; the sandbox runs until `isolagent down`, `--idle-timeout`, or a
   SIGTERM to the supervisor (it then shuts the VM down as `down` does).
 - **Already running**: `up` succeeds and reports it (`already_running`), and opens nothing. An `up`
-  that arrives while another is still starting the same sandbox waits for it.
+  that arrives while another is still starting the same sandbox waits for it. Start-time flags
+  (shares, `--idle-timeout`, `--no-project-file`) don't change a running sandbox; `up` says so on
+  stderr.
 - **The image's `ENTRYPOINT` runs once**, with `true` as its command, as the last step of the start;
   if it fails, so does `up`. No session started later runs it. In the example flavors it's what
   copies your `CLAUDE.md` and settings where the agent reads them.
@@ -730,8 +732,8 @@ to talk to:
 - **stdout is the process's stdout and nothing else**, byte for byte. Its stderr arrives on stderr,
   as do isolagent's own messages (prefixed `isolagent:`).
 - **End of input** on stdin closes the process's stdin.
-- **The exit code is the process's.** `125` means isolagent failed, not the command: no such
-  sandbox, the command wasn't found, the session broke off. A process killed by a signal gives
+- **The exit code is the process's.** `125` means isolagent failed, not the command: a usage
+  error, no such sandbox, the command wasn't found, the session broke off. A process killed by a signal gives
   `128 + signal`.
 - **SIGTERM, SIGINT and SIGHUP** to `exec` end the session: the process's group gets SIGHUP, then
   SIGKILL two seconds later, and `exec` exits with `128 + signal`.
