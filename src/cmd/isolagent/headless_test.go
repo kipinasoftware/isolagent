@@ -589,6 +589,12 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 	if c, o := got[0], got[1]; c.CPUs != env.cfg.CPUs || c.MemoryMiB != env.cfg.MemoryMiB || o.CPUs != env.cfg.CPUs || o.MemoryMiB != 16384 {
 		t.Errorf("sizes: %d/%d and %d/%d, config %d/%d", c.CPUs, c.MemoryMiB, o.CPUs, o.MemoryMiB, env.cfg.CPUs, env.cfg.MemoryMiB)
 	}
+	// A settings file that can't be read has no size a start would get.
+	os.WriteFile(filepath.Join(home, "opencode-sandbox", config.FlavorFile), []byte("cpus = 0\n"), 0o644)
+	if got, _ = flavorEntries([]string{proj}, env, images); got[1].CPUs != 0 || got[1].MemoryMiB != 0 || got[1].ModelAccess != "" {
+		t.Errorf("unreadable settings: %+v", got[1])
+	}
+	os.WriteFile(filepath.Join(home, "opencode-sandbox", config.FlavorFile), []byte("memory_mib = 16384\n"), 0o644)
 	// The Dockerfile changes after the build: stale. The settings file doesn't count.
 	later := time.Now().Add(time.Hour)
 	os.WriteFile(filepath.Join(home, "claude-sandbox", config.FlavorFile), []byte("allow = []\n"), 0o644)
@@ -636,6 +642,11 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 	os.WriteFile(filepath.Join(named, "project-approved"), []byte(need.Hash+"\n"), 0o600)
 	if err := buildProject([]string{proj}, "mine", env, "k", "i", "a", image.VMConfig{}); err == nil || errors.As(err, &need) {
 		t.Errorf("build --project --name mine, approved there: %v, want the build itself to fail", err)
+	}
+	// A project's flavor that sizes the VM is refused at start, so it lists no size.
+	os.WriteFile(filepath.Join(proj, ".isolagent/claude-dev", config.FlavorFile), []byte("memory_mib = 60000\n"), 0o644)
+	if got, _ := flavorEntries([]string{proj}, env, images); got[2].CPUs != 0 || got[2].MemoryMiB != 0 {
+		t.Errorf("project flavor with a size: %+v", got[2])
 	}
 }
 

@@ -83,18 +83,14 @@ func ParseSettings(path string, raw []byte) (*Settings, error) {
 		badModel = CheckModelAccess(s.ModelAccess)
 	}
 	// A key that's set to 0 is a mistake, not "the default".
-	var badSize error
-	if md.IsDefined("cpus") || md.IsDefined("memory_mib") {
-		cpus, mem := s.CPUs, s.MemoryMiB
-		if !md.IsDefined("cpus") {
-			cpus = 1
-		}
-		if !md.IsDefined("memory_mib") {
-			mem = minMemoryMiB
-		}
-		badSize = checkVMSize(cpus, mem)
+	var badCPUs, badMem error
+	if md.IsDefined("cpus") {
+		badCPUs = checkCPUs(s.CPUs)
 	}
-	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel, badSize); err != nil {
+	if md.IsDefined("memory_mib") {
+		badMem = checkMemory(s.MemoryMiB)
+	}
+	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel, badCPUs, badMem); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil

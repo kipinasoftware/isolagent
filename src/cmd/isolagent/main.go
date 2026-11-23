@@ -321,8 +321,8 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				}
 				// Like docker exec into the running container: no entrypoint this time.
 				log.Printf("%s is already running: joining it", name)
-				if o.samePath || len(o.share)+len(o.readOnly)+len(o.gitDir) > 0 {
-					log.Print("what a sandbox shares is decided when it starts: --same-path, --share, --read-only and --git-dir are ignored")
+				if o.samePath || len(o.share)+len(o.readOnly)+len(o.gitDir) > 0 || o.cpusSet || o.memSet {
+					log.Print("what a sandbox shares, and its size, are decided when it starts: --same-path, --share, --read-only, --git-dir, --cpus and --mem are ignored")
 				}
 				if len(o.publish) > 0 {
 					if _, err := requestPorts(sock, o.publish); err != nil {
@@ -337,8 +337,8 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			// reported, or the lock is free and this one starts.
 			st, serr := requestStatus(sock, 2*time.Second)
 			if serr == nil && !st.Stopping || errors.Is(serr, errOldSupervisor) {
-				if o.samePath || len(o.share)+len(o.readOnly)+len(o.gitDir) > 0 || o.up.idle > 0 || o.up.noProjectFile {
-					log.Print("what a sandbox shares, and its --idle-timeout and --no-project-file, are decided when it starts: ignored for this one, which is running already")
+				if o.samePath || len(o.share)+len(o.readOnly)+len(o.gitDir) > 0 || o.cpusSet || o.memSet || o.up.idle > 0 || o.up.noProjectFile {
+					log.Print("what a sandbox shares, and its size, --idle-timeout and --no-project-file, are decided when it starts: ignored for this one, which is running already")
 				}
 				if len(o.publish) > 0 {
 					if _, err := requestPorts(sock, o.publish); err != nil {
@@ -362,7 +362,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		if o.up != nil && o.up.noProjectFile {
 			project = nil
 		}
-		if err := noVMSize(project); err != nil {
+		if err := noVMSize(filepath.Join(plan.Workdir, config.ProjectFile), project); err != nil {
 			return fail(err)
 		}
 		if o.projectFlavor != nil {
@@ -382,7 +382,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				log.Printf("using %s", filepath.Join(plan.Workdir, config.ProjectFile))
 			}
 		}
-		vmSize(&o, flavorSettings)
+		if err := vmSize(&o, flavorSettings); err != nil {
+			return fail(err)
+		}
 		info = instance.Info{Name: name, Flavor: plan.Flavor.Name, Workdir: plan.Workdir, PID: os.Getpid(), Started: time.Now(),
 			GuestWorkdir: plan.GuestWorkdir, StateDir: plan.StateHost(), CPUs: *o.cpus, MemoryMiB: *o.memMiB}
 		if err := instance.WriteInfo(dir, info); err != nil {

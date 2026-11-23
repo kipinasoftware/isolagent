@@ -178,7 +178,7 @@ func (c *Config) fill(home string) error {
 	if err := checkTunnelPorts(c.TunnelPorts); err != nil {
 		return err
 	}
-	if err := checkVMSize(c.CPUs, c.MemoryMiB); err != nil {
+	if err := CheckVMSize(c.CPUs, c.MemoryMiB); err != nil {
 		return err
 	}
 	if a := c.AWS; a != nil {
@@ -428,19 +428,29 @@ func ExpandPath(p, home string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
-// A VM's size is checked the same in config.toml and in a flavor's file.
+// A VM's size is checked the same in config.toml, a flavor's file and the
+// --cpus and --mem flags.
 const (
 	maxCPUs      = 64
 	minMemoryMiB = 512
 )
 
-func checkVMSize(cpus uint, memoryMiB uint64) error {
+// CheckVMSize checks a VM's vCPUs and memory, wherever they came from.
+func CheckVMSize(cpus uint, memoryMiB uint64) error {
+	return errors.Join(checkCPUs(cpus), checkMemory(memoryMiB))
+}
+
+func checkCPUs(cpus uint) error {
 	if cpus == 0 {
 		return errors.New("cpus = 0: at least 1")
 	}
 	if cpus > maxCPUs {
 		return fmt.Errorf("cpus = %d: too many", cpus)
 	}
+	return nil
+}
+
+func checkMemory(memoryMiB uint64) error {
 	if memoryMiB < minMemoryMiB {
 		return fmt.Errorf("memory_mib = %d: at least %d", memoryMiB, minMemoryMiB)
 	}

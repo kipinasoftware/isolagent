@@ -72,6 +72,13 @@ func useProjectFlavor(plan *instance.Plan, project *config.Settings, instDir, im
 	if err != nil {
 		return nil, fmt.Errorf("flavor %s: %w", src, err)
 	}
+	// Refused before it's offered for approval; a file that doesn't load is said after it.
+	if s, err := config.LoadSettings(filepath.Join(next, config.FlavorFile)); err == nil {
+		if err := noVMSize(filepath.Join(src, config.FlavorFile), s); err != nil {
+			os.RemoveAll(next)
+			return nil, err
+		}
+	}
 	use, err := a.project(project, &projectFlavorSnap{src, digest, files, next, snap}, plan.Workdir, instDir)
 	if err == nil && use {
 		if err = os.RemoveAll(snap); err == nil {

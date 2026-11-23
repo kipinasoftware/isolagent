@@ -181,9 +181,10 @@ type flavorEntry struct {
 	ImageBuilt  bool   `json:"image_built"`
 	ImageStale  bool   `json:"image_stale"`
 	ModelAccess string `json:"model_access"` // subscription, bedrock or vertex; empty when its settings can't be read
-	// The size of a VM started without --cpus and --mem: the flavor's own, else config.toml's.
-	CPUs      uint   `json:"cpus"`
-	MemoryMiB uint64 `json:"memory_mib"`
+	// The size of a VM started without --cpus and --mem: the flavor's own, else
+	// config.toml's. Left out when the flavor's settings can't be read.
+	CPUs      uint   `json:"cpus,omitempty"`
+	MemoryMiB uint64 `json:"memory_mib,omitempty"`
 }
 
 // flavorEntries lists the flavors in flavors_dir, then the own flavor of the
@@ -194,26 +195,26 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 	if err != nil {
 		return nil, err
 	}
-	access := func(settings string, project *config.Settings) string {
+	// fromSettings fills in what the flavor's settings file decides, read
+	// once. One that can't be read, or a project's flavor that sets the size,
+	// leaves the size unknown: a start would fail.
+	fromSettings := func(e *flavorEntry, settings string, project *config.Settings) {
 		s, err := config.LoadSettings(settings)
 		if err != nil {
-			return ""
+			return
 		}
-		_, choice, _, err := modelAccess(env.cfg, s, project)
-		if err != nil {
-			return ""
+		if _, choice, _, err := modelAccess(env.cfg, s, project); err == nil {
+			e.ModelAccess = choice
 		}
-		return choice
-	}
-	size := func(e *flavorEntry, settings string) {
+		if e.Project && noVMSize(settings, s) != nil {
+			return
+		}
 		e.CPUs, e.MemoryMiB = env.cfg.CPUs, env.cfg.MemoryMiB
-		if s, err := config.LoadSettings(settings); err == nil && s != nil {
-			if s.CPUs != 0 {
-				e.CPUs = s.CPUs
-			}
-			if s.MemoryMiB != 0 {
-				e.MemoryMiB = s.MemoryMiB
-			}
+		if s != nil && s.CPUs != 0 {
+			e.CPUs = s.CPUs
+		}
+		if s != nil && s.MemoryMiB != 0 {
+			e.MemoryMiB = s.MemoryMiB
 		}
 	}
 	out := []flavorEntry{}
@@ -222,8 +223,8 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 		if err != nil {
 			continue
 		}
-		e := flavorEntry{Name: f.Name, Agent: agentOf(f.Name), Dir: f.Dir, Image: filepath.Join(imagesDir, f.Name+".ext4"), ModelAccess: access(f.Settings, nil)}
-		size(&e, f.Settings)
+		e := flavorEntry{Name: f.Name, Agent: agentOf(f.Name), Dir: f.Dir, Image: filepath.Join(imagesDir, f.Name+".ext4")}
+		fromSettings(&e, f.Settings, nil)
 		if fi, err := os.Stat(e.Image); err == nil {
 			e.ImageBuilt, e.ImageStale = true, changedSince(f.Dir, fi.ModTime())
 		}
@@ -241,8 +242,8 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 		return out, nil
 	}
 	e := flavorEntry{Name: r.flavor.Name, Agent: agentOf(r.flavor.Name), Dir: r.flavor.Dir, Project: true,
-		Image: filepath.Join(imagesDir, filepath.Base(r.image)), ModelAccess: access(filepath.Join(r.snap.dir, config.FlavorFile), r.settings)}
-	size(&e, filepath.Join(r.snap.dir, config.FlavorFile))
+		Image: filepath.Join(imagesDir, filepath.Base(r.image))}
+	fromSettings(&e, filepath.Join(r.snap.dir, config.FlavorFile), r.settings)
 	if _, err := os.Stat(e.Image); err == nil {
 		built, _ := os.ReadFile(e.Image + ".flavor")
 		e.ImageBuilt, e.ImageStale = true, strings.TrimSpace(string(built)) != r.snap.digest
@@ -309,7 +310,11 @@ func flavors(args []string) int {
 		case e.ImageBuilt:
 			img = "built"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d MiB\t%s\n", e.Name, e.Agent, img, cmp.Or(e.ModelAccess, "?"), e.CPUs, e.MemoryMiB, e.Dir)
+		cpus, mem := "?", "?"
+		if e.CPUs != 0 {
+			cpus, mem = fmt.Sprint(e.CPUs), fmt.Sprintf("%d MiB", e.MemoryMiB)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Agent, img, cmp.Or(e.ModelAccess, "?"), cpus, mem, e.Dir)
 	}
 	tw.Flush()
 	return exitIf(err)

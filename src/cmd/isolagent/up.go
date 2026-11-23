@@ -32,12 +32,12 @@ type upResult struct {
 	Name           string `json:"name"`
 	Flavor         string `json:"flavor"`
 	Workdir        string `json:"workdir"`
-	GuestWorkdir   string `json:"guest_workdir"` // where the workdir is in the sandbox: /work, or the same path
-	PID            int    `json:"pid"`           // the supervisor's
-	StateDir       string `json:"state_dir"`     // the flavor's state folder on the host
-	InstanceDir    string `json:"instance_dir"`  // the sandbox's own folder on the host: its logs
-	CPUs           uint   `json:"cpus"`          // the VM's size: of the running one, when it was up already
-	MemoryMiB      uint64 `json:"memory_mib"`
+	GuestWorkdir   string `json:"guest_workdir"`  // where the workdir is in the sandbox: /work, or the same path
+	PID            int    `json:"pid"`            // the supervisor's
+	StateDir       string `json:"state_dir"`      // the flavor's state folder on the host
+	InstanceDir    string `json:"instance_dir"`   // the sandbox's own folder on the host: its logs
+	CPUs           uint   `json:"cpus,omitempty"` // the VM's size: of the running one, when it was up already; left out when an older isolagent started it
+	MemoryMiB      uint64 `json:"memory_mib,omitempty"`
 	AlreadyRunning bool   `json:"already_running"`
 }
 

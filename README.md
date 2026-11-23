@@ -685,12 +685,12 @@ sessions can be opened.
 - **Progress** is plain lines on stderr. **`--json`** prints one object on stdout: `name`, `flavor`,
   `workdir`, `guest_workdir` (`/work`, or the same path), `pid` (the supervisor's), `state_dir` (the
   flavor's state folder on the host), `instance_dir` (the sandbox's own: its logs), `cpus` and
-  `memory_mib` (the VM's size) and `already_running`.
+  `memory_mib` (the VM's size; left out for a sandbox an older isolagent started) and `already_running`.
 - **The VM's size** is `--cpus` and `--mem`, else the flavor's `cpus` and `memory_mib`, else the
   config's. Several agents with their dev servers in one sandbox need more than the default 4096
   MiB: a sandbox that runs out of memory gets slow before anything fails. The size is fixed for as
   long as the sandbox runs, so for one that's up already the object has the running VM's size,
-  whatever this `up` asked for.
+  whatever this `up` asked for, and `up` says on stderr that `--cpus` and `--mem` were ignored.
 - **The supervisor is detached**: a process of its own, in its own session, with no terminal. The
   caller may exit or be killed; the sandbox runs until `isolagent down`, `--idle-timeout`, or a
   SIGTERM to the supervisor (it then shuts the VM down as `down` does).
@@ -762,7 +762,8 @@ sandbox again.
 `ports` (`host`, `guest`) and `sessions`, the number open now (`null` for a sandbox started by an older isolagent).
 **`isolagent flavors --json [dir]`** is an array of the flavors in `flavors_dir`, then the project's
 own: `name`, `agent`, `dir`, `project`, `image`, `image_built`, `image_stale`, `model_access`, and
-`cpus` and `memory_mib`, the size a start without `--cpus` and `--mem` gets. An
+`cpus` and `memory_mib`, the size a start without `--cpus` and `--mem` gets (left out when the
+flavor's `isolagent.toml` can't be read). An
 image is stale when a file in the flavor folder other than `isolagent.toml` is newer than it; a
 project flavor's, when it was built from other content.
 
@@ -845,7 +846,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `read_only` | Mac folders shared read-only, at the same path inside: absolute, `~/…`, or relative to the project |
 | `flavor` | Project file only: the project's own flavor, a folder in the project ([A flavor in the project](#a-flavor-in-the-project)) |
 | `model_access` | `subscription`, `bedrock` or `vertex`, one configured in `config.toml` ([Per-project model access](#per-project-model-access)) |
-| `cpus`, `memory_mib` | Flavor file only: the size of this flavor's VMs, in place of the config's. `--cpus` and `--mem` win over both. In a project's file they stop the start: the agent can write that file |
+| `cpus`, `memory_mib` | Flavor file only, one of your flavors: the size of its VMs, in place of the config's. `--cpus` and `--mem` win over both, with the same limits. In a project's file, or its own flavor's, they stop the start: the agent can write those files |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 
