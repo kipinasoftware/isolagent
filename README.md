@@ -887,7 +887,7 @@ dotfile for the project (like other per-repository tool settings):
 
 ```toml
 allow        = ["example.com", ".npmjs.org", "!gist.github.com"]   # egress rules
-tunnel_ports = [5432]                                              # Mac ports the sandbox may reach, on top of the config's
+tunnel_ports = [5432]                                              # host ports the sandbox may reach, on top of the config's
 setup        = ["npm ci", "make deps"]                             # run in /work as the agent user before the agent starts
 read_only    = ["../shared-config", "~/git/data-repo"]             # Mac folders the agent can read but not change
 ```
@@ -898,7 +898,7 @@ restart. A flavor without the file, or without `allow`, can reach nothing. Its `
 `setup` apply to every project started with the flavor.
 
 **`<project>/.isolagent.toml`** adds to that project's sandbox, on top of the flavor's: more egress
-rules, more Mac ports, its own setup commands (run after the flavor's).
+rules, more host ports, its own setup commands (run after the flavor's).
 
 - Read **once, on the Mac, at start**. Edits from inside the sandbox have no effect while it runs.
 - **You approve it before it's used.** The agent can edit this file, and a cloned repository can

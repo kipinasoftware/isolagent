@@ -7,7 +7,7 @@
 //	                                   cmd on the caller's stdin, stdout and stderr
 //	isolagent ps | down [dir|name] | prune | clean [-y]   list, stop, tidy up, delete image and state
 //	isolagent allow [dir|name] <host>   let one running sandbox reach host until it stops
-//	isolagent ports [dir|name] [-p mac:guest]... [--rm port]...  publish sandbox ports on the Mac's 127.0.0.1, and list them
+//	isolagent ports [dir|name] [-p host:guest]... [--rm port]...  publish sandbox ports on the Mac's 127.0.0.1, and list them
 //	isolagent shell [-image file [dir]] an interactive shell in a fresh VM, thrown away on exit;
 //	                                   with an image, dir (default: here) is shared as /work
 //	isolagent build <flavor-dir>        build a flavor's Dockerfile into an image, without Docker

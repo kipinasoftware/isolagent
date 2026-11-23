@@ -42,7 +42,7 @@ func parsePublish(spec string) (mac, guest int, err error) {
 	mac, err1 := strconv.Atoi(m)
 	guest, err2 := strconv.Atoi(g)
 	if err1 != nil || err2 != nil || mac < 1 || mac > 65535 || guest < 1 || guest > 65535 {
-		return 0, 0, fmt.Errorf("bad port %q: want <mac port>:<guest port> or <port>", spec)
+		return 0, 0, fmt.Errorf("bad port %q: want <host port>:<guest port> or <port>", spec)
 	}
 	return mac, guest, nil
 }
@@ -122,7 +122,7 @@ func (p *publisher) publish(spec string) error {
 
 func (p *publisher) publishOne(mac, guest int) error {
 	if p.tunnel[mac] {
-		return fmt.Errorf("Mac port %d is in tunnel_ports, so other sandboxes can reach it: publish guest port %d on another Mac port, -p <port>:%d", mac, guest, guest)
+		return fmt.Errorf("host port %d is in tunnel_ports, so other sandboxes can reach it: publish guest port %d on another host port, -p <port>:%d", mac, guest, guest)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -130,7 +130,7 @@ func (p *publisher) publishOne(mac, guest int) error {
 		if old.guest == guest {
 			return nil
 		}
-		return fmt.Errorf("Mac port %d already goes to guest port %d", mac, old.guest)
+		return fmt.Errorf("host port %d already goes to guest port %d", mac, old.guest)
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(mac)))
 	if err != nil {
@@ -181,7 +181,7 @@ func (p *publisher) unpublish(spec string) error {
 	for mac := first; mac <= last; mac++ {
 		pp, ok := p.ports[mac]
 		if !ok {
-			errs = append(errs, fmt.Errorf("Mac port %d isn't published", mac))
+			errs = append(errs, fmt.Errorf("host port %d isn't published", mac))
 			continue
 		}
 		pp.ln.Close()

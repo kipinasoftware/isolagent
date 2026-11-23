@@ -716,12 +716,12 @@ func ports(args []string) int {
 		return 1
 	}
 	var specs portSpecs
-	fs.Var(&specs, "p", "publish `mac:guest` (or one port for both; or a range, 41000-41009); repeatable")
+	fs.Var(&specs, "p", "publish `host:guest` (or one port for both; or a range, 41000-41009); repeatable")
 	var remove unpublishSpecs
 	fs.Var(&remove, "rm", "stop publishing this `host port` (or range, 41000-41009); repeatable")
 	targetArgs, ok := parseAround(fs, args)
 	if !ok {
-		log.Print("usage: isolagent ports [dir|name] [-p mac:guest]... [--rm port]...")
+		log.Print("usage: isolagent ports [dir|name] [-p host:guest]... [--rm port]...")
 		return 2
 	}
 	_ = fs.Parse(targetArgs)
