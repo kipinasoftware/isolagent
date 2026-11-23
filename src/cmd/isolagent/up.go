@@ -36,6 +36,8 @@ type upResult struct {
 	PID            int    `json:"pid"`           // the supervisor's
 	StateDir       string `json:"state_dir"`     // the flavor's state folder on the host
 	InstanceDir    string `json:"instance_dir"`  // the sandbox's own folder on the host: its logs
+	CPUs           uint   `json:"cpus"`          // the VM's size: of the running one, when it was up already
+	MemoryMiB      uint64 `json:"memory_mib"`
 	AlreadyRunning bool   `json:"already_running"`
 }
 
@@ -103,7 +105,7 @@ func (u *upMode) running(info instance.Info, name, instDir string) int {
 
 func resultOf(info instance.Info, name, instDir string, running bool) *upResult {
 	return &upResult{Name: name, Flavor: info.Flavor, Workdir: info.Workdir, GuestWorkdir: info.GuestWorkdir,
-		PID: info.PID, StateDir: info.StateDir, InstanceDir: instDir, AlreadyRunning: running}
+		PID: info.PID, StateDir: info.StateDir, InstanceDir: instDir, CPUs: info.CPUs, MemoryMiB: info.MemoryMiB, AlreadyRunning: running}
 }
 
 // wait blocks until the sandbox is to stop, and says why: isolagent down or

@@ -160,7 +160,11 @@ func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image
 		return f, err
 	}
 	explicit := false
-	fs.Visit(func(fl *flag.Flag) { explicit = explicit || fl.Name == "flavor" || fl.Name == "image" })
+	fs.Visit(func(fl *flag.Flag) {
+		explicit = explicit || fl.Name == "flavor" || fl.Name == "image"
+		o.cpusSet = o.cpusSet || fl.Name == "cpus"
+		o.memSet = o.memSet || fl.Name == "mem"
+	})
 	if !explicit && projectFile {
 		pf, img, err := projectFlavor(fs.Args(), env.home, env.cfg)
 		if err != nil {
@@ -182,6 +186,8 @@ type sandboxOpts struct {
 	kernel, initrd string
 	cpus           *uint
 	memMiB         *uint64
+	cpusSet        bool // --cpus, --mem were given: they win over the flavor's settings
+	memSet         bool
 	image          string   // empty: the bare initrd, nothing shared
 	dirArgs        []string // the project dir, if given
 	cmd            []string // replaces the image's CMD (run: the agent); nil keeps it
@@ -356,6 +362,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		if o.up != nil && o.up.noProjectFile {
 			project = nil
 		}
+		if err := noVMSize(project); err != nil {
+			return fail(err)
+		}
 		if o.projectFlavor != nil {
 			if flavorSettings, err = useProjectFlavor(plan, project, dir, o.image, ask); err != nil {
 				return fail(err)
@@ -373,8 +382,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				log.Printf("using %s", filepath.Join(plan.Workdir, config.ProjectFile))
 			}
 		}
+		vmSize(&o, flavorSettings)
 		info = instance.Info{Name: name, Flavor: plan.Flavor.Name, Workdir: plan.Workdir, PID: os.Getpid(), Started: time.Now(),
-			GuestWorkdir: plan.GuestWorkdir, StateDir: plan.StateHost()}
+			GuestWorkdir: plan.GuestWorkdir, StateDir: plan.StateHost(), CPUs: *o.cpus, MemoryMiB: *o.memMiB}
 		if err := instance.WriteInfo(dir, info); err != nil {
 			return fail(err)
 		}

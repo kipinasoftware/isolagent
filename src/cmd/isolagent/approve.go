@@ -181,6 +181,9 @@ type flavorEntry struct {
 	ImageBuilt  bool   `json:"image_built"`
 	ImageStale  bool   `json:"image_stale"`
 	ModelAccess string `json:"model_access"` // subscription, bedrock or vertex; empty when its settings can't be read
+	// The size of a VM started without --cpus and --mem: the flavor's own, else config.toml's.
+	CPUs      uint   `json:"cpus"`
+	MemoryMiB uint64 `json:"memory_mib"`
 }
 
 // flavorEntries lists the flavors in flavors_dir, then the own flavor of the
@@ -202,6 +205,17 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 		}
 		return choice
 	}
+	size := func(e *flavorEntry, settings string) {
+		e.CPUs, e.MemoryMiB = env.cfg.CPUs, env.cfg.MemoryMiB
+		if s, err := config.LoadSettings(settings); err == nil && s != nil {
+			if s.CPUs != 0 {
+				e.CPUs = s.CPUs
+			}
+			if s.MemoryMiB != 0 {
+				e.MemoryMiB = s.MemoryMiB
+			}
+		}
+	}
 	out := []flavorEntry{}
 	for _, n := range names {
 		f, err := flavor.Get(n, env.cfg)
@@ -209,6 +223,7 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 			continue
 		}
 		e := flavorEntry{Name: f.Name, Agent: agentOf(f.Name), Dir: f.Dir, Image: filepath.Join(imagesDir, f.Name+".ext4"), ModelAccess: access(f.Settings, nil)}
+		size(&e, f.Settings)
 		if fi, err := os.Stat(e.Image); err == nil {
 			e.ImageBuilt, e.ImageStale = true, changedSince(f.Dir, fi.ModTime())
 		}
@@ -227,6 +242,7 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 	}
 	e := flavorEntry{Name: r.flavor.Name, Agent: agentOf(r.flavor.Name), Dir: r.flavor.Dir, Project: true,
 		Image: filepath.Join(imagesDir, filepath.Base(r.image)), ModelAccess: access(filepath.Join(r.snap.dir, config.FlavorFile), r.settings)}
+	size(&e, filepath.Join(r.snap.dir, config.FlavorFile))
 	if _, err := os.Stat(e.Image); err == nil {
 		built, _ := os.ReadFile(e.Image + ".flavor")
 		e.ImageBuilt, e.ImageStale = true, strings.TrimSpace(string(built)) != r.snap.digest
@@ -284,7 +300,7 @@ func flavors(args []string) int {
 		return max(printJSON(entries), exitIf(err))
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tAGENT\tIMAGE\tMODEL ACCESS\tDIR")
+	fmt.Fprintln(tw, "NAME\tAGENT\tIMAGE\tMODEL ACCESS\tCPUS\tMEMORY\tDIR")
 	for _, e := range entries {
 		img := "not built"
 		switch {
@@ -293,7 +309,7 @@ func flavors(args []string) int {
 		case e.ImageBuilt:
 			img = "built"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Agent, img, cmp.Or(e.ModelAccess, "?"), e.Dir)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d MiB\t%s\n", e.Name, e.Agent, img, cmp.Or(e.ModelAccess, "?"), e.CPUs, e.MemoryMiB, e.Dir)
 	}
 	tw.Flush()
 	return exitIf(err)

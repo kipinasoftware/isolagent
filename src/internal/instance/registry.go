@@ -32,6 +32,9 @@ type Info struct {
 	GuestWorkdir string      `json:"guest_workdir,omitempty"`
 	StateDir     string      `json:"state_dir,omitempty"`
 	Shares       []ShareInfo `json:"shares,omitempty"`
+	// The VM's size. Zero for an instance started by an isolagent from before these.
+	CPUs      uint   `json:"cpus,omitempty"`
+	MemoryMiB uint64 `json:"memory_mib,omitempty"`
 }
 
 // ShareInfo is one shared folder as ps reports it.

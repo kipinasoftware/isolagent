@@ -32,6 +32,10 @@ type Settings struct {
 	ReadOnly    []string `toml:"read_only"`    // host folders shared read-only, at the same path in the sandbox
 	Flavor      string   `toml:"flavor"`       // a project's own flavor: a folder in the project, like .isolagent/claude-dev
 	ModelAccess string   `toml:"model_access"` // subscription, bedrock or vertex, one configured in config.toml
+	// The VM's size, in a flavor's file only: 0 leaves config.toml's. A
+	// project's file can't set them, since the agent writes it.
+	CPUs      uint   `toml:"cpus"`
+	MemoryMiB uint64 `toml:"memory_mib"`
 	// Raw is the file as read, which is what the user approves.
 	Raw []byte `toml:"-"`
 }
@@ -78,7 +82,19 @@ func ParseSettings(path string, raw []byte) (*Settings, error) {
 	if s.ModelAccess != "" {
 		badModel = CheckModelAccess(s.ModelAccess)
 	}
-	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel); err != nil {
+	// A key that's set to 0 is a mistake, not "the default".
+	var badSize error
+	if md.IsDefined("cpus") || md.IsDefined("memory_mib") {
+		cpus, mem := s.CPUs, s.MemoryMiB
+		if !md.IsDefined("cpus") {
+			cpus = 1
+		}
+		if !md.IsDefined("memory_mib") {
+			mem = minMemoryMiB
+		}
+		badSize = checkVMSize(cpus, mem)
+	}
+	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel, badSize); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil

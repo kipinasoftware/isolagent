@@ -359,7 +359,10 @@ type psEntry struct {
 	Shares       []instance.ShareInfo `json:"shares"`
 	PID          int                  `json:"pid"`
 	Started      time.Time            `json:"started"`
-	Ports        []portPair           `json:"ports"`
+	// The VM's size; absent for a sandbox an older isolagent started.
+	CPUs      uint       `json:"cpus,omitempty"`
+	MemoryMiB uint64     `json:"memory_mib,omitempty"`
+	Ports     []portPair `json:"ports"`
 	// Sessions is null when the supervisor doesn't say: it's still starting,
 	// or it was started by an older isolagent.
 	Sessions *int `json:"sessions"`
@@ -374,7 +377,7 @@ func psEntries(entries []instance.Entry, status func(name string) (controlStatus
 			continue
 		}
 		p := psEntry{Name: e.Name, Flavor: e.Info.Flavor, Workdir: e.Info.Workdir, GuestWorkdir: e.Info.GuestWorkdir,
-			Shares: e.Info.Shares, PID: e.Info.PID, Started: e.Info.Started, Ports: []portPair{}}
+			Shares: e.Info.Shares, PID: e.Info.PID, Started: e.Info.Started, CPUs: e.Info.CPUs, MemoryMiB: e.Info.MemoryMiB, Ports: []portPair{}}
 		if p.Shares == nil {
 			p.Shares = []instance.ShareInfo{}
 		}

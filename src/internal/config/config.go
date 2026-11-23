@@ -178,11 +178,8 @@ func (c *Config) fill(home string) error {
 	if err := checkTunnelPorts(c.TunnelPorts); err != nil {
 		return err
 	}
-	if c.CPUs > 64 {
-		return fmt.Errorf("cpus = %d: too many", c.CPUs)
-	}
-	if c.MemoryMiB < 512 {
-		return fmt.Errorf("memory_mib = %d: at least 512", c.MemoryMiB)
+	if err := checkVMSize(c.CPUs, c.MemoryMiB); err != nil {
+		return err
 	}
 	if a := c.AWS; a != nil {
 		if len(a.Accounts) == 0 {
@@ -429,4 +426,23 @@ func ExpandPath(p, home string) (string, error) {
 		return "", fmt.Errorf("%q: use an absolute path or one starting with ~/", p)
 	}
 	return filepath.Clean(p), nil
+}
+
+// A VM's size is checked the same in config.toml and in a flavor's file.
+const (
+	maxCPUs      = 64
+	minMemoryMiB = 512
+)
+
+func checkVMSize(cpus uint, memoryMiB uint64) error {
+	if cpus == 0 {
+		return errors.New("cpus = 0: at least 1")
+	}
+	if cpus > maxCPUs {
+		return fmt.Errorf("cpus = %d: too many", cpus)
+	}
+	if memoryMiB < minMemoryMiB {
+		return fmt.Errorf("memory_mib = %d: at least %d", memoryMiB, minMemoryMiB)
+	}
+	return nil
 }
