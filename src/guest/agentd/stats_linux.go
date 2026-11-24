@@ -33,7 +33,7 @@ func readStats() (proto.Stats, error) {
 	if err := unix.Statfs("/", &fs); err != nil {
 		return s, fmt.Errorf("statfs /: %w", err)
 	}
-	s.DiskTotal, s.DiskFree = fs.Blocks*uint64(fs.Bsize), fs.Bavail*uint64(fs.Bsize)
+	s.DiskTotal, s.DiskFree = fs.Blocks*uint64(fs.Bsize), fs.Bavail*uint64(fs.Bsize) // #nosec G115 -- the kernel's block size is positive
 	return s, nil
 }
 
@@ -57,7 +57,7 @@ func readProcs() (proto.Procs, error) {
 	if err != nil {
 		return p, err
 	}
-	page := uint64(os.Getpagesize())
+	page := uint64(os.Getpagesize()) // #nosec G115 -- the page size is positive
 	for _, de := range des {
 		pid, err := strconv.Atoi(de.Name())
 		if err != nil || len(p.List) >= maxProcs {
