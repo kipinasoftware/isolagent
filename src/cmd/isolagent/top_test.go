@@ -378,3 +378,52 @@ func TestTopViewPanels(t *testing.T) {
 		t.Errorf("keys %q", got)
 	}
 }
+
+// A repeated (cached) answer must not put a 0% into the history, and a failed
+// call must not leave the last good numbers on screen.
+func TestSampleCachedAndFailedStats(t *testing.T) {
+	configDir := t.TempDir()
+	startedSandbox(t, configDir, "claude-sandbox-abc")
+
+	var answers []proto.Stats
+	var fail bool
+	var procsAsked int
+	ts := &topState{configDir: configDir,
+		stats: func(string) (proto.Stats, error) {
+			if fail {
+				return proto.Stats{}, errors.New("timeout")
+			}
+			return answers[0], nil
+		},
+		procs: func(string) (proto.Procs, error) {
+			procsAsked++
+			return proto.Procs{}, nil
+		},
+	}
+	now := time.Now()
+	answers = []proto.Stats{{CPUTotal: 1000, CPUIdle: 500, MemTotal: 1 << 30}}
+	rows, _ := ts.sample(now)
+	answers = []proto.Stats{{CPUTotal: 2000, CPUIdle: 1000, MemTotal: 1 << 30}}
+	rows, _ = ts.sample(now)
+	if r := rows[0]; len(r.cpu) != 1 || r.cpu[0] != 50 {
+		t.Fatalf("setup: cpu %v", r.cpu)
+	}
+
+	// The same counters again, with fresher memory: no new CPU sample.
+	answers = []proto.Stats{{CPUTotal: 2000, CPUIdle: 1000, MemTotal: 1 << 30, MemAvail: 7}}
+	rows, _ = ts.sample(now)
+	if r := rows[0]; len(r.cpu) != 1 || r.cpu[0] != 50 || r.cur.MemAvail != 7 {
+		t.Errorf("cached answer: cpu %v, cur %+v", r.cpu, r.cur)
+	}
+
+	// A failing guest: back to -, and the processes panel still refreshes.
+	fail = true
+	ts.procsFor = rows[0].name
+	rows, _ = ts.sample(now)
+	if r := rows[0]; r.cur != nil || r.prev != nil || len(r.cpu) != 0 {
+		t.Errorf("after a failed call the row kept %+v, %v", r.cur, r.cpu)
+	}
+	if procsAsked != 1 {
+		t.Errorf("procs asked %d times after a stats failure, want 1", procsAsked)
+	}
+}

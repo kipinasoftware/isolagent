@@ -320,14 +320,22 @@ func (t *topState) sample(now time.Time) ([]*topRow, error) {
 	for _, r := range rows {
 		wg.Go(func() {
 			s, err := t.stats(r.name)
-			if err != nil {
-				return // shown as -: booting, busy, or an older supervisor
-			}
-			r.prev, r.cur = r.cur, &s
-			if r.prev != nil {
-				r.cpu = append(r.cpu, cpuPercent(*r.prev, s))
-				if len(r.cpu) > sparkLen {
-					r.cpu = r.cpu[1:]
+			switch {
+			case err != nil:
+				// Booting, busy, or an older supervisor: show -, not the last
+				// good numbers as if they were current.
+				r.cur, r.prev, r.cpu = nil, nil, nil
+			case r.cur != nil && s.CPUTotal == r.cur.CPUTotal:
+				// The supervisor's cache answered again: the meters are fresh
+				// enough, but there is no interval to work a CPU % over.
+				r.cur = &s
+			default:
+				r.prev, r.cur = r.cur, &s
+				if r.prev != nil {
+					r.cpu = append(r.cpu, cpuPercent(*r.prev, s))
+					if len(r.cpu) > sparkLen {
+						r.cpu = r.cpu[1:]
+					}
 				}
 			}
 			if r.name == t.procsFor {
