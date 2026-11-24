@@ -79,15 +79,13 @@ type Response struct {
 // guest's /proc says, for isolagent top. CPU counters are cumulative jiffies;
 // a percentage needs two samples.
 type Stats struct {
-	CPUs      int     `json:"cpus"`
-	CPUTotal  uint64  `json:"cpu_total"` // all fields of /proc/stat's "cpu" line
-	CPUIdle   uint64  `json:"cpu_idle"`  // idle + iowait
-	MemTotal  uint64  `json:"mem_total"` // bytes
-	MemAvail  uint64  `json:"mem_avail"` // bytes
-	DiskTotal uint64  `json:"disk_total"`
-	DiskFree  uint64  `json:"disk_free"` // bytes available to non-root
-	Load1     float64 `json:"load1"`
-	Procs     int     `json:"procs"`
+	CPUs      int    `json:"cpus"`
+	CPUTotal  uint64 `json:"cpu_total"` // all fields of /proc/stat's "cpu" line
+	CPUIdle   uint64 `json:"cpu_idle"`  // idle + iowait
+	MemTotal  uint64 `json:"mem_total"` // bytes
+	MemAvail  uint64 `json:"mem_avail"` // bytes
+	DiskTotal uint64 `json:"disk_total"`
+	DiskFree  uint64 `json:"disk_free"` // bytes available to non-root
 }
 
 // Procs is agentd's answer to "procs": every process with its cumulative CPU

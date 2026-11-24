@@ -65,26 +65,6 @@ func parseMeminfo(data string, s *proto.Stats) error {
 	return nil
 }
 
-// parseLoadavg fills Load1 and Procs from /proc/loadavg:
-// "0.52 0.58 0.59 2/215 12345".
-func parseLoadavg(data string, s *proto.Stats) error {
-	f := strings.Fields(data)
-	if len(f) < 4 {
-		return errors.New("short /proc/loadavg")
-	}
-	l, err := strconv.ParseFloat(f[0], 64)
-	if err != nil {
-		return err
-	}
-	_, total, _ := strings.Cut(f[3], "/")
-	n, err := strconv.Atoi(total)
-	if err != nil {
-		return err
-	}
-	s.Load1, s.Procs = l, n
-	return nil
-}
-
 // maxCmd caps a process's command line in procs answers.
 const maxCmd = 256
 

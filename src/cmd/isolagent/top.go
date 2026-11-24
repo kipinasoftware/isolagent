@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/signal"
@@ -150,7 +152,7 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 		term.Restore(in, old)
 	}()
 
-	color := os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	color := useColor(os.Stdout)
 	keys := make(chan string)
 	go func() {
 		defer close(keys)
@@ -193,9 +195,8 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 			}
 			before := v
 			v.key(k, rows)
-			if v.panel == "procs" && (before.panel != "procs" || before.sel != v.sel) {
-				t.procsFor = v.sel
-				rows, err = t.sample(time.Now()) // fill the panel now, not at the next tick
+			if r := t.rows[v.sel]; r != nil && v.panel == "procs" && (before.panel != "procs" || before.sel != v.sel) {
+				t.showProcs(r) // fill the panel now, not at the next tick
 			}
 		case s := <-sigs:
 			if s != syscall.SIGWINCH {
@@ -239,6 +240,9 @@ type procView struct {
 func (r *topRow) setProcs(p proto.Procs, err error) {
 	if r.procsErr = err; err != nil {
 		return
+	}
+	if r.procTotal != 0 && p.CPUTotal == r.procTotal {
+		return // the supervisor's cached answer again, not a new sample
 	}
 	prev := r.procPrev
 	dt := float64(0)
@@ -319,6 +323,9 @@ func (t *topState) sample(now time.Time) ([]*topRow, error) {
 	var wg sync.WaitGroup
 	for _, r := range rows {
 		wg.Go(func() {
+			if r.name == t.procsFor {
+				r.setProcs(t.procs(r.name))
+			}
 			s, err := t.stats(r.name)
 			switch {
 			case err != nil:
@@ -338,10 +345,6 @@ func (t *topState) sample(now time.Time) ([]*topRow, error) {
 					}
 				}
 			}
-			if r.name == t.procsFor {
-				p, err := t.procs(r.name)
-				r.setProcs(p, err)
-			}
 		})
 		r.readEgress(instance.EgressLog(t.configDir, r.name), now)
 	}
@@ -349,12 +352,24 @@ func (t *topState) sample(now time.Time) ([]*topRow, error) {
 	return rows, nil
 }
 
+// showProcs fills the processes panel for r, just opened or switched to:
+// CPU % counts from now, not from when the panel last showed r.
+func (t *topState) showProcs(r *topRow) {
+	t.procsFor = r.name
+	r.procs, r.procPrev, r.procTotal = nil, nil, 0
+	r.setProcs(t.procs(r.name))
+}
+
 // readEgress reads the lines added to the egress log since the last read.
 // The first read goes back up to backlog bytes for the panel, but the counts
-// in the table start from when top did.
+// in the table start from when top did. A log that doesn't exist yet when
+// first looked for is new: all of it counts once it appears.
 func (r *topRow) readEgress(path string, now time.Time) {
 	f, err := os.Open(path)
 	if err != nil {
+		if !r.seen && errors.Is(err, fs.ErrNotExist) {
+			r.seen = true
+		}
 		return
 	}
 	defer f.Close()
@@ -649,11 +664,15 @@ func topTable(rows []*topRow, now time.Time, w io.Writer) {
 	}
 }
 
-// printable replaces control characters: a deny reason is unquoted from the
-// log and can carry what the guest sent.
+// printable makes text that came from the guest safe to draw and to measure
+// (command lines, deny reasons, errors). Control and format characters
+// (escapes, bidi overrides, zero-width) become '?', and so do combining marks
+// and wide characters, since cell widths count one column per rune.
+// shortcut: replaces everything from U+1100 up rather than measuring East
+// Asian width; use a width table if guests often show non-Latin text.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if r >= 0x1100 || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Mn, unicode.Me) {
 			return '?'
 		}
 		return r

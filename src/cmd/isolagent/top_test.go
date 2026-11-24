@@ -427,3 +427,106 @@ func TestSampleCachedAndFailedStats(t *testing.T) {
 		t.Errorf("procs asked %d times after a stats failure, want 1", procsAsked)
 	}
 }
+
+// A guest that never answers must not pile up blocked handlers: while one
+// call waits, others return at once.
+func TestGuestCacheDoesNotQueue(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	c := &guestCache[proto.Stats]{call: func() (proto.Response, error) {
+		close(started)
+		<-release
+		return proto.Response{Output: `{"cpus":1}`}, nil
+	}}
+	go c.get()
+	<-started
+	done := make(chan error, 1)
+	go func() { _, err := c.get(); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errGuestBusy) {
+			t.Errorf("busy guest: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a second request waited for the stuck guest call")
+	}
+	close(release)
+}
+
+func TestGuestCacheRejectsHugeAnswers(t *testing.T) {
+	c := &guestCache[proto.Procs]{call: func() (proto.Response, error) {
+		return proto.Response{Output: `{"list":[{"cmd":"` + strings.Repeat("a", maxGuestAnswer) + `"}]}`}, nil
+	}}
+	if _, err := c.get(); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Errorf("huge answer: %v", err)
+	}
+}
+
+// The supervisor's 1s cache hands back the same answer to a quick second
+// sample; that's not a 0% reading.
+func TestTopSampleSkipsCachedAnswers(t *testing.T) {
+	configDir := t.TempDir()
+	startedSandbox(t, configDir, "claude-sandbox-abc")
+	total := uint64(1000)
+	procsTotal := uint64(1000)
+	ts := &topState{configDir: configDir,
+		stats: func(string) (proto.Stats, error) { return proto.Stats{CPUTotal: total, CPUIdle: total / 2}, nil },
+		procs: func(string) (proto.Procs, error) {
+			return proto.Procs{CPUs: 1, CPUTotal: procsTotal, List: []proto.Proc{{PID: 1, Ticks: procsTotal / 4}}}, nil
+		},
+	}
+	ts.sample(time.Now())
+	total = 2000
+	ts.sample(time.Now())
+	rows, _ := ts.sample(time.Now()) // cached: same total
+	if r := rows[0]; len(r.cpu) != 1 || r.cpu[0] != 50 {
+		t.Errorf("cpu history %v, want [50]", r.cpu)
+	}
+
+	r := rows[0]
+	ts.showProcs(r)
+	procsTotal = 2000
+	ts.sample(time.Now())
+	ts.sample(time.Now()) // cached procs: same total
+	if len(r.procs) != 1 || r.procs[0].cpu != 25 {
+		t.Errorf("procs %+v, want 25%%", r.procs)
+	}
+	// Switching back later starts over, rather than averaging since the
+	// panel last showed this sandbox.
+	procsTotal = 9000
+	ts.showProcs(r)
+	if r.procs[0].cpu != -1 {
+		t.Errorf("CPU %% against an old snapshot: %v", r.procs[0].cpu)
+	}
+}
+
+// A log created after top started is new: its lines count.
+func TestTopCountsANewLog(t *testing.T) {
+	configDir := t.TempDir()
+	logPath := startedSandbox(t, configDir, "claude-sandbox-abc")
+	ts := &topState{configDir: configDir, stats: func(string) (proto.Stats, error) { return proto.Stats{}, errors.New("old") }}
+	ts.sample(time.Now()) // no log yet
+	os.MkdirAll(filepath.Dir(logPath), 0o700)
+	os.WriteFile(logPath, []byte(`2026-10-11T12:00:01.456Z DENY  CONNECT example.com:443 reason="no rule matches example.com"`+"\n"), 0o600)
+	now := time.Now()
+	rows, _ := ts.sample(now)
+	if r := rows[0]; r.deny != 1 || r.denied != now {
+		t.Errorf("first deny of a new log: %+v", r)
+	}
+}
+
+func TestPrintable(t *testing.T) {
+	for in, want := range map[string]string{
+		"npm install --save": "npm install --save",
+		"café":               "café",
+		"a\x1b[2Jb\x9bc":     "a?[2Jb?c",
+		"evil\u202ecod.exe":  "evil?cod.exe", // bidi override
+		"zero\u200bwidth":    "zero?width",
+		"e\u0301":            "e?", // combining accent
+		"漢字🙂":                "???",
+		"bad\xffutf8":        "bad?utf8",
+	} {
+		if got := printable(in); got != want {
+			t.Errorf("printable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

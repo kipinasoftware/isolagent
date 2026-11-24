@@ -48,19 +48,6 @@ func TestParseMeminfo(t *testing.T) {
 	}
 }
 
-func TestParseLoadavg(t *testing.T) {
-	var s proto.Stats
-	if err := parseLoadavg("0.52 0.58 0.59 2/215 12345\n", &s); err != nil {
-		t.Fatal(err)
-	}
-	if s.Load1 != 0.52 || s.Procs != 215 {
-		t.Errorf("got %+v", s)
-	}
-	if err := parseLoadavg("0.5 0.5\n", &s); err == nil {
-		t.Error("short line accepted")
-	}
-}
-
 func TestParseProcPidStat(t *testing.T) {
 	// A name with spaces and parentheses, as a process can set.
 	line := "1234 (my (odd) proc) S 1 1234 1234 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 1 0 100 10485760 2560 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n"

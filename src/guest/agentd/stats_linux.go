@@ -19,7 +19,6 @@ func readStats() (proto.Stats, error) {
 	}{
 		{"/proc/stat", parseProcStat},
 		{"/proc/meminfo", parseMeminfo},
-		{"/proc/loadavg", parseLoadavg},
 	} {
 		data, err := os.ReadFile(p.path)
 		if err == nil {
@@ -33,11 +32,14 @@ func readStats() (proto.Stats, error) {
 	if err := unix.Statfs("/", &fs); err != nil {
 		return s, fmt.Errorf("statfs /: %w", err)
 	}
-	s.DiskTotal, s.DiskFree = fs.Blocks*uint64(fs.Bsize), fs.Bavail*uint64(fs.Bsize) // #nosec G115 -- the kernel's block size is positive
+	// Linux counts blocks in fragment-size units, f_frsize, not f_bsize.
+	s.DiskTotal, s.DiskFree = fs.Blocks*uint64(fs.Frsize), fs.Bavail*uint64(fs.Frsize) // #nosec G115 -- the kernel's fragment size is positive
 	return s, nil
 }
 
 // maxProcs caps a procs answer.
+// shortcut: keeps the first maxProcs in /proc's order, not the busiest;
+// picking those needs state between calls, worth it only if guests run this many.
 const maxProcs = 2000
 
 // readProcs lists the guest's processes for isolagent top. Processes that
@@ -59,8 +61,11 @@ func readProcs() (proto.Procs, error) {
 	}
 	page := uint64(os.Getpagesize()) // #nosec G115 -- the page size is positive
 	for _, de := range des {
+		if len(p.List) >= maxProcs {
+			break
+		}
 		pid, err := strconv.Atoi(de.Name())
-		if err != nil || len(p.List) >= maxProcs {
+		if err != nil {
 			continue
 		}
 		dir := "/proc/" + de.Name()

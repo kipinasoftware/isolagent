@@ -202,36 +202,58 @@ func guestQueries(call func(op string, argv ...string) (proto.Response, error)) 
 	}
 }
 
-// guestCache asks the guest at most once a second, one call at a time:
-// several top windows cost one agent call, and agent calls are serialized
-// with everything else the supervisor asks the guest.
+// guestCache asks the guest at most once a second, and never queues: while
+// a call is waiting on the guest, others get the last answer at once. Agent
+// calls have no timeout, so a guest that never answers would otherwise pile
+// up a blocked handler, and its socket, for every top refresh.
 type guestCache[T any] struct {
-	call func() (proto.Response, error)
-	mu   sync.Mutex
-	at   time.Time
-	out  []byte
-	err  error
+	call   func() (proto.Response, error)
+	flight sync.Mutex // held during the guest call
+	mu     sync.Mutex // guards the answer
+	at     time.Time
+	out    []byte
+	err    error
 }
+
+// maxGuestAnswer caps what a guest may send for stats or procs. A real procs
+// answer (maxProcs processes, maxCmd-byte command lines) is under 1 MB.
+const maxGuestAnswer = 1 << 20
+
+var errGuestBusy = errors.New("the guest hasn't answered yet")
 
 // get is T as one line of JSON. Decoding into T and encoding again is the
 // check: the guest is untrusted, and only T's typed fields reach the client,
 // with no raw newlines.
 func (c *guestCache[T]) get() ([]byte, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.at.IsZero() && time.Since(c.at) < time.Second {
-		return c.out, c.err
+	fresh := !c.at.IsZero() && time.Since(c.at) < time.Second
+	out, err := c.out, c.err
+	c.mu.Unlock()
+	if fresh {
+		return out, err
 	}
+	if !c.flight.TryLock() {
+		if out == nil && err == nil {
+			err = errGuestBusy
+		}
+		return out, err
+	}
+	defer c.flight.Unlock()
 	resp, err := c.call()
 	var v T
-	var out []byte
+	out = nil
+	if err == nil && len(resp.Output) > maxGuestAnswer {
+		err = fmt.Errorf("guest answer of %d bytes is over the %d limit", len(resp.Output), maxGuestAnswer)
+	}
 	if err == nil {
 		err = json.Unmarshal([]byte(resp.Output), &v)
 	}
 	if err == nil {
 		out, err = json.Marshal(v)
 	}
+	c.mu.Lock()
 	c.out, c.err, c.at = out, err, time.Now()
+	c.mu.Unlock()
 	return out, err
 }
 
