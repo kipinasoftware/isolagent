@@ -61,7 +61,7 @@ func main() {
 	case len(os.Args) >= 2 && os.Args[1] == "egress-log":
 		os.Exit(egressLog(os.Args[2:]))
 	case len(os.Args) >= 2:
-		if cmd, ok := map[string]func([]string) int{"init": initCmd, "exec": execShell, "ps": ps, "down": down, "allow": allow, "ports": ports, "logs": logs, "prune": prune, "clean": clean}[os.Args[1]]; ok {
+		if cmd, ok := map[string]func([]string) int{"init": initCmd, "exec": execShell, "ps": ps, "down": down, "allow": allow, "ports": ports, "logs": logs, "top": top, "prune": prune, "clean": clean}[os.Args[1]]; ok {
 			os.Exit(cmd(os.Args[2:]))
 		}
 	}
@@ -373,7 +373,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				log.Printf("ports: %v", err) // the agent still works without it
 			}
 		}
-		go serveControl(ln, m.DialSession, extraEnv, func() { once.Do(func() { close(down) }) }, gw.allow, pub)
+		go serveControl(ln, m.DialSession, extraEnv, func() { once.Do(func() { close(down) }) }, gw.allow, pub, guestQueries(m.Call))
 	}
 	if err == nil {
 		finish("ready")
