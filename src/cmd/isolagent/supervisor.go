@@ -9,6 +9,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kipinasoftware/isolagent/internal/proto"
@@ -17,25 +18,25 @@ import (
 // controlRequest is the first line on an instance's control socket. For
 // "session", session frames follow, passed through to the VM.
 type controlRequest struct {
-	Op    string   `json:"op"`              // "session", "down", "allow" or "ports"
+	Op    string   `json:"op"`              // "session", "down", "allow", "ports", "stats" or "procs"
 	Host  string   `json:"host,omitempty"`  // for allow: example.com or .example.com
 	Ports []string `json:"ports,omitempty"` // for ports: -p values to publish; none just lists
 }
 
 // serveControl answers later commands for a running instance: sessions
-// joining it, down, allow and ports. dial opens a session in the VM; env is added to each
+// joining it, down, allow, ports, and stats and procs for top. dial opens a session in the VM; env is added to each
 // joining session's Open frame, the same env the first session got.
-func serveControl(ln net.Listener, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), pub *publisher) {
+func serveControl(ln net.Listener, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), pub *publisher, query func(op string) ([]byte, error)) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		go handleControl(c, dial, env, down, allow, pub)
+		go handleControl(c, dial, env, down, allow, pub, query)
 	}
 }
 
-func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), pub *publisher) {
+func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), pub *publisher, query func(op string) ([]byte, error)) {
 	defer c.Close()
 	br := bufio.NewReader(c)
 	line, err := br.ReadSlice('\n')
@@ -44,7 +45,7 @@ func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down
 		diag.Printf("control: bad request %q: %v", line, err)
 		return
 	}
-	if req.Op != "session" { // sessions log their own start
+	if req.Op != "session" && req.Op != "stats" && req.Op != "procs" { // sessions log their own start; top asks every few seconds
 		diag.Printf("control: %s %s%s", req.Op, req.Host, strings.Join(req.Ports, " "))
 	}
 	switch req.Op {
@@ -71,6 +72,13 @@ func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down
 		for _, l := range pub.list() {
 			fmt.Fprintln(c, l)
 		}
+	case "stats", "procs":
+		out, err := query(req.Op)
+		if err != nil {
+			fmt.Fprintf(c, "error %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
+			return
+		}
+		fmt.Fprintf(c, "ok %s\n", out)
 	case "session":
 		t, payload, err := proto.ReadFrame(br)
 		var h proto.SessionHeader
@@ -179,4 +187,75 @@ func requestPorts(sock string, specs []string) ([]string, error) {
 		return nil, errors.New(rest)
 	}
 	return lines[1:], nil
+}
+
+// guestQueries answers top's stats and procs from the guest (call is
+// m.Call), each through its own guestCache.
+func guestQueries(call func(op string, argv ...string) (proto.Response, error)) func(op string) ([]byte, error) {
+	stats := &guestCache[proto.Stats]{call: func() (proto.Response, error) { return call("stats") }}
+	procs := &guestCache[proto.Procs]{call: func() (proto.Response, error) { return call("procs") }}
+	return func(op string) ([]byte, error) {
+		if op == "procs" {
+			return procs.get()
+		}
+		return stats.get()
+	}
+}
+
+// guestCache asks the guest at most once a second, one call at a time:
+// several top windows cost one agent call, and agent calls are serialized
+// with everything else the supervisor asks the guest.
+type guestCache[T any] struct {
+	call func() (proto.Response, error)
+	mu   sync.Mutex
+	at   time.Time
+	out  []byte
+	err  error
+}
+
+// get is T as one line of JSON. Decoding into T and encoding again is the
+// check: the guest is untrusted, and only T's typed fields reach the client,
+// with no raw newlines.
+func (c *guestCache[T]) get() ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.at.IsZero() && time.Since(c.at) < time.Second {
+		return c.out, c.err
+	}
+	resp, err := c.call()
+	var v T
+	var out []byte
+	if err == nil {
+		err = json.Unmarshal([]byte(resp.Output), &v)
+	}
+	if err == nil {
+		out, err = json.Marshal(v)
+	}
+	c.out, c.err, c.at = out, err, time.Now()
+	return out, err
+}
+
+// requestGuest asks a running instance's supervisor for op ("stats" or
+// "procs") and decodes the answer into v. It gives up after timeout, so a
+// busy guest can't stall top.
+func requestGuest(sock, op string, timeout time.Duration, v any) error {
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(timeout))
+	req, _ := json.Marshal(controlRequest{Op: op})
+	if _, err := c.Write(append(req, '\n')); err != nil {
+		return err
+	}
+	reply, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("no reply from the supervisor: %w", err)
+	}
+	status, rest, _ := strings.Cut(strings.TrimSpace(reply), " ")
+	if status != "ok" {
+		return errors.New(rest)
+	}
+	return json.Unmarshal([]byte(rest), v)
 }
