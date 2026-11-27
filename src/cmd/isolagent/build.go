@@ -12,6 +12,7 @@ import (
 
 	"github.com/kipinasoftware/isolagent/internal/flavor"
 	"github.com/kipinasoftware/isolagent/internal/image"
+	"github.com/kipinasoftware/isolagent/internal/instance"
 )
 
 // imageBuild builds a flavor directory's Dockerfile into an ext4 image:
@@ -27,13 +28,36 @@ func imageBuild(args []string) int {
 	cpus := fs.Uint("cpus", 4, "builder vCPUs")
 	memMiB := fs.Uint64("mem", 4096, "builder memory in MiB")
 	diskGiB := fs.Int64("disk", 8, "image disk size in GiB (sparse)")
+	project := fs.Bool("project", false, "build the own flavor of the project in the directory (default: here), from its approved content, into the image its sandbox boots")
+	name := fs.String("name", "", "with --project: the sandbox's `name`, as given to --name, whose approval counts")
 	_ = fs.Parse(args)
+	vmCfg := image.VMConfig{CPUs: *cpus, MemoryMiB: *memMiB, DiskGiB: *diskGiB}
+	if *project {
+		if fs.NArg() > 1 || *out != "" {
+			fmt.Fprintln(os.Stderr, "usage: isolagent build --project [--name n] [flags] [dir]")
+			return 2
+		}
+		if *name != "" {
+			if err := instance.CheckName(*name); err != nil {
+				log.Print(err)
+				return 2
+			}
+		}
+		env, err := readHostEnv()
+		if err == nil {
+			err = buildProject(fs.Args(), *name, env, *kernel, *initrd, *agentd, vmCfg)
+		}
+		if err != nil {
+			return reportNeeded(err, false)
+		}
+		return 0
+	}
 	if fs.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: isolagent build [flags] <flavor-dir>")
 		return 2
 	}
 
-	if err := buildFlavor(root, fs.Arg(0), *out, *kernel, *initrd, *agentd, image.VMConfig{CPUs: *cpus, MemoryMiB: *memMiB, DiskGiB: *diskGiB}); err != nil {
+	if err := buildFlavor(root, fs.Arg(0), *out, *kernel, *initrd, *agentd, vmCfg); err != nil {
 		log.Print(err)
 		return 1
 	}

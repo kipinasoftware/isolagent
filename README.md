@@ -35,6 +35,7 @@ isolagent run                 # Claude Code in a fresh microVM, the project as /
 - [Amazon Bedrock](#amazon-bedrock)
 - [Host ports: tunnels and publishing](#host-ports-tunnels-and-publishing)
 - [Docker inside the sandbox](#docker-inside-the-sandbox)
+- [Headless use: driving isolagent from a program](#headless-use-driving-isolagent-from-a-program)
 - [Configuration: which file holds what](#configuration-which-file-holds-what)
 - [Settings: a flavor's `isolagent.toml`, a project's `.isolagent.toml`](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml)
 - [Flavors and images](#flavors-and-images)
@@ -232,22 +233,25 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 |---|---|
 | `isolagent init [--flavors-dir dir]` | Write `config.toml` with every key commented, and the example flavors. `--project [dir]` writes a project's `.isolagent.toml`. Never overwrites. |
 | `isolagent run [flags] [dir]` | Start the flavor's agent in a sandbox for `dir` (default: here). If one is already running for `dir`, join it instead. |
-| `isolagent exec [dir\|name]` | A second terminal (zsh) in a running sandbox. |
-| `isolagent ps` | List running sandboxes: name, project, supervisor PID, uptime. |
+| `isolagent up [flags] [dir]` | Start the same sandbox without a terminal or a first session, and return once sessions can be opened. It runs until `down`. Never asks ([Headless use](#headless-use-driving-isolagent-from-a-program)). |
+| `isolagent exec [dir\|name] [-- cmd [args...]]` | A second terminal in a running sandbox: zsh, or `cmd`. With `--no-tty`, `cmd` runs on the caller's stdin, stdout and stderr, and its exit code is `exec`'s. `--name n` picks the sandbox, `--cwd path` and `--env K=V` set where and with what it runs. |
+| `isolagent ps [--json]` | List running sandboxes: name, project, supervisor PID, uptime. `--json` adds the flavor, the shares, the published ports and the number of open sessions. |
 | `isolagent top [--flavor name] [--interval d]` | Live view of running sandboxes: guest CPU (with a short history), memory, root disk, and egress requests allowed/denied since `top` started. A sandbox with a request just denied turns red. `↑`/`↓` select a sandbox; `e` shows its destinations (with why each was denied, including from before `top` started), `p` its processes by CPU (`s` sorts by memory); `q` quits. Piped, it prints one table. |
+| `isolagent flavors [--json] [dir]` | List the flavors in `flavors_dir`, and the project's own: agent, whether the image is built or stale, model access. |
+| `isolagent approve [--hash sha256] [dir]` | Approve a project's `.isolagent.toml` (and its flavor) by content hash, without a prompt. With no `--hash`: show what there is to approve, and its hash. |
 | `isolagent down [dir\|name]` | Stop a sandbox. |
 | `isolagent allow [dir\|name] <host>` | Let one running sandbox reach `host` (or `.domain`) until it stops, without touching the shared rules. |
 | `isolagent allow --save [dir\|name] [<host>]` | Write the hosts allowed in a running sandbox into its project's `.isolagent.toml`, so the next start has them (after you approve the change). |
-| `isolagent ports [dir\|name] [-p host:guest]...` | Publish sandbox ports on the host's `127.0.0.1`; with no `-p`, list them. |
+| `isolagent ports [dir\|name] [-p host:guest]... [--rm port]...` | Publish sandbox ports on the host's `127.0.0.1`, or stop publishing them (`--rm`); with neither, list them. Both take a range, `41000-41009`. |
 | `isolagent logs [--console] [--prev] [-f] [dir\|name]` | Print a sandbox's supervisor log (sessions, errors, crash traces) or, with `--console`, its guest console (OOM kills, kernel panics). `--prev` is the run before the last start. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
-| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
+| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. `build --project [dir]` builds the project's [own flavor](#a-flavor-in-the-project) from its approved content, without asking; `--name` for a sandbox started with one, whose approval counts. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
 | `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). In a project with [its own flavor](#a-flavor-in-the-project) and no `--flavor`: that project's image only, since its agent state is shared. Lists only what exists. |
 | `isolagent --version` | The release it was built from (`git describe`: `v1.3.0`, or `v1.3.0-2-g0620447` after the tag; `-dirty` with uncommitted changes). Built with plain `go build`: `devel` and the commit. |
 
-**`run` flags**
+**`run` flags** (`up` takes the same ones, except `-c`, `-s` and `--shell`)
 
 | Flag | Meaning |
 |---|---|
@@ -255,9 +259,26 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `-c` | Continue the newest agent session. |
 | `-s <id>` | Resume the agent session with this id. |
 | `--shell` | Start zsh instead of the agent. |
-| `-p host:guest` | Publish a guest port on the host's `127.0.0.1` (repeatable; `-p 3000` means `3000:3000`). |
-| `--cpus N`, `--mem MiB` | VM size (default 4 vCPUs and 4096 MiB, or the config's values). |
+| `-p host:guest` | Publish a guest port on the host's `127.0.0.1` (repeatable; `-p 3000` means `3000:3000`, `-p 41000-41009` ten ports). |
+| `--cpus N`, `--mem MiB` | VM size. Default: the flavor's `cpus` and `memory_mib`, else the config's, else 4 vCPUs and 4096 MiB. |
 | `--image file` | Boot another image than `images/<flavor>.ext4`. |
+| `--name n` | The sandbox's name, instead of `<flavor>-<folder name>`: lowercase letters, digits and single dashes. Two folders with the same name need it to run at once. |
+| `--same-path` | Mount the project at its host path in the sandbox instead of `/work`; sessions start there. |
+| `--share dir` | Share a host folder read-write, at the same path (repeatable). A flag only: a settings file can't, since a project's is the agent's to write. |
+| `--read-only dir` | Share a host folder read-only, at the same path (repeatable): what `read_only` in a settings file does. |
+| `--git-dir repo/.git` | Share a repository's `.git` read-write, at the same path (repeatable), for worktrees of it in a shared folder. |
+
+**A sandbox's name** is `<flavor>-<folder name>` unless `--name` gives one. Two folders with the
+same name (`~/a/app`, `~/b/app`) would get the same sandbox, so a second start from the other
+folder is refused, with the folder the running one is for; give one of them a `--name`. With
+`--name`, `[dir|name]` takes that name, and a command run in the project's folder still finds its
+sandbox. A `--name` already running for another folder is refused the same way.
+
+**Shares from flags** follow the rules of `read_only`: not `/`, not your whole home, not over the
+image's system folders, not overlapping another share. Unlike `read_only` in a settings file, a
+flag that can't be honoured stops the start instead of being skipped. A folder inside a read-write
+share at the same path is already there (with `--same-path`, the project's own `.git`), and is only
+noted. They apply when a sandbox starts: a `run` that joins a running one ignores them, and says so.
 
 ## How it works
 
@@ -551,8 +572,14 @@ isolagent ports -p 3000                        # or later, on the running sandbo
 isolagent ports                                # list: 127.0.0.1:3000 -> sandbox port 3000
 ```
 
+```sh
+isolagent ports -p 41000-41009                 # a range, the same ports on both sides
+isolagent ports -p 8000-8009:3000-3009         # or onto another range of the same length
+isolagent ports --rm 3000                      # stop publishing a host port, or a range
+```
+
 Published ports listen on `127.0.0.1` only; there's no option to open them to your network. They
-close when the sandbox stops. A host port that's already in use is reported, and the sandbox still
+close when the sandbox stops, or with `--rm` (connections already open stay until they end). A host port that's already in use is reported, and the sandbox still
 starts. A host port in `tunnel_ports` is refused: every sandbox can tunnel to it, so publishing it
 would hand this sandbox's server to the others. Publish on another host port (`-p 3001:8080`).
 
@@ -637,6 +664,109 @@ gets a **rootless** daemon, started by agentd as the agent user, and sessions ge
   VM doesn't run. **Pulled images don't survive a restart:** the disk is fresh each time.
 - The daemon's log: `/run/user/<uid>/dockerd.log` inside the sandbox.
 
+## Headless use: driving isolagent from a program
+
+Everything above assumes a person in a terminal. A program (a local server that runs many agent
+processes, a CI job) uses three commands instead: `up` starts a sandbox and returns, `exec --no-tty`
+runs a command in it on plain pipes, `down` stops it.
+
+```sh
+isolagent up --name myproject --same-path --share ~/worktrees/myproject \
+    --git-dir ~/git/myproject/.git --read-only ~/git/plugin --json ~/git/myproject
+isolagent exec --name myproject --no-tty --cwd ~/git/myproject --env PORT=41000 \
+    -- claude --output-format stream-json --input-format stream-json
+isolagent down myproject
+```
+
+**`isolagent up`** does what `run` does up to the first session: the image clone, the VM, the
+shares, the egress gate, credentials, setup commands. Then it returns, with exit code 0, once
+sessions can be opened.
+
+- **Progress** is plain lines on stderr. **`--json`** prints one object on stdout: `name`, `flavor`,
+  `workdir`, `guest_workdir` (`/work`, or the same path), `pid` (the supervisor's), `state_dir` (the
+  flavor's state folder on the host), `instance_dir` (the sandbox's own: its logs), `cpus` and
+  `memory_mib` (the VM's size; left out for a sandbox an older isolagent started) and `already_running`.
+- **The VM's size** is `--cpus` and `--mem`, else the flavor's `cpus` and `memory_mib`, else the
+  config's. Several agents with their dev servers in one sandbox need more than the default 4096
+  MiB: a sandbox that runs out of memory gets slow before anything fails. The size is fixed for as
+  long as the sandbox runs, so for one that's up already the object has the running VM's size,
+  whatever this `up` asked for, and `up` says on stderr that `--cpus` and `--mem` were ignored.
+- **The supervisor is detached**: a process of its own, in its own session, with no terminal. The
+  caller may exit or be killed; the sandbox runs until `isolagent down`, `--idle-timeout`, or a
+  SIGTERM to the supervisor (it then shuts the VM down as `down` does).
+- **Already running**: `up` succeeds and reports it (`already_running`), and opens nothing. An `up`
+  that arrives while another is still starting the same sandbox waits for it. Start-time flags
+  (shares, `--idle-timeout`, `--no-project-file`) don't change a running sandbox; `up` says so on
+  stderr.
+- **The image's `ENTRYPOINT` runs once**, with `true` as its command, as the last step of the start;
+  if it fails, so does `up`. No session started later runs it. In the example flavors it's what
+  copies your `CLAUDE.md` and settings where the agent reads them.
+- **`--idle-timeout 30m`** stops the sandbox after that long with no open sessions.
+- **It never asks.** What a person would be asked is an exit code:
+
+| Exit code | Meaning | What to do |
+|---|---|---|
+| 0 | Sessions can be opened | |
+| 1 | The start failed; the reason is on stderr (and in `error` with `--json`) | |
+| 2 | Bad flags | |
+| 3 | The project's `.isolagent.toml`, or its flavor, isn't approved in this content | `isolagent approve --hash <hash> <dir>`, or `up --no-project-file` |
+| 4 | The image doesn't exist, or a project flavor's was built from other content | `isolagent build <flavor-dir>`, or `isolagent build --project <dir>` |
+
+With `--json`, a failure prints `{"error": …}` on stdout; for 3 with `approval` (`file`, `hash`,
+`diff` against the copy last approved for this sandbox, and `flavor` and `flavor_diff` when the
+project has its own flavor), for 4 with `image` (`image`, `flavor`, `stale`, `project`).
+
+**Approval without a prompt.** `isolagent approve --hash <sha256> [dir]` records the approval if
+the project file (and its flavor) still has that hash; if it changed in the meantime, nothing is
+approved, and what it is now is shown. It's a command on the host: nothing in the sandbox can reach
+it, or the folder it writes to. `isolagent approve [dir]` without `--hash` shows the content and its
+hash (`--json` for the same object `up` gives), and exits 3 while it isn't approved.
+
+An approval made with `approve` is of the *content*, not of one sandbox: several folders with their
+own sandboxes (the worktrees of one repository, each started under its own `--name`) can carry the
+same project file, and it's reviewed once. Keep that in mind for relative paths in `read_only` and
+for `setup`, which mean something else in another folder. An answer given at `run`'s prompt still
+counts for that one sandbox only. `up --no-project-file` starts without the file, like answering no;
+a project with its own flavor then gets `--flavor`'s, or `claude-sandbox`.
+
+**`isolagent exec --no-tty -- cmd [args...]`** runs a command in a running sandbox for a program
+to talk to:
+
+- **No terminal anywhere.** stdin, stdout and stderr are the caller's; the process in the sandbox
+  gets pipes.
+- **stdout is the process's stdout and nothing else**, byte for byte. Its stderr arrives on stderr,
+  as do isolagent's own messages (prefixed `isolagent:`).
+- **End of input** on stdin closes the process's stdin.
+- **The exit code is the process's.** `125` means isolagent failed, not the command: a usage
+  error, no such sandbox, the command wasn't found, the session broke off. A process killed by a signal gives
+  `128 + signal`.
+- **SIGTERM, SIGINT and SIGHUP** to `exec` end the session: the process's group gets SIGHUP, then
+  SIGKILL two seconds later, and `exec` exits with `128 + signal`.
+- **`--cwd path`** is where it runs (default: the project's folder). **`--env K=V`** (repeatable)
+  adds to its environment; names isolagent sets for every session are refused (the proxy
+  variables, CA paths, credential placeholders, `DOCKER_HOST`, the flavor's own).
+- It runs as the image's user, without the entrypoint, like every session after the first.
+- **`--name n`** names the sandbox exactly; `[dir|name]` works as for the other commands.
+
+Sessions are independent connections: any number run side by side through one supervisor, each
+with its own streams. Frames carry at most 1 MiB, so there's no limit on what a session sends in
+total.
+
+An image built before `exec --no-tty` existed has an agentd that would merge stderr into stdout.
+isolagent refuses that instead of handing a parser a mixed stream: `up` warns at start, and `exec
+--no-tty` fails with 125 and "rebuild the image". Rebuild with `isolagent build`, then start the
+sandbox again.
+
+**`isolagent ps --json`** is an array of the running sandboxes: `name`, `flavor`, `workdir`,
+`guest_workdir`, `shares` (`host`, `guest`, `read_only`), `pid`, `started`, `cpus`, `memory_mib`,
+`ports` (`host`, `guest`) and `sessions`, the number open now (`null` for a sandbox started by an older isolagent).
+**`isolagent flavors --json [dir]`** is an array of the flavors in `flavors_dir`, then the project's
+own: `name`, `agent`, `dir`, `project`, `image`, `image_built`, `image_stale`, `model_access`, and
+`cpus` and `memory_mib`, the size a start without `--cpus` and `--mem` gets (left out when the
+flavor's `isolagent.toml` can't be read). An
+image is stale when a file in the flavor folder other than `isolagent.toml` is newer than it; a
+project flavor's, when it was built from other content.
+
 ## Configuration: which file holds what
 
 isolagent reads three files. Each answers a different question, and no key appears in more than
@@ -662,8 +792,8 @@ their own `config.toml` and changes nothing in the flavors.
 | `flavors_dir` | required | Directory holding the flavor directories |
 | `host_claude_dir` | `~/.claude` | Where `CLAUDE.md`, `settings.json` and `settings.local.json` are mirrored from |
 | `p10k_file` | `~/.p10k.zsh` | Prompt theme mirrored into the agent's home |
-| `cpus` | `4` | vCPUs per VM (at most 64) |
-| `memory_mib` | `4096` | Memory per VM |
+| `cpus` | `4` | vCPUs per VM (at most 64). A flavor can set its own |
+| `memory_mib` | `4096` | Memory per VM (at least 512). A flavor can set its own |
 | `tunnel_ports` | `[55432, 63799, 44443, 8080]` | Host localhost ports reachable inside as `proxy:<port>`; not 3128, 3129 or 8181, which isolagent uses |
 | `model_access` | the provider configured, else `subscription` | How sandboxes reach their model by default: `subscription` (the agent's own login), `bedrock` or `vertex`. Required when both `[bedrock]` and `[vertex]` are set. A flavor or project can pick another ([Per-project model access](#per-project-model-access)) |
 
@@ -716,6 +846,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `read_only` | Mac folders shared read-only, at the same path inside: absolute, `~/…`, or relative to the project |
 | `flavor` | Project file only: the project's own flavor, a folder in the project ([A flavor in the project](#a-flavor-in-the-project)) |
 | `model_access` | `subscription`, `bedrock` or `vertex`, one configured in `config.toml` ([Per-project model access](#per-project-model-access)) |
+| `cpus`, `memory_mib` | Flavor file only, one of your flavors: the size of its VMs, in place of the config's. `--cpus` and `--mem` win over both, with the same limits. In a project's file, or its own flavor's, they stop the start: the agent can write those files |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 
@@ -724,8 +855,8 @@ Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-pr
 The keychain item names (`linear-api-key`, `cursor-api-key`, `anthropic-api-key`, `bedrock-api-key`, and an `[inject]` variable's in lower case with dashes),
 the secrets `[secrets]` can name, the 30-second limit for a `[secrets]` command,
 the hosts the built-in credentials are injected into (`.github.com`, `mcp.linear.app`, `api.linear.app`,
-`api2.cursor.sh`, the two Bedrock hosts of the region; `[inject]` adds your own), the proxy and credential ports (3128, 3129, 8181), instance names, and the
-paths under `~/Library/Application Support/isolagent`.
+`api2.cursor.sh`, the two Bedrock hosts of the region; `[inject]` adds your own), the proxy and credential ports (3128, 3129, 8181), instance names
+(unless `--name` gives one), and the paths under `~/Library/Application Support/isolagent`.
 
 ### `config.toml` example
 
@@ -764,7 +895,7 @@ dotfile for the project (like other per-repository tool settings):
 
 ```toml
 allow        = ["example.com", ".npmjs.org", "!gist.github.com"]   # egress rules
-tunnel_ports = [5432]                                              # Mac ports the sandbox may reach, on top of the config's
+tunnel_ports = [5432]                                              # host ports the sandbox may reach, on top of the config's
 setup        = ["npm ci", "make deps"]                             # run in /work as the agent user before the agent starts
 read_only    = ["../shared-config", "~/git/data-repo"]             # Mac folders the agent can read but not change
 ```
@@ -775,13 +906,14 @@ restart. A flavor without the file, or without `allow`, can reach nothing. Its `
 `setup` apply to every project started with the flavor.
 
 **`<project>/.isolagent.toml`** adds to that project's sandbox, on top of the flavor's: more egress
-rules, more Mac ports, its own setup commands (run after the flavor's).
+rules, more host ports, its own setup commands (run after the flavor's).
 
 - Read **once, on the Mac, at start**. Edits from inside the sandbox have no effect while it runs.
 - **You approve it before it's used.** The agent can edit this file, and a cloned repository can
   bring one. When the file is new or has changed since your last approval, `run` shows it and asks
   `Use it? [y/N]`. Your approval is stored as a hash outside the VM's reach. A no starts the sandbox
-  without it.
+  without it. `up` never asks: see [Headless use](#headless-use-driving-isolagent-from-a-program)
+  for `isolagent approve`.
 - Setup commands run in order; the first failure is reported and the agent still starts.
 
 **`read_only`** gives the agent context from outside its project: a related project, a data
@@ -914,6 +1046,7 @@ from `~/.config/isolagent/` on both.
 | `<data>/state/<flavor>/instances/<name>/opencode.db` | opencode flavors: each sandbox's own database (sessions, and logins made with `/connect`). SQLite can't be written by two VMs at once, so it isn't shared; a first start copies the flavor's older `opencode.db`, if there is one |
 | `<data>/state/<flavor>/plugins/<name>/` | opencode flavors, with the example's entrypoint: a plugin checkout (`package.json` at its root) that opencode loads from there, its npm dependencies installed on first use. For a private plugin the image build can't fetch; `git pull` updates it, no rebuild. The agent user can write here, like the rest of its state |
 | `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved`, `flavor/` (the approved copy of a project flavor), and for debugging a crash: `supervisor.log` (every isolagent process on it: sessions starting and ending, control requests, signals, the VM's state, the Mac sleeping, the guest not answering, errors, Go panic traces) and `console.log` (the guest's serial console: agentd's sessions and clock resets, kernel messages such as OOM kills). Both are timestamped in UTC so they line up. Each start keeps the previous run's two as `*.prev.log` |
+| `<data>/approved/<hash>` | Approvals made with `isolagent approve`: one file per approved content, named by its hash |
 | `<data>/ca/` | The credential CA (`ca-key.pem` is 0600) |
 | `/tmp/isolagent-<uid>/` | Control sockets of running sandboxes (short paths: macOS limits socket paths to 104 bytes) |
 | `<repo>/images/<flavor>-<hash>.ext4`, `.flavor` | A project flavor's image, and the digest of the flavor content it was built from |
@@ -921,7 +1054,8 @@ from `~/.config/isolagent/` on both.
 | `$TMPDIR/isolagent-<pid>.log` | `isolagent shell`'s guest console log, kept only when something failed |
 | `$TMPDIR/isolagent-vm-<pid>-*/` | Linux only: a running VM's vsock and `virtiofsd` sockets, removed when it stops (a supervisor killed with SIGKILL leaves one behind; `isolagent prune` removes it once that process is gone) |
 
-Instance names are `<flavor>-<project folder name>`, e.g. `claude-sandbox-my-project`.
+Instance names are `<flavor>-<project folder name>`, e.g. `claude-sandbox-my-project`, or what
+`--name` gave.
 
 ## Development
 
@@ -1004,7 +1138,11 @@ Linux hasn't been measured yet: `vmbench` is built for macOS only.
 - Decrypted credential connections speak HTTP/1.1 only, and a token rotated during a run is picked
   up at the next start.
 - No container resource limits, and pulled container images are re-pulled after each restart.
-- Published ports can't be removed one at a time; they last until the sandbox stops.
+- `--same-path` is a flag only; there's no `config.toml` key for it yet.
+- A project flavor's image is named after the project's path, so each worktree of a repository
+  builds its own, even from the same flavor content.
+- `isolagent down` returns once the supervisor has the request, not when the VM is gone. An `up`
+  for the same name right after it waits for the old one to finish.
 - Image assets are pinned by version but not yet by checksum.
 - Editors over SSH isolate only tool execution, not the editor's model traffic: see
   [Editors over SSH](#editors-over-ssh-cursor-vs-code).

@@ -26,6 +26,22 @@ type Info struct {
 	Workdir string    `json:"workdir"`
 	PID     int       `json:"pid"`
 	Started time.Time `json:"started"`
+	// GuestWorkdir is where Workdir is mounted in the guest: /work, or the
+	// same path as on the host. StateDir is the flavor's state folder on the
+	// host. Empty for an instance started by an isolagent from before these.
+	GuestWorkdir string      `json:"guest_workdir,omitempty"`
+	StateDir     string      `json:"state_dir,omitempty"`
+	Shares       []ShareInfo `json:"shares,omitempty"`
+	// The VM's size. Zero for an instance started by an isolagent from before these.
+	CPUs      uint   `json:"cpus,omitempty"`
+	MemoryMiB uint64 `json:"memory_mib,omitempty"`
+}
+
+// ShareInfo is one shared folder as ps reports it.
+type ShareInfo struct {
+	Host     string `json:"host"`
+	Guest    string `json:"guest"`
+	ReadOnly bool   `json:"read_only"`
 }
 
 // Lock is an instance's lock, held by its supervisor for as long as it runs.

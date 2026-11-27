@@ -57,7 +57,7 @@ func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.M
 	if _, err := os.Stat(rules); errors.Is(err, fs.ErrNotExist) {
 		log.Printf("flavor %s has no %s: all outbound traffic is denied until it has allow rules", p.Flavor.Name, config.FlavorFile)
 	}
-	logPath := instance.EgressLog(configDir, instance.Name(p.Flavor, p.Workdir))
+	logPath := instance.EgressLog(configDir, p.Name)
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return nil, err
 	}

@@ -17,6 +17,7 @@ import (
 type progress struct {
 	out   io.Writer
 	tty   bool
+	lines bool   // without a tty: print each step as a line of its own (isolagent up)
 	what  string // what's starting, e.g. the instance name
 	start time.Time
 
@@ -64,6 +65,8 @@ func (p *progress) Step(msg string) {
 	p.step = msg
 	if p.tty {
 		p.draw(spinnerFrames[0])
+	} else if p.lines {
+		fmt.Fprintf(p.out, "%s: %s\n", p.what, msg)
 	}
 }
 

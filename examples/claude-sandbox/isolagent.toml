@@ -24,3 +24,5 @@ allow = [
 
 # tunnel_ports = [5432]      # host localhost ports, on top of config.toml's, reachable as proxy:<port>
 # setup = ["npm ci"]         # run in /work as the agent user before the agent starts, in order
+# cpus = 8                  # this flavor's VM size, in place of config.toml's; --cpus and --mem win
+# memory_mib = 16384
