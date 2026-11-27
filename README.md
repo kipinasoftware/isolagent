@@ -126,7 +126,8 @@ each fix, were checked on Ubuntu 24.04.5.
 
 **Linux, from a release.** Each tagged release has an x86_64 tarball with the binary, the guest
 kernel and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from
-step 1 are still needed (`scripts/install-virtiofsd.sh` in the tarball installs virtiofsd).
+step 1 are still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's
+static binary into `~/.local/bin`, which must be on your `PATH`, and virtiofsd with your package manager).
 
 ```sh
 mkdir -p ~/git ~/.local/bin
