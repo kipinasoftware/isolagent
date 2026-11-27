@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -41,7 +43,18 @@ type Options struct {
 	// only through the proxy. They are not saved in the image.
 	ProxyEnv []string
 
+	// Kits run after the Dockerfile, in order, each as root with COPY reading
+	// its own folder; the Dockerfile's user, workdir and ARGs come back after
+	// each, its ENV stays.
+	Kits []Kit
+
 	pull func(ctx context.Context, ref string) (*Base, io.ReadCloser, error) // tests replace Pull
+}
+
+// Kit is a kit to build in: Dir holds its Dockerfile fragment (optional) and
+// the files its COPY reads; SHA256 is recorded in image.json.
+type Kit struct {
+	Name, Dir, SHA256 string
 }
 
 // The builder VM's own steps, before and after the Dockerfile. The network
@@ -91,8 +104,17 @@ func Build(ctx context.Context, guest Guest, opts Options) error {
 	if pull == nil {
 		pull = Pull
 	}
+	// Kits are parsed before the VM does anything, so a bad one fails fast.
+	kitIns := make([][]Instruction, len(opts.Kits))
+	total := len(ins)
+	for i, k := range opts.Kits {
+		if kitIns[i], err = readFragment(filepath.Join(k.Dir, "Dockerfile")); err != nil {
+			return fmt.Errorf("kit %s: %w", k.Name, err)
+		}
+		total += len(kitIns[i])
+	}
 	b := &builder{guest: guest, log: opts.Log, context: buildDir, proxyEnv: opts.ProxyEnv}
-	step := func(n int, what string) { fmt.Fprintf(b.log, "==> Step %d/%d: %s\n", n, len(ins), what) }
+	step := func(n int, what string) { fmt.Fprintf(b.log, "==> Step %d/%d: %s\n", n, total, what) }
 
 	fmt.Fprintln(b.log, "==> Preparing the disk and network")
 	setup := setupScript
@@ -133,6 +155,15 @@ func Build(ctx context.Context, guest Guest, opts Options) error {
 			return err
 		}
 	}
+	n := len(ins)
+	var kits []proto.KitRef
+	for i, k := range opts.Kits {
+		err := b.applyKit(k.Dir, kitIns[i], func(in Instruction) { n++; step(n, "["+k.Name+"] "+summary(in)) })
+		if err != nil {
+			return fmt.Errorf("kit %s: %w", k.Name, err)
+		}
+		kits = append(kits, proto.KitRef{Name: k.Name, SHA256: k.SHA256})
+	}
 
 	fmt.Fprintln(b.log, "==> Finishing the image")
 	if u, _, _ := strings.Cut(b.user, ":"); u != "" && u != "root" && u != "0" && opts.HostUID != 0 {
@@ -145,6 +176,7 @@ func Build(ctx context.Context, guest Guest, opts Options) error {
 		Base:             ref + "@" + base.Digest,
 		DockerfileSHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
 		Built:            time.Now().UTC().Format(time.RFC3339),
+		Kits:             kits,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -178,6 +210,43 @@ func readDockerfile(path string) ([]byte, []Instruction, error) {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return data, ins, nil
+}
+
+// readFragment parses a kit's Dockerfile; a kit without one has no steps.
+func readFragment(path string) ([]Instruction, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ins, err := ParseFragment(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return ins, nil
+}
+
+// applyKit runs a kit's instructions as root, with COPY reading dir. The
+// user, workdir, build directory and ARGs are put back afterwards, so the
+// next kit and the finished image see the Dockerfile's; ENV is kept.
+func (b *builder) applyKit(dir string, ins []Instruction, step func(Instruction)) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	user, workdir, buildDir, args := b.user, b.workdir, b.context, b.args
+	defer func() { b.user, b.workdir, b.context, b.args = user, workdir, buildDir, args }()
+	b.user, b.context, b.args = "root", root, map[string]string{}
+	for _, in := range ins {
+		step(in)
+		if err := b.apply(in); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // summary is one line describing an instruction for the build log.

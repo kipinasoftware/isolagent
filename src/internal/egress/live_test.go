@@ -60,7 +60,7 @@ func TestLivePolicyReload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), config.FlavorFile)
 	writeRules(t, path, 1, `"claude.ai"`)
 	var notes []string
-	lp, err := NewLivePolicy(path, config.AllowRules, func(s string) { notes = append(notes, s) })
+	lp, err := NewLivePolicy(path, nil, config.AllowRules, func(s string) { notes = append(notes, s) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,17 +97,17 @@ func TestLivePolicyReload(t *testing.T) {
 
 func TestLivePolicyStart(t *testing.T) {
 	dir := t.TempDir()
-	lp, err := NewLivePolicy(filepath.Join(dir, "missing.toml"), config.AllowRules, nil)
+	lp, err := NewLivePolicy(filepath.Join(dir, "missing.toml"), nil, config.AllowRules, nil)
 	if err != nil || lp.Check("claude.ai", 443, true).Allow {
 		t.Errorf("missing file at start: %v, want deny all", err)
 	}
 	broken := filepath.Join(dir, "broken.toml")
 	writeRules(t, broken, 1, `"*.github.com"`)
-	if _, err := NewLivePolicy(broken, config.AllowRules, nil); err == nil {
+	if _, err := NewLivePolicy(broken, nil, config.AllowRules, nil); err == nil {
 		t.Error("a bad rule at start was accepted")
 	}
 	writeRules(t, broken, 2, `claude.ai`) // not TOML
-	if _, err := NewLivePolicy(broken, config.AllowRules, nil); err == nil {
+	if _, err := NewLivePolicy(broken, nil, config.AllowRules, nil); err == nil {
 		t.Error("a broken file at start was accepted")
 	}
 }
@@ -115,7 +115,7 @@ func TestLivePolicyStart(t *testing.T) {
 func TestLivePolicyAllow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), config.FlavorFile)
 	writeRules(t, path, 1, `"claude.ai"`, `"!evil.example.com"`)
-	lp, _ := NewLivePolicy(path, config.AllowRules, nil)
+	lp, _ := NewLivePolicy(path, nil, config.AllowRules, nil)
 	if lp.Check("example.com", 443, true).Allow {
 		t.Fatal("allowed before isolagent allow")
 	}
@@ -143,5 +143,34 @@ func TestProxyNote(t *testing.T) {
 	e := log.entries(t)
 	if len(e) != 1 || e[0].Verdict != "POLICY" || e[0].Dest != "example.com" || !strings.Contains(e[0].Reason, "isolagent allow") {
 		t.Errorf("log %+v", e)
+	}
+}
+
+// A flavor's kits' rules hold for the gate's life: with the flavor file
+// missing or edited, and a deny in either one wins.
+func TestLivePolicyKitRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), config.FlavorFile)
+	kits := []string{".npmjs.org", "!registry.npmjs.org", "nodejs.org"}
+	lp, err := NewLivePolicy(path, kits, config.AllowRules, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := func(host string) bool { return lp.Check(host, 443, true).Allow }
+	if !allowed("www.npmjs.org") || allowed("registry.npmjs.org") || allowed("claude.ai") {
+		t.Error("with no flavor file: only the kits' rules should apply")
+	}
+	writeRules(t, path, 1, `"claude.ai"`, `"!nodejs.org"`, `"registry.npmjs.org"`)
+	if !allowed("claude.ai") || !allowed("www.npmjs.org") {
+		t.Error("the flavor's and the kits' allows should both apply")
+	}
+	if allowed("nodejs.org") || allowed("registry.npmjs.org") {
+		t.Error("a deny in the flavor or a kit should beat an allow in the other")
+	}
+	os.Remove(path)
+	if !allowed("www.npmjs.org") || allowed("claude.ai") {
+		t.Error("after the flavor file is deleted: only the kits' rules should apply")
+	}
+	if _, err := NewLivePolicy(path, []string{"https://bad"}, config.AllowRules, nil); err == nil {
+		t.Error("a broken kit rule should fail the start")
 	}
 }

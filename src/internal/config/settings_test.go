@@ -94,3 +94,42 @@ func TestSettingsModelAccess(t *testing.T) {
 		t.Errorf("unknown value: %v", err)
 	}
 }
+
+func TestSettingsKitsAndEnv(t *testing.T) {
+	for body, wantErr := range map[string]string{
+		`kits = ["node", "gh-cli"]`: "",
+		`env = ["NODE_OPTIONS=--max-old-space-size=4096", "npm_config_fund=false"]`: "",
+		`kits = ["Node"]`:         `"Node": use lowercase`,
+		`kits = ["node", "node"]`: "listed twice",
+		`kits = ["../x"]`:         "use lowercase",
+		`env = ["NO_EQUALS"]`:     "use NAME=value",
+		`env = ["1BAD=x"]`:        "use NAME=value",
+	} {
+		_, err := ParseSettings("f.toml", []byte(body))
+		if (err == nil) != (wantErr == "") || err != nil && !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("%s: err = %v, want %q", body, err, wantErr)
+		}
+	}
+}
+
+func TestLoadKit(t *testing.T) {
+	dir := t.TempDir()
+	if s, err := LoadKit(dir); err != nil || s == nil || len(s.Allow) > 0 {
+		t.Errorf("a kit without a file: %+v, %v", s, err)
+	}
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(dir, FlavorFile), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("allow = [\"nodejs.org\"]\ntunnel_ports = [9229]\nsetup = [\"npm -v\"]\nenv = [\"A=1\"]\n")
+	if s, err := LoadKit(dir); err != nil || !slices.Equal(s.Allow, []string{"nodejs.org"}) || !slices.Equal(s.Env, []string{"A=1"}) {
+		t.Errorf("kit file: %+v, %v", s, err)
+	}
+	for _, body := range []string{`kits = ["gh"]`, `flavor = "x"`, `model_access = "bedrock"`, `read_only = ["~/x"]`, `cpus = 2`, `memory_mib = 1024`} {
+		write(body)
+		if _, err := LoadKit(dir); err == nil || !strings.Contains(err.Error(), "a kit's file has only") {
+			t.Errorf("%s in a kit's file: err = %v", body, err)
+		}
+	}
+}
