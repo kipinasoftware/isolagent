@@ -62,7 +62,7 @@ func controlServer(t *testing.T, dialErr error) (sock string, opened chan proto.
 		}
 		return strings.ToLower(h), nil
 	}
-	go serveControl(ln, dial, []string{"HTTPS_PROXY=http://127.0.0.1:3128", "GIT_AUTHOR_NAME=Erkka"}, func() { downs.Add(1) }, allow, newPublisher(fakeGuest, nil), fakeQuery)
+	go serveControl(ln, dial, []string{"HTTPS_PROXY=http://127.0.0.1:3128", "GIT_AUTHOR_NAME=Erkka"}, func() { downs.Add(1) }, allow, func() []string { return []string{"example.com", ".npmjs.org"} }, newPublisher(fakeGuest, nil), fakeQuery)
 	return sock, opened, downs
 }
 
@@ -146,15 +146,34 @@ func TestControlAllow(t *testing.T) {
 	}
 }
 
-func TestAllowArgs(t *testing.T) {
-	if tgt, host, err := allowArgs([]string{"example.com"}); err != nil || len(tgt) != 0 || host != "example.com" {
+func TestControlAllowed(t *testing.T) {
+	sock, _, _ := controlServer(t, nil)
+	if got, err := requestAllowed(sock); err != nil || !slices.Equal(got, []string{"example.com", ".npmjs.org"}) {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestAllowArgsSave(t *testing.T) {
+	if tgt, host, err := allowArgs(nil, true); err != nil || len(tgt) != 0 || host != "" {
+		t.Errorf("no args: %q %q %v", tgt, host, err)
+	}
+	if tgt, host, err := allowArgs([]string{"repo"}, true); err != nil || tgt[0] != "repo" || host != "" {
 		t.Errorf("one arg: %q %q %v", tgt, host, err)
 	}
-	if tgt, host, err := allowArgs([]string{"claude-sandbox-repo", ".example.com"}); err != nil || tgt[0] != "claude-sandbox-repo" || host != ".example.com" {
+	if tgt, host, err := allowArgs([]string{"repo", "a.com"}, true); err != nil || tgt[0] != "repo" || host != "a.com" {
+		t.Errorf("two args: %q %q %v", tgt, host, err)
+	}
+}
+
+func TestAllowArgs(t *testing.T) {
+	if tgt, host, err := allowArgs([]string{"example.com"}, false); err != nil || len(tgt) != 0 || host != "example.com" {
+		t.Errorf("one arg: %q %q %v", tgt, host, err)
+	}
+	if tgt, host, err := allowArgs([]string{"claude-sandbox-repo", ".example.com"}, false); err != nil || tgt[0] != "claude-sandbox-repo" || host != ".example.com" {
 		t.Errorf("two args: %q %q %v", tgt, host, err)
 	}
 	for _, bad := range [][]string{nil, {"a", "b", "c"}} {
-		if _, _, err := allowArgs(bad); err == nil {
+		if _, _, err := allowArgs(bad, false); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}

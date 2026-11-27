@@ -45,7 +45,7 @@ func LoadSettings(path string) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseSettings(path, raw)
+	return ParseSettings(path, raw)
 }
 
 // AllowRules reads only the allow list of the settings file at path, for the
@@ -56,14 +56,15 @@ func AllowRules(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := parseSettings(path, raw)
+	s, err := ParseSettings(path, raw)
 	if err != nil {
 		return nil, err
 	}
 	return s.Allow, nil
 }
 
-func parseSettings(path string, raw []byte) (*Settings, error) {
+// ParseSettings parses raw, the content of the settings file at path (for messages).
+func ParseSettings(path string, raw []byte) (*Settings, error) {
 	s := &Settings{Raw: raw}
 	md, err := toml.Decode(string(raw), s)
 	if err != nil {
