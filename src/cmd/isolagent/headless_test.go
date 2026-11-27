@@ -420,7 +420,7 @@ func TestResolveRunningNamed(t *testing.T) {
 func TestPsEntries(t *testing.T) {
 	started := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	entries := []instance.Entry{
-		{Name: "steffe-repo", Running: true, Info: instance.Info{Flavor: "claude-sandbox", Workdir: "/Users/me/repo", GuestWorkdir: "/Users/me/repo", PID: 7, Started: started,
+		{Name: "steffe-repo", Running: true, Info: instance.Info{Flavor: "claude-sandbox", Workdir: "/Users/me/repo", GuestWorkdir: "/Users/me/repo", PID: 7, Started: started, CPUs: 8, MemoryMiB: 16384,
 			Shares: []instance.ShareInfo{{Host: "/Users/me/repo", Guest: "/Users/me/repo"}}}},
 		{Name: "claude-sandbox-old", Running: true, Info: instance.Info{Flavor: "claude-sandbox", Workdir: "/Users/me/old", PID: 8}},
 		{Name: "claude-sandbox-stopped"},
@@ -435,7 +435,7 @@ func TestPsEntries(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	b, _ := json.Marshal(got)
-	for _, want := range []string{`"name":"steffe-repo"`, `"flavor":"claude-sandbox"`, `"workdir":"/Users/me/repo"`, `"pid":7`, `"started":"2026-11-20T09:00:00Z"`,
+	for _, want := range []string{`"name":"steffe-repo"`, `"flavor":"claude-sandbox"`, `"workdir":"/Users/me/repo"`, `"pid":7`, `"cpus":8`, `"memory_mib":16384`, `"started":"2026-11-20T09:00:00Z"`,
 		`"shares":[{"host":"/Users/me/repo","guest":"/Users/me/repo","read_only":false}]`, `"ports":[{"host":41000,"guest":3000}]`, `"sessions":3`,
 		`"name":"claude-sandbox-old","flavor":"claude-sandbox","workdir":"/Users/me/old","shares":[],"pid":8`, `"ports":[],"sessions":null`} {
 		if !strings.Contains(string(b), want) {
@@ -583,6 +583,18 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 	if o := got[1]; o.Name != "opencode-sandbox" || o.Agent != "opencode" || o.ImageBuilt || o.ImageStale {
 		t.Errorf("opencode-sandbox: %+v", o)
 	}
+	// The size a start gets: config.toml's, or the flavor's own where it says.
+	os.WriteFile(filepath.Join(home, "opencode-sandbox", config.FlavorFile), []byte("memory_mib = 16384\n"), 0o644)
+	got, _ = flavorEntries([]string{proj}, env, images)
+	if c, o := got[0], got[1]; c.CPUs != env.cfg.CPUs || c.MemoryMiB != env.cfg.MemoryMiB || o.CPUs != env.cfg.CPUs || o.MemoryMiB != 16384 {
+		t.Errorf("sizes: %d/%d and %d/%d, config %d/%d", c.CPUs, c.MemoryMiB, o.CPUs, o.MemoryMiB, env.cfg.CPUs, env.cfg.MemoryMiB)
+	}
+	// A settings file that can't be read has no size a start would get.
+	os.WriteFile(filepath.Join(home, "opencode-sandbox", config.FlavorFile), []byte("cpus = 0\n"), 0o644)
+	if got, _ = flavorEntries([]string{proj}, env, images); got[1].CPUs != 0 || got[1].MemoryMiB != 0 || got[1].ModelAccess != "" {
+		t.Errorf("unreadable settings: %+v", got[1])
+	}
+	os.WriteFile(filepath.Join(home, "opencode-sandbox", config.FlavorFile), []byte("memory_mib = 16384\n"), 0o644)
 	// The Dockerfile changes after the build: stale. The settings file doesn't count.
 	later := time.Now().Add(time.Hour)
 	os.WriteFile(filepath.Join(home, "claude-sandbox", config.FlavorFile), []byte("allow = []\n"), 0o644)
@@ -630,6 +642,11 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 	os.WriteFile(filepath.Join(named, "project-approved"), []byte(need.Hash+"\n"), 0o600)
 	if err := buildProject([]string{proj}, "mine", env, "k", "i", "a", image.VMConfig{}); err == nil || errors.As(err, &need) {
 		t.Errorf("build --project --name mine, approved there: %v, want the build itself to fail", err)
+	}
+	// A project's flavor that sizes the VM is refused at start, so it lists no size.
+	os.WriteFile(filepath.Join(proj, ".isolagent/claude-dev", config.FlavorFile), []byte("memory_mib = 60000\n"), 0o644)
+	if got, _ := flavorEntries([]string{proj}, env, images); got[2].CPUs != 0 || got[2].MemoryMiB != 0 {
+		t.Errorf("project flavor with a size: %+v", got[2])
 	}
 }
 

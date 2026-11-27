@@ -260,7 +260,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `-s <id>` | Resume the agent session with this id. |
 | `--shell` | Start zsh instead of the agent. |
 | `-p host:guest` | Publish a guest port on the host's `127.0.0.1` (repeatable; `-p 3000` means `3000:3000`, `-p 41000-41009` ten ports). |
-| `--cpus N`, `--mem MiB` | VM size (default 4 vCPUs and 4096 MiB, or the config's values). |
+| `--cpus N`, `--mem MiB` | VM size. Default: the flavor's `cpus` and `memory_mib`, else the config's, else 4 vCPUs and 4096 MiB. |
 | `--image file` | Boot another image than `images/<flavor>.ext4`. |
 | `--name n` | The sandbox's name, instead of `<flavor>-<folder name>`: lowercase letters, digits and single dashes. Two folders with the same name need it to run at once. |
 | `--same-path` | Mount the project at its host path in the sandbox instead of `/work`; sessions start there. |
@@ -684,8 +684,13 @@ sessions can be opened.
 
 - **Progress** is plain lines on stderr. **`--json`** prints one object on stdout: `name`, `flavor`,
   `workdir`, `guest_workdir` (`/work`, or the same path), `pid` (the supervisor's), `state_dir` (the
-  flavor's state folder on the host), `instance_dir` (the sandbox's own: its logs) and
-  `already_running`.
+  flavor's state folder on the host), `instance_dir` (the sandbox's own: its logs), `cpus` and
+  `memory_mib` (the VM's size; left out for a sandbox an older isolagent started) and `already_running`.
+- **The VM's size** is `--cpus` and `--mem`, else the flavor's `cpus` and `memory_mib`, else the
+  config's. Several agents with their dev servers in one sandbox need more than the default 4096
+  MiB: a sandbox that runs out of memory gets slow before anything fails. The size is fixed for as
+  long as the sandbox runs, so for one that's up already the object has the running VM's size,
+  whatever this `up` asked for, and `up` says on stderr that `--cpus` and `--mem` were ignored.
 - **The supervisor is detached**: a process of its own, in its own session, with no terminal. The
   caller may exit or be killed; the sandbox runs until `isolagent down`, `--idle-timeout`, or a
   SIGTERM to the supervisor (it then shuts the VM down as `down` does).
@@ -753,10 +758,12 @@ isolagent refuses that instead of handing a parser a mixed stream: `up` warns at
 sandbox again.
 
 **`isolagent ps --json`** is an array of the running sandboxes: `name`, `flavor`, `workdir`,
-`guest_workdir`, `shares` (`host`, `guest`, `read_only`), `pid`, `started`, `ports` (`host`,
-`guest`) and `sessions`, the number open now (`null` for a sandbox started by an older isolagent).
+`guest_workdir`, `shares` (`host`, `guest`, `read_only`), `pid`, `started`, `cpus`, `memory_mib`,
+`ports` (`host`, `guest`) and `sessions`, the number open now (`null` for a sandbox started by an older isolagent).
 **`isolagent flavors --json [dir]`** is an array of the flavors in `flavors_dir`, then the project's
-own: `name`, `agent`, `dir`, `project`, `image`, `image_built`, `image_stale`, `model_access`. An
+own: `name`, `agent`, `dir`, `project`, `image`, `image_built`, `image_stale`, `model_access`, and
+`cpus` and `memory_mib`, the size a start without `--cpus` and `--mem` gets (left out when the
+flavor's `isolagent.toml` can't be read). An
 image is stale when a file in the flavor folder other than `isolagent.toml` is newer than it; a
 project flavor's, when it was built from other content.
 
@@ -785,8 +792,8 @@ their own `config.toml` and changes nothing in the flavors.
 | `flavors_dir` | required | Directory holding the flavor directories |
 | `host_claude_dir` | `~/.claude` | Where `CLAUDE.md`, `settings.json` and `settings.local.json` are mirrored from |
 | `p10k_file` | `~/.p10k.zsh` | Prompt theme mirrored into the agent's home |
-| `cpus` | `4` | vCPUs per VM (at most 64) |
-| `memory_mib` | `4096` | Memory per VM |
+| `cpus` | `4` | vCPUs per VM (at most 64). A flavor can set its own |
+| `memory_mib` | `4096` | Memory per VM (at least 512). A flavor can set its own |
 | `tunnel_ports` | `[55432, 63799, 44443, 8080]` | Host localhost ports reachable inside as `proxy:<port>`; not 3128, 3129 or 8181, which isolagent uses |
 | `model_access` | the provider configured, else `subscription` | How sandboxes reach their model by default: `subscription` (the agent's own login), `bedrock` or `vertex`. Required when both `[bedrock]` and `[vertex]` are set. A flavor or project can pick another ([Per-project model access](#per-project-model-access)) |
 
@@ -839,6 +846,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `read_only` | Mac folders shared read-only, at the same path inside: absolute, `~/…`, or relative to the project |
 | `flavor` | Project file only: the project's own flavor, a folder in the project ([A flavor in the project](#a-flavor-in-the-project)) |
 | `model_access` | `subscription`, `bedrock` or `vertex`, one configured in `config.toml` ([Per-project model access](#per-project-model-access)) |
+| `cpus`, `memory_mib` | Flavor file only, one of your flavors: the size of its VMs, in place of the config's. `--cpus` and `--mem` win over both, with the same limits. In a project's file, or its own flavor's, they stop the start: the agent can write those files |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 
