@@ -266,7 +266,7 @@ func prune(args []string) int {
 	for _, n := range names {
 		fmt.Printf("removed stale files of %s\n", n)
 	}
-	clones, err := instance.OrphanClones(filepath.Join(repoRoot(), "images"))
+	clones, err := instance.OrphanClones(imagesDir())
 	if err != nil {
 		log.Print(err)
 		return 1
@@ -311,7 +311,7 @@ func clean(args []string) int {
 		log.Print(err)
 		return 1
 	}
-	targets, note, err := cleanPlan(*flavorName, ".", env.home, env.configDir, filepath.Join(repoRoot(), "images"), env.cfg, entries)
+	targets, note, err := cleanPlan(*flavorName, ".", env.home, env.configDir, imagesDir(), env.cfg, entries)
 	if note != "" {
 		fmt.Println(note)
 	}

@@ -155,8 +155,8 @@ make install     # a symlink in ~/.local/bin (BINDIR=... to change); make uninst
 
 On the Mac, the binary must stay codesigned with `vz.entitlements` (Virtualization.framework
 refuses to run without it), so always build with `make`, not `go build`. On Linux nothing is
-signed, and `make all` doesn't build `vmbench`. Either way, it finds the kernel, initrd and images
-next to itself, in this repository (`assets/`, `.out/`, `images/`).
+signed, and `make all` doesn't build `vmbench`. Either way, it finds the kernel and initrd
+next to itself, in this repository (`assets/`, `.out/`); built images go to `<data>/images/`.
 
 ### 3. `isolagent init`
 
@@ -193,7 +193,7 @@ is explained in the file and in [Configuration](#configuration-which-file-holds-
 ### 5. Build the image
 
 ```sh
-isolagent build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> images/claude-sandbox.ext4
+isolagent build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> <data>/images/claude-sandbox.ext4
 ```
 
 Rebuild after changing the Dockerfile, or after pulling a new isolagent (agentd lives in the image).
@@ -238,7 +238,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent ports [dir\|name] [-p host:guest]...` | Publish sandbox ports on the host's `127.0.0.1`; with no `-p`, list them. |
 | `isolagent logs [--console] [--prev] [-f] [dir\|name]` | Print a sandbox's supervisor log (sessions, errors, crash traces) or, with `--console`, its guest console (OOM kills, kernel panics). `--prev` is the run before the last start. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
-| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
+| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `<data>/images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
 | `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). In a project with [its own flavor](#a-flavor-in-the-project) and no `--flavor`: that project's image only, since its agent state is shared. Lists only what exists. |
@@ -254,7 +254,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `--shell` | Start zsh instead of the agent. |
 | `-p host:guest` | Publish a guest port on the host's `127.0.0.1` (repeatable; `-p 3000` means `3000:3000`). |
 | `--cpus N`, `--mem MiB` | VM size (default 4 vCPUs and 4096 MiB, or the config's values). |
-| `--image file` | Boot another image than `images/<flavor>.ext4`. |
+| `--image file` | Boot another image than `<data>/images/<flavor>.ext4`. |
 
 ## How it works
 
@@ -817,7 +817,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 
 - Names use lowercase letters, digits and single dashes. `build` rejects any other name
   before it starts.
-- Everything else follows the full name: the image (`images/claude-python.ext4`), the agent state
+- Everything else follows the full name: the image (`<data>/images/claude-python.ext4`), the agent state
   on the host (`state/claude-python/`), and instance names (`claude-python-my-project`). So each
   flavor has its own login (`/login` once per flavor) and session history, and
   `clean --flavor claude-python` removes only that flavor. opencode's history is one SQLite file,
@@ -863,7 +863,7 @@ my-project/
   folder in `/work`, but that only shows up as a change at the next start, for you to approve.
 - **Built when needed.** With no image yet, or a flavor changed since its image was built, `run`
   asks to build it (a few minutes, the same build as `isolagent build`). Declining a rebuild starts
-  with the earlier image. The image is `images/<flavor>-<hash of the project path>.ext4`, so two
+  with the earlier image. The image is `<data>/images/<flavor>-<hash of the project path>.ext4`, so two
   projects can both have a `claude-dev`.
 - **One login.** A project flavor uses the agent state (login, sessions) of `<agent>-sandbox`, e.g.
   `claude-sandbox`'s, so you log in once, not per project.
@@ -912,8 +912,8 @@ from `~/.config/isolagent/` on both.
 | `<data>/instances/<name>/` | Per sandbox: `egress.log`, `instance.json` and the lock while running, `project-approved`, `flavor/` (the approved copy of a project flavor), and for debugging a crash: `supervisor.log` (every isolagent process on it: sessions starting and ending, control requests, signals, the VM's state, the Mac sleeping, the guest not answering, errors, Go panic traces) and `console.log` (the guest's serial console: agentd's sessions and clock resets, kernel messages such as OOM kills). Both are timestamped in UTC so they line up. Each start keeps the previous run's two as `*.prev.log` |
 | `<data>/ca/` | The credential CA (`ca-key.pem` is 0600) |
 | `/tmp/isolagent-<uid>/` | Control sockets of running sandboxes (short paths: macOS limits socket paths to 104 bytes) |
-| `<repo>/images/<flavor>-<hash>.ext4`, `.flavor` | A project flavor's image, and the digest of the flavor content it was built from |
-| `<repo>/images/<flavor>.ext4` | Built images; each start boots a clone next to it, removed on exit (APFS clone on macOS; a reflink on btrfs or xfs, else a sparse copy, on Linux) |
+| `<data>/images/<flavor>-<hash>.ext4`, `.flavor` | A project flavor's image, and the digest of the flavor content it was built from |
+| `<data>/images/<flavor>.ext4` | Built images; each start boots a clone next to it, removed on exit (APFS clone on macOS; a reflink on btrfs or xfs, else a sparse copy, on Linux) |
 | `$TMPDIR/isolagent-<pid>.log` | `isolagent shell`'s guest console log, kept only when something failed |
 | `$TMPDIR/isolagent-vm-<pid>-*/` | Linux only: a running VM's vsock and `virtiofsd` sockets, removed when it stops (a supervisor killed with SIGKILL leaves one behind; `isolagent prune` removes it once that process is gone) |
 

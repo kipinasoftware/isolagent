@@ -125,7 +125,7 @@ func run(args []string) int {
 	}
 	o.image, o.dirArgs, o.cmd, o.managed = *image, fs.Args(), cmd, true
 	if o.image == "" {
-		o.image = filepath.Join(repoRoot(), "images", f.Name+".ext4")
+		o.image = filepath.Join(imagesDir(), f.Name+".ext4")
 	}
 	return sandbox(o, env)
 }
@@ -724,6 +724,16 @@ func repoRoot() string {
 		return "."
 	}
 	return filepath.Dir(filepath.Dir(exe))
+}
+
+// imagesDir holds the built images: <data>/images, outside the install so
+// they survive upgrades. Falls back to the repo's images/ without a config dir.
+func imagesDir() string {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		return filepath.Join(repoRoot(), "images")
+	}
+	return filepath.Join(d, "isolagent", "images")
 }
 
 // termSize returns the terminal's size, or 24x80 if it can't be read.

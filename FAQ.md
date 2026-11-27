@@ -57,7 +57,7 @@ only when the pinned kernel or Alpine versions change. Allow-list edits need not
 live-reloaded.
 
 **Where are the images and how big are they?**
-`<repo>/images/<flavor>.ext4`, 8 GB nominal, sparse (two images took 4.7 GB on disk). Each start
+`<data>/images/<flavor>.ext4`, 8 GB nominal, sparse (two images took 4.7 GB on disk). Each start
 boots an APFS or reflink clone next to them, deleted on exit. `isolagent prune` removes clones a
 crashed supervisor left behind.
 

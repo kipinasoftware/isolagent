@@ -52,7 +52,7 @@ func projectFlavor(dirArgs []string, home string, cfg *config.Config) (*flavor.F
 	}
 	// Two projects can both have a claude-dev: the image name has the project's path too.
 	sum := sha256.Sum256([]byte(workdir))
-	return &f, filepath.Join(repoRoot(), "images", fmt.Sprintf("%s-%x.ext4", f.Name, sum[:4])), nil
+	return &f, filepath.Join(imagesDir(), fmt.Sprintf("%s-%x.ext4", f.Name, sum[:4])), nil
 }
 
 // useProjectFlavor approves the project's file together with its flavor, as

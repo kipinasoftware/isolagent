@@ -20,7 +20,7 @@ func imageBuild(args []string) int {
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
 	setUsage(fs)
 	root := repoRoot()
-	out := fs.String("o", "", "output image (default <repo>/images/<flavor-dir name>.ext4)")
+	out := fs.String("o", "", "output image (default <data>/images/<flavor-dir name>.ext4)")
 	kernel := fs.String("kernel", filepath.Join(root, "assets/vmlinux"), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
 	initrd := fs.String("initrd", filepath.Join(root, ".out/initrd.cpio"), "builder initramfs (needs e2fsprogs and GNU tar)")
 	agentd := fs.String("agentd", filepath.Join(root, "bin/agentd"), "Linux agentd binary to install in the image")
@@ -40,7 +40,7 @@ func imageBuild(args []string) int {
 	return 0
 }
 
-// buildFlavor builds the flavor in dir into out (default: images/<dir name>.ext4)
+// buildFlavor builds the flavor in dir into out (default: <data>/images/<dir name>.ext4)
 // with vm's CPUs, memory and disk size, printing the build's steps.
 func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfig) error {
 	dockerfile, output, err := buildPaths(root, dir, out, kernel, initrd, agentd)
@@ -99,7 +99,7 @@ func buildPaths(root, dir, out string, inputs ...string) (dockerfile, output str
 		if err := flavor.CheckName(name); err != nil {
 			return "", "", err
 		}
-		output = filepath.Join(root, "images", name+".ext4")
+		output = filepath.Join(imagesDir(), name+".ext4")
 	}
 	return dockerfile, output, nil
 }
