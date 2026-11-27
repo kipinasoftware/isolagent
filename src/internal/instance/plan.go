@@ -4,11 +4,12 @@ package instance
 
 import (
 	"cmp"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"math/rand/v2"
+
 	"os"
 	"path"
 	"path/filepath"
@@ -356,7 +357,7 @@ func copyFile(root *os.Root, src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	tmp := fmt.Sprintf("%s.%d.tmp", dst, rand.Uint64())
+	tmp := dst + "." + rand.Text() + ".tmp"
 	out, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
