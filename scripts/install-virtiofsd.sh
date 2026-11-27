@@ -18,6 +18,7 @@ fi
 if command -v pacman >/dev/null 2>&1; then
 	$sudo pacman -S --needed --noconfirm virtiofsd
 elif command -v apt-get >/dev/null 2>&1; then
+	$sudo apt-get update
 	$sudo apt-get install -y virtiofsd uidmap
 elif command -v dnf >/dev/null 2>&1; then
 	$sudo dnf install -y virtiofsd
