@@ -1020,6 +1020,10 @@ What isolagent expects from a flavor's image; [Getting started](#getting-started
 | Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that |
 | `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes |
 
+- **Any Linux base works; the examples use Debian.** The build gives the image's user your host
+  uid with `usermod` and `groupmod`, and the CA for credentials is trusted with
+  `update-ca-certificates`. On Alpine, install them and `zsh` yourself:
+  `apk add --no-cache shadow zsh ca-certificates`.
 - **`ENTRYPOINT` must end in `exec "$@"`.** `run` passes the agent command (`claude --continue`,
   …) as its arguments; `run --shell` passes nothing, so set `CMD ["zsh"]`. `exec` into a running
   sandbox skips the entrypoint.
