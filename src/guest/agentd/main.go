@@ -122,6 +122,22 @@ func handle(req proto.Request) proto.Response {
 			resp.Exit, resp.Error = -1, err.Error()
 		}
 		resp.Output = strings.Join(env, "\n")
+	case "stats": // Output: proto.Stats as JSON, for isolagent top
+		s, err := readStats()
+		if err != nil {
+			resp.Exit, resp.Error = -1, err.Error()
+			break
+		}
+		out, _ := json.Marshal(s)
+		resp.Output = string(out)
+	case "procs": // Output: proto.Procs as JSON, for isolagent top
+		p, err := readProcs()
+		if err != nil {
+			resp.Exit, resp.Error = -1, err.Error()
+			break
+		}
+		out, _ := json.Marshal(p)
+		resp.Output = string(out)
 	case "ping", "poweroff":
 	case "exec":
 		if len(req.Argv) == 0 {
