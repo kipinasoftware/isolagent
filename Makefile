@@ -1,5 +1,5 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
-.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench test sast test-guest clean
+.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release test sast test-guest clean
 
 # The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
 # UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
@@ -119,6 +119,32 @@ endif
 
 bench: all
 	./bin/vmbench $(ARGS)
+
+# Release tarball, laid out like this repo (isolagent finds its files next to
+# itself): bin/isolagent and bin/agentd, the kernel and its config, the initrd,
+# the example flavors. On the Mac, signed with SIGN_IDENTITY (hardened runtime)
+# and notarized with NOTARY_ARGS; an empty NOTARY_ARGS skips notarizing.
+SIGN_IDENTITY ?= Developer ID Application: Kipina Software Oy (2TJU5V4276)
+NOTARY_ARGS ?= --keychain-profile kipina
+DIST = .out/dist/isolagent-$(RELEASE)-$(if $(filter Linux,$(UNAME_S)),linux,darwin)-$(GOARCH_GUEST)
+
+release: isolagent initrd
+	@case "$(RELEASE)" in *dirty*) echo "release: commit or stash your changes first ($(RELEASE))"; exit 1;; esac
+	rm -rf $(DIST) && mkdir -p $(DIST)/bin $(DIST)/assets $(DIST)/.out
+	cp bin/isolagent bin/agentd $(DIST)/bin/
+	cp -L assets/vmlinux assets/config-$(KERNEL_VERSION) $(DIST)/assets/
+	cp .out/initrd.cpio $(DIST)/.out/
+	cp -R examples LICENSE README.md $(DIST)/
+ifneq ($(UNAME_S),Linux)
+	codesign --force --timestamp --options runtime --entitlements vz.entitlements --sign "$(SIGN_IDENTITY)" $(DIST)/bin/isolagent
+	@if [ -n "$(NOTARY_ARGS)" ]; then \
+		ditto -c -k $(DIST)/bin/isolagent $(DIST).zip && \
+		xcrun notarytool submit $(DIST).zip $(NOTARY_ARGS) --wait | tee $(DIST).notary.log && \
+		grep -q 'status: Accepted' $(DIST).notary.log; s=$$?; rm -f $(DIST).zip $(DIST).notary.log; exit $$s; \
+	fi
+endif
+	COPYFILE_DISABLE=1 tar -C .out/dist -czf $(DIST).tar.gz $(notdir $(DIST))
+	shasum -a 256 $(DIST).tar.gz
 
 test:
 	go -C src test ./...
