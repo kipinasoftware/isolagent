@@ -149,3 +149,33 @@ func TestCallErrors(t *testing.T) {
 		})
 	}
 }
+
+// #23: a guest that reads requests but never answers mustn't hold Shutdown,
+// nor a stuck earlier call (KeepClock's) that holds the lock.
+func TestCallWithinGuestNeverAnswers(t *testing.T) {
+	host, guest := net.Pipe()
+	defer guest.Close()
+	go func() { // reads every request, answers none
+		sc := bufio.NewScanner(guest)
+		for sc.Scan() {
+		}
+	}()
+	a := &agent{conn: host, enc: json.NewEncoder(host), sc: bufio.NewScanner(host)}
+	stuck := make(chan error, 1)
+	go func() { _, err := a.Call("clock"); stuck <- err }() // holds a.mu, waiting
+	time.Sleep(20 * time.Millisecond)
+
+	start := time.Now()
+	err := a.callWithin(100*time.Millisecond, "poweroff")
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("callWithin: %v after %v", err, time.Since(start))
+	}
+	select {
+	case err := <-stuck:
+		if err == nil {
+			t.Error("the stuck call succeeded")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the stuck call is still waiting after the connection was closed")
+	}
+}

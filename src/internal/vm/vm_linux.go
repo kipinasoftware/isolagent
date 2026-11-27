@@ -245,7 +245,7 @@ func (m *Machine) Listen(port uint32) (net.Listener, error) {
 func (m *Machine) Shutdown() error {
 	m.stopping.Store(true)
 	defer m.close()
-	_, err := m.agent.Call("poweroff")
+	err := m.agent.callWithin(shutdownTimeout, "poweroff") // on failure the deferred close kills the VMM
 	m.agent.conn.Close()
 	if err != nil {
 		return fmt.Errorf("poweroff: %w", err)
