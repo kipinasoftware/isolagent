@@ -1,0 +1,87 @@
+name: release-build
+
+# Builds the release tarballs (make release) for a published release and
+# attaches them to it: darwin-arm64 signed with the Developer ID and notarized,
+# linux-amd64 unsigned.
+#
+# Off until the repo variable RELEASE_BUILD is "true". Turn it on only after
+# the "release" environment exists with tag-only deployments and a required
+# reviewer: referencing an environment that doesn't exist creates it
+# unprotected. Its secrets: MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD,
+# NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER_ID.
+#
+# Actions are pinned to commits: this job holds the signing key.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write # gh release upload
+
+jobs:
+  build:
+    if: vars.RELEASE_BUILD == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    environment: release
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # make release names the tarball after git describe
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      # A throwaway keychain with the Developer ID key and Apple's G2
+      # intermediate, deleted at the end of the job.
+      - name: Signing keychain
+        if: runner.os == 'macOS'
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpass="$(openssl rand -hex 24)"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          curl -fsSL -o "$RUNNER_TEMP/g2.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/g2.cer" -k "$kc"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpass" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$kc"
+
+      - name: Notary key
+        if: runner.os == 'macOS'
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          printf '%s\n' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_ARGS=--key $RUNNER_TEMP/notary.p8 --key-id $NOTARY_KEY_ID --issuer $NOTARY_ISSUER_ID" >> "$GITHUB_ENV"
+
+      - run: make release
+
+      - name: Check the tarball is named after the tag
+        run: ls .out/dist/isolagent-"$TAG"-*.tar.gz
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" .out/dist/isolagent-"$TAG"-*.tar.gz
+
+      - name: Remove the signing keychain and notary key
+        if: always() && runner.os == 'macOS'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8"
