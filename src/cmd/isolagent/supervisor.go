@@ -18,25 +18,25 @@ import (
 // controlRequest is the first line on an instance's control socket. For
 // "session", session frames follow, passed through to the VM.
 type controlRequest struct {
-	Op    string   `json:"op"`              // "session", "down", "allow", "ports", "stats" or "procs"
+	Op    string   `json:"op"`              // "session", "down", "allow", "allowed", "ports", "stats" or "procs"
 	Host  string   `json:"host,omitempty"`  // for allow: example.com or .example.com
 	Ports []string `json:"ports,omitempty"` // for ports: -p values to publish; none just lists
 }
 
 // serveControl answers later commands for a running instance: sessions
-// joining it, down, allow, ports, and stats and procs for top. dial opens a session in the VM; env is added to each
+// joining it, down, allow, allowed, ports, and stats and procs for top. dial opens a session in the VM; env is added to each
 // joining session's Open frame, the same env the first session got.
-func serveControl(ln net.Listener, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), pub *publisher, query func(op string) ([]byte, error)) {
+func serveControl(ln net.Listener, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), allowed func() []string, pub *publisher, query func(op string) ([]byte, error)) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		go handleControl(c, dial, env, down, allow, pub, query)
+		go handleControl(c, dial, env, down, allow, allowed, pub, query)
 	}
 }
 
-func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), pub *publisher, query func(op string) ([]byte, error)) {
+func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down func(), allow func(string) (string, error), allowed func() []string, pub *publisher, query func(op string) ([]byte, error)) {
 	defer c.Close()
 	br := bufio.NewReader(c)
 	line, err := br.ReadSlice('\n')
@@ -59,6 +59,11 @@ func handleControl(c net.Conn, dial func() (net.Conn, error), env []string, down
 			return
 		}
 		fmt.Fprintf(c, "ok %s\n", rule)
+	case "allowed":
+		io.WriteString(c, "ok\n")
+		for _, r := range allowed() {
+			fmt.Fprintln(c, r)
+		}
 	case "ports":
 		var errs []error
 		for _, spec := range req.Ports {
@@ -162,17 +167,29 @@ func requestAllow(sock, host string) (string, error) {
 	return rest, nil
 }
 
+// requestAllowed asks a running instance's supervisor for the rules
+// isolagent allow added to it.
+func requestAllowed(sock string) ([]string, error) {
+	return requestLines(sock, controlRequest{Op: "allowed"})
+}
+
 // requestPorts asks a running instance's supervisor to publish specs (-p
 // values) and returns all its published ports.
 func requestPorts(sock string, specs []string) ([]string, error) {
+	return requestLines(sock, controlRequest{Op: "ports", Ports: specs})
+}
+
+// requestLines sends req and reads an "ok" (or "error <why>") line followed
+// by one result per line.
+func requestLines(sock string, req controlRequest) ([]string, error) {
 	c, err := net.Dial("unix", sock)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(10 * time.Second))
-	req, _ := json.Marshal(controlRequest{Op: "ports", Ports: specs})
-	if _, err := c.Write(append(req, '\n')); err != nil {
+	line, _ := json.Marshal(req)
+	if _, err := c.Write(append(line, '\n')); err != nil {
 		return nil, err
 	}
 	reply, err := io.ReadAll(c)

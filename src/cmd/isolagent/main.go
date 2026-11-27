@@ -373,7 +373,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				log.Printf("ports: %v", err) // the agent still works without it
 			}
 		}
-		go serveControl(ln, m.DialSession, extraEnv, func() { once.Do(func() { close(down) }) }, gw.allow, pub, guestQueries(m.Call))
+		go serveControl(ln, m.DialSession, extraEnv, func() { once.Do(func() { close(down) }) }, gw.allow, gw.allowed, pub, guestQueries(m.Call))
 	}
 	if err == nil {
 		finish("ready")

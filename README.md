@@ -238,6 +238,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent top [--flavor name] [--interval d]` | Live view of running sandboxes: guest CPU (with a short history), memory, root disk, and egress requests allowed/denied since `top` started. A sandbox with a request just denied turns red. `↑`/`↓` select a sandbox; `e` shows its destinations (with why each was denied, including from before `top` started), `p` its processes by CPU (`s` sorts by memory); `q` quits. Piped, it prints one table. |
 | `isolagent down [dir\|name]` | Stop a sandbox. |
 | `isolagent allow [dir\|name] <host>` | Let one running sandbox reach `host` (or `.domain`) until it stops, without touching the shared rules. |
+| `isolagent allow --save [dir\|name] [<host>]` | Write the hosts allowed in a running sandbox into its project's `.isolagent.toml`, so the next start has them (after you approve the change). |
 | `isolagent ports [dir\|name] [-p host:guest]...` | Publish sandbox ports on the host's `127.0.0.1`; with no `-p`, list them. |
 | `isolagent logs [--console] [--prev] [-f] [dir\|name]` | Print a sandbox's supervisor log (sessions, errors, crash traces) or, with `--console`, its guest console (OOM kills, kernel panics). `--prev` is the run before the last start. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
@@ -332,7 +333,8 @@ allow = [
   restart. A broken edit keeps the previous rules (and says so once); a deleted file, or one
   without `allow`, denies everything.
 - **`isolagent allow <host>`** adds a rule to one running sandbox's gate only, until it stops.
-  Deny rules still win.
+  Deny rules still win. `isolagent allow --save` writes those rules into the project's
+  `.isolagent.toml`, keeping its comments and layout; the next start shows the change for approval.
 - **Per project:** `allow = [...]` in the project's own `.isolagent.toml`.
 
 **The log** is per sandbox (`instances/<name>/egress.log`):
