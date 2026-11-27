@@ -60,11 +60,18 @@ type Hello struct {
 	// i.e. kernel boot + init time as seen from inside the guest.
 	Uptime float64 `json:"uptime"`
 	Kernel string  `json:"kernel"`
+	// Features names what this agentd can do beyond the first protocol, so
+	// the host can refuse what an older one in an image would get wrong.
+	Features []string `json:"features,omitempty"`
 }
+
+// FeatureStderr: sessions can ask for stderr apart from stdout
+// (SessionHeader.SeparateStderr).
+const FeatureStderr = "stderr"
 
 type Request struct {
 	ID   int      `json:"id"`
-	Op   string   `json:"op"` // "ping", "exec", "poweroff"
+	Op   string   `json:"op"` // "ping", "exec", "poweroff", "stats", ...
 	Argv []string `json:"argv,omitempty"`
 }
 
@@ -73,4 +80,35 @@ type Response struct {
 	Exit   int    `json:"exit"`
 	Output string `json:"output,omitempty"`
 	Error  string `json:"error,omitempty"`
+}
+
+// Stats is agentd's answer to "stats", as JSON in Response.Output: what the
+// guest's /proc says, for isolagent top. CPU counters are cumulative jiffies;
+// a percentage needs two samples.
+type Stats struct {
+	CPUs      int    `json:"cpus"`
+	CPUTotal  uint64 `json:"cpu_total"` // all fields of /proc/stat's "cpu" line
+	CPUIdle   uint64 `json:"cpu_idle"`  // idle + iowait
+	MemTotal  uint64 `json:"mem_total"` // bytes
+	MemAvail  uint64 `json:"mem_avail"` // bytes
+	DiskTotal uint64 `json:"disk_total"`
+	DiskFree  uint64 `json:"disk_free"` // bytes available to non-root
+}
+
+// Procs is agentd's answer to "procs": every process with its cumulative CPU
+// time, and the CPU total from /proc/stat to compare it against. The host
+// works out percentages between two answers, so agentd keeps no state.
+type Procs struct {
+	CPUs     int    `json:"cpus"`
+	CPUTotal uint64 `json:"cpu_total"` // as in Stats
+	List     []Proc `json:"list"`
+}
+
+// Proc is one guest process.
+type Proc struct {
+	PID   int    `json:"pid"`
+	Name  string `json:"name"`          // comm
+	Cmd   string `json:"cmd,omitempty"` // cmdline, shortened; empty for kernel threads
+	RSS   uint64 `json:"rss"`           // bytes
+	Ticks uint64 `json:"ticks"`         // utime + stime, in jiffies
 }

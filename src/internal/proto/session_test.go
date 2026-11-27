@@ -19,6 +19,7 @@ func TestFrameRoundTrip(t *testing.T) {
 		{"stdout with binary bytes", FrameStdout, []byte{0x1b, '[', '2', 'J', 0x00, 0xff}},
 		{"resize", FrameResize, EncodeResize(24, 80)},
 		{"exit", FrameExit, EncodeExit(0, "")},
+		{"stderr", FrameStderr, []byte("warning\n")},
 		{"empty payload", FrameStdout, nil},
 		{"max size payload", FrameStdout, bytes.Repeat([]byte{'x'}, MaxFrame)},
 	}
@@ -52,7 +53,7 @@ func TestWriteFrameRejects(t *testing.T) {
 		payload []byte
 	}{
 		{"type zero", 0, nil},
-		{"type past the last one", FrameExit + 1, nil},
+		{"type past the last one", FrameStderr + 1, nil},
 		{"payload over max", FrameStdout, make([]byte, MaxFrame+1)},
 	}
 	for _, tt := range tests {

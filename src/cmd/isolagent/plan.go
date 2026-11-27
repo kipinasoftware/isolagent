@@ -12,8 +12,9 @@ import (
 // planFor decides what a shell run shares from the Mac. Without an image
 // there's nothing to share (the bare initrd has no agent); with one, the
 // project is args[0] or the current directory.
-// pf, a project's own flavor, is used instead of the image's name.
-func planFor(image string, args []string, pf *flavor.Flavor, home, configDir string, cfg *config.Config) (*instance.Plan, error) {
+// pf, a project's own flavor, is used instead of the image's name. opts is
+// what the start's flags chose: its name, and where the project is mounted.
+func planFor(image string, args []string, pf *flavor.Flavor, home, configDir string, cfg *config.Config, opts instance.Options) (*instance.Plan, error) {
 	switch {
 	case image == "" && len(args) > 0:
 		return nil, errors.New("a project directory needs -image: the bare initrd shares nothing")
@@ -33,5 +34,5 @@ func planFor(image string, args []string, pf *flavor.Flavor, home, configDir str
 	if len(args) == 1 {
 		dir = args[0]
 	}
-	return instance.NewPlan(dir, home, filepath.Join(configDir, "isolagent", "state"), f)
+	return instance.NewPlanWith(dir, home, filepath.Join(configDir, "isolagent", "state"), f, opts)
 }

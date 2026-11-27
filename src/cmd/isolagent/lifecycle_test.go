@@ -122,6 +122,14 @@ func TestResolveRunningAnyFlavor(t *testing.T) {
 		!strings.Contains(err.Error(), "no sandbox claude-sandbox-repo running") {
 		t.Errorf("narrowed to claude: %v", err)
 	}
+	// Nor is a sandbox started with --name for the folder found under another flavor.
+	named := instance.Entry{Name: "mine", Running: true, Info: instance.Info{Workdir: instance.Workdir(repo, home), Flavor: "opencode-sandbox"}}
+	if _, err := resolveRunning([]string{repo}, []flavor.Flavor{claudeFlavor}, home, home, []instance.Entry{named}); err == nil {
+		t.Error("--flavor claude-sandbox found the opencode sandbox by its folder")
+	}
+	if e, err := resolveRunning([]string{repo}, both, home, home, []instance.Entry{named}); err != nil || e.Name != "mine" {
+		t.Errorf("any flavor: got %q, %v", e.Name, err)
+	}
 }
 
 func TestFlavorsForProjectFlavor(t *testing.T) {

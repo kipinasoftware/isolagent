@@ -8,6 +8,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/creds"
@@ -23,6 +25,9 @@ type gateway struct {
 	live  *egress.LivePolicy
 	proxy *egress.Proxy
 	stop  func()
+
+	mu    sync.Mutex
+	added []string // rules from isolagent allow, which isolagent allow --save writes to the project file
 }
 
 // allow adds a rule to this sandbox's gate only, until it stops (isolagent allow).
@@ -30,8 +35,18 @@ func (g *gateway) allow(rule string) (string, error) {
 	r, err := g.live.Allow(rule)
 	if err == nil {
 		g.proxy.Note(r, "added by isolagent allow until this sandbox stops")
+		g.mu.Lock()
+		g.added = append(g.added, r)
+		g.mu.Unlock()
 	}
 	return r, err
+}
+
+// allowed is what allow added, in order.
+func (g *gateway) allowed() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.added)
 }
 
 // startGateway opens the egress gate (the allow list of the flavor's
@@ -42,7 +57,7 @@ func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.M
 	if _, err := os.Stat(rules); errors.Is(err, fs.ErrNotExist) {
 		log.Printf("flavor %s has no %s: all outbound traffic is denied until it has allow rules", p.Flavor.Name, config.FlavorFile)
 	}
-	logPath := instance.EgressLog(configDir, instance.Name(p.Flavor, p.Workdir))
+	logPath := instance.EgressLog(configDir, p.Name)
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return nil, err
 	}
