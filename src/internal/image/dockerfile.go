@@ -40,6 +40,16 @@ var directive = regexp.MustCompile(`(?i)^#\s*(escape|syntax|check)\s*=`)
 // use. Anything else is an error naming the line, so an unsupported feature
 // can never be silently misbuilt.
 func Parse(r io.Reader) ([]Instruction, error) {
+	return parse(r, false)
+}
+
+// ParseFragment reads a kit's Dockerfile: the same subset without FROM,
+// ENTRYPOINT and CMD, since a kit adds to a flavor's image. It may be empty.
+func ParseFragment(r io.Reader) ([]Instruction, error) {
+	return parse(r, true)
+}
+
+func parse(r io.Reader, fragment bool) ([]Instruction, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 
@@ -69,6 +79,9 @@ func Parse(r io.Reader) ([]Instruction, error) {
 			return nil, err
 		}
 		switch first := len(out) == 0; {
+		case fragment && (in.Cmd == "FROM" || in.Cmd == "ENTRYPOINT" || in.Cmd == "CMD"):
+			return nil, fmt.Errorf("line %d: a kit can't use %s: the flavor's Dockerfile decides it", start, in.Cmd)
+		case fragment:
 		case first && in.Cmd != "FROM":
 			return nil, fmt.Errorf("line %d: the first instruction must be FROM", start)
 		case !first && in.Cmd == "FROM":
@@ -83,7 +96,7 @@ func Parse(r io.Reader) ([]Instruction, error) {
 	if text.Len() > 0 {
 		return nil, fmt.Errorf("line %d: file ends inside a line continuation", start)
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && !fragment {
 		return nil, fmt.Errorf("no FROM instruction")
 	}
 	return out, nil

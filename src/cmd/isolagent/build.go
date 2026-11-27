@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/flavor"
 	"github.com/kipinasoftware/isolagent/internal/image"
 	"github.com/kipinasoftware/isolagent/internal/instance"
@@ -80,9 +81,33 @@ func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfi
 	if vm.ConsoleLog, err = tempLog("build-console.log"); err != nil {
 		return err
 	}
+	// The flavor's kits: kits/<name>/ next to the flavor, built from copies.
+	settingsFile := filepath.Join(filepath.Dir(dockerfile), config.FlavorFile)
+	settings, err := config.LoadSettings(settingsFile)
+	if err != nil {
+		return err
+	}
+	if err := checkKitKeys(settingsFile, settings, true); err != nil {
+		return err
+	}
+	var kits []image.Kit
+	var man []kitManifest
+	if settings != nil && len(settings.Kits) > 0 {
+		tmp, err := os.MkdirTemp("", "isolagent-kits-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		if kits, man, err = snapshotKits(config.KitsDir(filepath.Dir(dockerfile)), settings.Kits, tmp); err != nil {
+			return err
+		}
+	}
 	start := time.Now()
 	err = image.BuildImage(context.Background(), output, vm,
-		image.Options{Dockerfile: dockerfile, Agentd: agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout})
+		image.Options{Dockerfile: dockerfile, Agentd: agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout, Kits: kits})
+	if err == nil {
+		err = writeKits(output, man) // only after a build that worked: a failed one keeps the old image and its record
+	}
 	if err != nil {
 		if _, statErr := os.Stat(vm.ConsoleLog); statErr == nil {
 			return fmt.Errorf("build failed: %w (builder console log: %s)", err, vm.ConsoleLog)

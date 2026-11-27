@@ -49,10 +49,10 @@ func (g *gateway) allowed() []string {
 	return slices.Clone(g.added)
 }
 
-// startGateway opens the egress gate (the allow list of the flavor's
-// settings file, re-read when it changes; the sandbox's log), tunnels to tunnelPorts on the Mac, and, when md
+// startGateway opens the egress gate (kitRules, then the allow list of the
+// flavor's settings file, re-read when it changes; the sandbox's log), tunnels to tunnelPorts on the Mac, and, when md
 // isn't nil, the credential endpoint.
-func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.Metadata, tunnelPorts []int) (*gateway, error) {
+func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.Metadata, tunnelPorts []int, kitRules []string) (*gateway, error) {
 	rules := p.Flavor.Settings
 	if _, err := os.Stat(rules); errors.Is(err, fs.ErrNotExist) {
 		log.Printf("flavor %s has no %s: all outbound traffic is denied until it has allow rules", p.Flavor.Name, config.FlavorFile)
@@ -66,7 +66,7 @@ func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.M
 		return nil, err
 	}
 	g := &gateway{proxy: &egress.Proxy{Log: f, TunnelPorts: map[int]bool{}}}
-	if g.live, err = egress.NewLivePolicy(rules, config.AllowRules, func(msg string) { g.proxy.Note(rules, msg) }); err != nil {
+	if g.live, err = egress.NewLivePolicy(rules, kitRules, config.AllowRules, func(msg string) { g.proxy.Note(rules, msg) }); err != nil {
 		f.Close()
 		return nil, err
 	}

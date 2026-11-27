@@ -15,4 +15,11 @@ type ImageConfig struct {
 	Base             string   `json:"base"`              // FROM reference @ digest
 	DockerfileSHA256 string   `json:"dockerfile_sha256"` // of the exact Dockerfile built
 	Built            string   `json:"built"`             // RFC 3339, UTC
+	Kits             []KitRef `json:"kits,omitempty"`    // built in after the Dockerfile, in order
+}
+
+// KitRef is a kit built into an image: its name and the digest of its folder.
+type KitRef struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
 }

@@ -280,9 +280,25 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	// work, so it's read once here and used only after approval: later edits
 	// wait for the next start.
 	var flavorSettings, project *config.Settings
+	var kits []kitManifest
 	if plan != nil && o.projectFlavor == nil { // a project's flavor is read from its approved snapshot, below
 		if flavorSettings, err = config.LoadSettings(plan.Flavor.Settings); err != nil {
 			return fail(err)
+		}
+		if err := checkKitKeys(plan.Flavor.Settings, flavorSettings, true); err != nil {
+			return fail(err)
+		}
+		// The kits come from what the image was built with; a flavor edited
+		// since only gets a warning, its kits apply after a rebuild.
+		if kits, err = readKits(o.image); err != nil {
+			return fail(err)
+		}
+		var listed []string
+		if flavorSettings != nil {
+			listed = flavorSettings.Kits
+		}
+		if why := staleKits(kits, listed, config.KitsDir(plan.Flavor.Dir)); why != "" {
+			log.Printf("%s: rebuild it to match (isolagent build %s)", why, plan.Flavor.Dir)
 		}
 	}
 	var ln net.Listener
@@ -363,6 +379,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			project = nil
 		}
 		if err := noVMSize(filepath.Join(plan.Workdir, config.ProjectFile), project); err != nil {
+			return fail(err)
+		}
+		if err := checkKitKeys(filepath.Join(plan.Workdir, config.ProjectFile), project, false); err != nil {
 			return fail(err)
 		}
 		if o.projectFlavor != nil {
@@ -492,11 +511,11 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		cwd = plan.GuestWorkdir
 	}
 	if plan != nil {
-		if extraEnv, gw, err = prepare(m, plan, env, flavorSettings, project, pr); gw != nil {
+		if extraEnv, gw, err = prepare(m, plan, env, flavorSettings, project, kits, pr); gw != nil {
 			defer gw.stop()
 		}
 	}
-	if setup := setupCommands(flavorSettings, project); err == nil && len(setup) > 0 {
+	if setup := append(kitSetup(kits), setupCommands(flavorSettings, project)...); err == nil && len(setup) > 0 {
 		run := func(h proto.SessionHeader) (int, error) {
 			pr.stepf("running setup: %s", shortCmd(h.Argv[len(h.Argv)-1]))
 			h.Cwd = cwd
@@ -613,23 +632,24 @@ func report(code int, err error) int {
 // prepare starts the gate, mounts and pushes, and gathers the env the agent
 // gets: proxy settings, credentials, and the flavor's own env. The caller
 // stops the returned gateway once the session is over. project, if not
-// nil, adds egress rules and tunnel ports.
-func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, project *config.Settings, pr *progress) ([]string, *gateway, error) {
+// nil, adds egress rules and tunnel ports; the image's kits add rules,
+// tunnel ports and env.
+func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, project *config.Settings, kits []kitManifest, pr *progress) ([]string, *gateway, error) {
 	pr.Step("starting the egress gate")
 	md, awsConfig, err := credentialEndpoint(env.cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	if flavorSettings != nil && len(flavorSettings.Allow) == 0 {
+	if flavorSettings != nil && len(flavorSettings.Allow)+len(kitRules(kits)) == 0 {
 		log.Printf("%s has no allow rules: all outbound traffic is denied", plan.Flavor.Settings)
 	}
-	tunnelPorts := slices.Clone(env.cfg.TunnelPorts)
+	tunnelPorts := append(slices.Clone(env.cfg.TunnelPorts), kitPorts(kits)...)
 	for _, s := range []*config.Settings{flavorSettings, project} {
 		if s != nil {
 			tunnelPorts = append(tunnelPorts, s.TunnelPorts...)
 		}
 	}
-	gw, err := startGateway(m, plan, env.configDir, md, tunnelPorts)
+	gw, err := startGateway(m, plan, env.configDir, md, tunnelPorts, kitRules(kits))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -718,7 +738,9 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 		}
 		gw.proxy.CA, gw.proxy.Inject = ca, inj // before the agent starts: no traffic yet
 	}
-	agentEnvs := append(agentEnv(env.cfg, plan.Flavor, c, !inj.Empty()), timezoneEnv()...)
+	// Kits' env first: the guest keeps the last of a name, so isolagent's own and the flavor's win.
+	agentEnvs := append(kitEnv(kits), agentEnv(env.cfg, plan.Flavor, c, !inj.Empty())...)
+	agentEnvs = append(agentEnvs, timezoneEnv()...)
 	agentEnvs = append(agentEnvs, plan.Env...) // this sandbox's own database, if the agent has one
 	// Rootless Docker, in images that have it; the agent works without it.
 	pr.Step("starting Docker")

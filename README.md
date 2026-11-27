@@ -847,6 +847,8 @@ their own `config.toml` and changes nothing in the flavors.
 | `flavor` | Project file only: the project's own flavor, a folder in the project ([A flavor in the project](#a-flavor-in-the-project)) |
 | `model_access` | `subscription`, `bedrock` or `vertex`, one configured in `config.toml` ([Per-project model access](#per-project-model-access)) |
 | `cpus`, `memory_mib` | Flavor file only, one of your flavors: the size of its VMs, in place of the config's. `--cpus` and `--mem` win over both, with the same limits. In a project's file, or its own flavor's, they stop the start: the agent can write those files |
+| `kits` | Flavor file only, one of your flavors: kits from `kits/` next to it, built into its image in order ([Kits](#kits)) |
+| `env` | Kit file only: `NAME=value` pairs the agent's sessions get ([Kits](#kits)) |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 
@@ -1032,6 +1034,49 @@ What isolagent expects from a flavor's image; [Getting started](#getting-started
   nothing starts.
 - **Optional, a managed policy:** files in `/etc/claude-code/` (e.g. `managed-settings.json`,
   `CLAUDE.md`) are root-owned, so the agent can't change them.
+
+### Kits
+
+A kit is one tool plus the hosts it needs, written once and listed by any of your flavors, so Node
+(or Go, terraform, …) isn't copied into every flavor's Dockerfile and allow list:
+
+```
+~/isolagent-flavors/
+  kits/
+    node/
+      Dockerfile        # a fragment: RUN, COPY, ENV, ARG, WORKDIR, USER; no FROM, ENTRYPOINT or CMD
+      isolagent.toml    # allow, tunnel_ports, setup, env
+  claude-sandbox/
+    isolagent.toml      # kits = ["node", "gh"]
+```
+
+```toml
+# kits/node/isolagent.toml
+allow        = [".npmjs.org", "nodejs.org"]
+tunnel_ports = [9229]
+setup        = ["node --version"]
+env          = ["NODE_OPTIONS=--max-old-space-size=4096"]
+```
+
+- **Built after the flavor's Dockerfile**, in the listed order. Each kit starts as root, in the
+  Dockerfile's working directory, and its `COPY` reads its own folder. Afterwards the Dockerfile's
+  `USER`, `WORKDIR` and `ARG`s are back for the next kit and the finished image; a kit's `ENV`
+  stays. `build` names the kit in each step (`==> Step 7/9: [node] RUN …`).
+- **Its settings join the flavor's:** `allow` rules (a deny in the flavor or any kit wins),
+  `tunnel_ports`, `setup` (the kits' run first, then the flavor's, then the project's), and `env`,
+  which only a kit has: the agent's sessions get it, and isolagent's own env and the flavor's win
+  on a clash.
+- **What counts is what was built.** `build` records the kits next to the image
+  (`<image>.kits.json`, plus their names and digests in `image.json`), and a sandbox gets the rules
+  of those kits, not of an edit since. A changed kit, or a changed `kits` list, gives a warning at
+  start to rebuild. The flavor's own `allow` stays live-reloaded; the kits' rules are fixed for the
+  sandbox's life.
+- **Only in your flavors.** A project's `.isolagent.toml` and a project's own flavor can't list
+  kits: the agent can write those, and a project flavor's approved copy wouldn't cover the kits'
+  files.
+- **One VM, one user:** a kit's hosts are open to every program in the sandbox, not only its tool.
+- Changing a kit means rebuilding each flavor that lists it. A kit can't be added to a running
+  sandbox.
 
 ## Files on the host
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ type Checker interface {
 // which only live in memory. Deny rules in the file win over those too.
 type LivePolicy struct {
 	path string
+	base []string                            // rules that hold for the gate's life, before the file's (a flavor's kits)
 	load func(path string) ([]string, error) // reads the file's allow list (config.AllowRules)
 	log  func(string)                        // reports reloads and kept rules, for the egress log
 
@@ -29,10 +31,15 @@ type LivePolicy struct {
 	extra []string
 }
 
-// NewLivePolicy loads the allow list of the settings file at path with load.
-// A missing file means deny all until it appears; a broken one is an error.
-func NewLivePolicy(path string, load func(string) ([]string, error), log func(string)) (*LivePolicy, error) {
-	lp := &LivePolicy{path: path, load: load, log: log, cur: &Policy{Source: path}}
+// NewLivePolicy loads the allow list of the settings file at path with load,
+// after base. A missing file leaves only base until it appears; a broken one
+// is an error.
+func NewLivePolicy(path string, base []string, load func(string) ([]string, error), log func(string)) (*LivePolicy, error) {
+	lp := &LivePolicy{path: path, base: base, load: load, log: log}
+	var err error
+	if lp.cur, err = NewPolicy(base, path); err != nil {
+		return nil, err
+	}
 	if err := lp.reload(true); err != nil {
 		return nil, err
 	}
@@ -62,15 +69,20 @@ func (lp *LivePolicy) Allow(rule string) (string, error) {
 
 // reload re-reads the file if its modification time or size changed. A
 // broken edit keeps the previous rules (a typo mustn't cut off a running
-// sandbox) and says so; a deleted file means deny all. At start (first), a
+// sandbox) and says so; a deleted file leaves only base. At start (first), a
 // broken file is an error instead. The caller holds mu, except at start.
 func (lp *LivePolicy) reload(first bool) error {
 	fi, err := os.Stat(lp.path) // #nosec G703 -- the user's own policy file, read-only stat
 	if errors.Is(err, fs.ErrNotExist) {
-		if !first && (len(lp.cur.rules) > 0 || len(lp.cur.denies) > 0) {
-			lp.note(lp.path + " is gone: everything is denied until it's back")
+		if !first && lp.mod != (time.Time{}) {
+			what := "everything is denied"
+			if len(lp.base) > 0 {
+				what = "only the kits' rules apply"
+			}
+			lp.note(lp.path + " is gone: " + what + " until it's back")
 		}
-		lp.cur, lp.mod, lp.size = &Policy{Source: lp.path}, time.Time{}, 0
+		p, _ := NewPolicy(lp.base, lp.path) // base was checked in NewLivePolicy
+		lp.cur, lp.mod, lp.size = p, time.Time{}, 0
 		return nil
 	}
 	if err != nil {
@@ -82,7 +94,7 @@ func (lp *LivePolicy) reload(first bool) error {
 	rules, err := lp.load(lp.path)
 	var p *Policy
 	if err == nil {
-		p, err = NewPolicy(rules, lp.path)
+		p, err = NewPolicy(append(slices.Clone(lp.base), rules...), lp.path)
 	}
 	if err != nil {
 		if first {
