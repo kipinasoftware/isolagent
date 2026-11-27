@@ -60,7 +60,7 @@ func projectFlavor(dirArgs []string, home string, cfg *config.Config) (*flavor.F
 // snapshot, and builds the image when it's missing or was built from other
 // flavor content. It returns the flavor's settings. Declining stops the
 // start: the project's sandbox is that flavor.
-func useProjectFlavor(plan *instance.Plan, project *config.Settings, instDir, img string, in io.Reader, out io.Writer) (*config.Settings, error) {
+func useProjectFlavor(plan *instance.Plan, project *config.Settings, instDir, img string, a approver) (*config.Settings, error) {
 	src := plan.Flavor.Dir
 	if project == nil || filepath.Join(plan.Workdir, project.Flavor) != src {
 		return nil, fmt.Errorf("%s changed while starting: run again", config.ProjectFile)
@@ -72,7 +72,14 @@ func useProjectFlavor(plan *instance.Plan, project *config.Settings, instDir, im
 	if err != nil {
 		return nil, fmt.Errorf("flavor %s: %w", src, err)
 	}
-	use, err := approveProject(project, &projectFlavorSnap{src, digest, files, next, snap}, plan.Workdir, instDir, in, out)
+	// Refused before it's offered for approval; a file that doesn't load is said after it.
+	if s, err := config.LoadSettings(filepath.Join(next, config.FlavorFile)); err == nil {
+		if err := errors.Join(noVMSize(filepath.Join(src, config.FlavorFile), s), checkKitKeys(filepath.Join(src, config.FlavorFile), s, false)); err != nil {
+			os.RemoveAll(next)
+			return nil, err
+		}
+	}
+	use, err := a.project(project, &projectFlavorSnap{src, digest, files, next, snap}, plan.Workdir, instDir)
 	if err == nil && use {
 		if err = os.RemoveAll(snap); err == nil {
 			err = os.Rename(next, snap)
@@ -88,7 +95,11 @@ func useProjectFlavor(plan *instance.Plan, project *config.Settings, instDir, im
 		return nil, fmt.Errorf("not started: this project's sandbox is the flavor in %s; approve it, or run --flavor <name> for one of yours", src)
 	}
 	plan.Flavor.Dir, plan.Flavor.Settings = snap, filepath.Join(snap, config.FlavorFile)
-	if err := ensureImage(img, snap, digest, in, out); err != nil {
+	if err := ensureImage(img, snap, digest, a.in, a.out); err != nil {
+		var need *imageNeeded
+		if errors.As(err, &need) {
+			need.Flavor, need.Project = src, plan.Workdir
+		}
 		return nil, err
 	}
 	s, err := config.LoadSettings(plan.Flavor.Settings)
@@ -100,13 +111,17 @@ func useProjectFlavor(plan *instance.Plan, project *config.Settings, instDir, im
 
 // ensureImage builds img from the flavor snapshot dir, after asking, when
 // it's missing or was built from other content: the digest it was built
-// from is kept next to it, in <img>.flavor.
+// from is kept next to it, in <img>.flavor. With no in to ask on, it builds
+// nothing: the image to build comes back as an *imageNeeded.
 func ensureImage(img, dir, digest string, in io.Reader, out io.Writer) error {
 	built, _ := os.ReadFile(img + ".flavor")
 	_, err := os.Stat(img)
 	missing := errors.Is(err, fs.ErrNotExist)
 	if !missing && strings.TrimSpace(string(built)) == digest {
 		return nil
+	}
+	if in == nil {
+		return &imageNeeded{Image: img, Flavor: dir, Stale: !missing}
 	}
 	q := "This project's flavor has no image yet. Build it now (a few minutes)? [y/N] "
 	if !missing {
@@ -120,8 +135,14 @@ func ensureImage(img, dir, digest string, in io.Reader, out io.Writer) error {
 		return nil
 	}
 	root := repoRoot()
-	if err := buildFlavor(root, dir, img, filepath.Join(root, "assets/vmlinux"), filepath.Join(root, ".out/initrd.cpio"),
-		filepath.Join(root, "bin/agentd"), image.VMConfig{CPUs: 4, MemoryMiB: 4096, DiskGiB: 8}); err != nil {
+	return buildProjectImage(img, dir, digest, filepath.Join(root, "assets/vmlinux"), filepath.Join(root, ".out/initrd.cpio"),
+		filepath.Join(root, "bin/agentd"), image.VMConfig{CPUs: 4, MemoryMiB: 4096, DiskGiB: 8})
+}
+
+// buildProjectImage builds a project flavor's image from its snapshot dir,
+// and records the digest it was built from next to it.
+func buildProjectImage(img, dir, digest, kernel, initrd, agentd string, vm image.VMConfig) error {
+	if err := buildFlavor(repoRoot(), dir, img, kernel, initrd, agentd, vm); err != nil {
 		return err
 	}
 	return os.WriteFile(img+".flavor", []byte(digest+"\n"), 0o644) // #nosec G306 -- a content digest, not a secret

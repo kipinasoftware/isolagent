@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -32,6 +34,15 @@ type Settings struct {
 	ReadOnly    []string `toml:"read_only"`    // host folders shared read-only, at the same path in the sandbox
 	Flavor      string   `toml:"flavor"`       // a project's own flavor: a folder in the project, like .isolagent/claude-dev
 	ModelAccess string   `toml:"model_access"` // subscription, bedrock or vertex, one configured in config.toml
+	// The VM's size, in a flavor's file only: 0 leaves config.toml's. A
+	// project's file can't set them, since the agent writes it.
+	CPUs      uint   `toml:"cpus"`
+	MemoryMiB uint64 `toml:"memory_mib"`
+	// Kits, in a flavor's file only: kits/<name>/ folders next to the
+	// flavor, built into its image after its own Dockerfile.
+	Kits []string `toml:"kits"`
+	// Env, in a kit's file only: NAME=value pairs the agent's sessions get.
+	Env []string `toml:"env"`
 	// Raw is the file as read, which is what the user approves.
 	Raw []byte `toml:"-"`
 }
@@ -78,8 +89,63 @@ func ParseSettings(path string, raw []byte) (*Settings, error) {
 	if s.ModelAccess != "" {
 		badModel = CheckModelAccess(s.ModelAccess)
 	}
-	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel); err != nil {
+	// A key that's set to 0 is a mistake, not "the default".
+	var badCPUs, badMem error
+	if md.IsDefined("cpus") {
+		badCPUs = checkCPUs(s.CPUs)
+	}
+	if md.IsDefined("memory_mib") {
+		badMem = checkMemory(s.MemoryMiB)
+	}
+	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel, badCPUs, badMem, checkKitNames(s.Kits), checkEnv(s.Env)); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return s, nil
+}
+
+// KitsDir is the folder of a flavor's kits: kits/ next to the flavor, in
+// flavors_dir.
+func KitsDir(flavorDir string) string {
+	return filepath.Join(filepath.Dir(flavorDir), "kits")
+}
+
+var kitName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+func checkKitNames(names []string) error {
+	seen := map[string]bool{}
+	for _, n := range names {
+		if !kitName.MatchString(n) {
+			return fmt.Errorf("kits: %q: use lowercase letters, digits and single dashes", n)
+		}
+		if seen[n] {
+			return fmt.Errorf("kits: %q is listed twice", n)
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
+var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func checkEnv(env []string) error {
+	for _, e := range env {
+		if k, _, ok := strings.Cut(e, "="); !ok || !varName.MatchString(k) {
+			return fmt.Errorf("env: %q: use NAME=value", e)
+		}
+	}
+	return nil
+}
+
+// LoadKit reads the isolagent.toml of the kit in dir; no file is a kit with
+// no settings. Only allow, tunnel_ports, setup and env belong there.
+func LoadKit(dir string) (*Settings, error) {
+	path := filepath.Join(dir, FlavorFile)
+	s, err := LoadSettings(path)
+	if err != nil || s == nil {
+		return &Settings{}, err
+	}
+	if len(s.Kits) > 0 || s.Flavor != "" || s.ModelAccess != "" || len(s.ReadOnly) > 0 || s.CPUs != 0 || s.MemoryMiB != 0 {
+		return nil, fmt.Errorf("%s: a kit's file has only allow, tunnel_ports, setup and env", path)
 	}
 	return s, nil
 }

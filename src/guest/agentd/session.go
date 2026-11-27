@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,8 +26,12 @@ import (
 const (
 	// drainTimeout bounds how long output is still forwarded after the process
 	// exits. Without it, a background job holding the terminal open would keep
-	// the session alive.
+	// the session alive. Under a pty it's counted from the exit; with pipes,
+	// from the last output (see pumpOutput).
 	drainTimeout = 100 * time.Millisecond
+	// drainCap bounds the pipe drain as a whole: a background job writing more
+	// often than drainTimeout would otherwise keep the session open forever.
+	drainCap = 2 * time.Second
 	// hangupGrace is how long a process gets to exit after SIGHUP before SIGKILL.
 	hangupGrace = 2 * time.Second
 )
@@ -58,6 +63,8 @@ func fromHost(a net.Addr) bool {
 type proc struct {
 	cmd     *exec.Cmd
 	out     *os.File                      // the process's output; reads honour deadlines
+	errOut  *os.File                      // its stderr, when the session keeps it apart; else nil
+	tty     bool                          // out is a pty
 	in      io.Writer                     // the process's input
 	closeIn func() error                  // end of input
 	resize  func(rows, cols uint16) error // change the window size
@@ -87,6 +94,16 @@ func runSession(conn io.ReadWriter) (code int, err error) {
 	if h.TTY {
 		start = startTTY
 	}
+	if h.SeparateStderr {
+		if h.TTY {
+			return -1, errors.New("a session with a tty has one output: stderr can't be kept apart")
+		}
+		// The host's proof that this agentd keeps the streams apart, before
+		// the process can have printed anything.
+		if err := proto.WriteFrame(conn, proto.FrameStderr, nil); err != nil {
+			return -1, err
+		}
+	}
 	p, err := start(cmd, h)
 	if err != nil {
 		return -1, err
@@ -98,20 +115,14 @@ func runSession(conn io.ReadWriter) (code int, err error) {
 		log.Printf("session %d: ended after %v, code %d", pid, time.Since(started).Round(time.Millisecond), code)
 	}()
 
-	outDone := make(chan struct{})
-	go func() {
-		defer close(outDone)
-		buf := make([]byte, 32*1024)
-		for {
-			n, err := p.out.Read(buf)
-			if n > 0 && proto.WriteFrame(conn, proto.FrameStdout, buf[:n]) != nil {
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	var exited atomic.Bool
+	outs := []*os.File{p.out}
+	outDone := make(chan struct{}, 2)
+	go func() { pumpOutput(conn, p.out, proto.FrameStdout, &exited, p.tty); outDone <- struct{}{} }()
+	if p.errOut != nil {
+		outs = append(outs, p.errOut)
+		go func() { pumpOutput(conn, p.errOut, proto.FrameStderr, &exited, false); outDone <- struct{}{} }()
+	}
 	// Buffered so these goroutines never block once nobody is listening. The
 	// input pump ends when serveSession closes conn.
 	inDone := make(chan error, 1)
@@ -121,15 +132,54 @@ func runSession(conn io.ReadWriter) (code int, err error) {
 
 	select {
 	case err := <-waitDone:
-		if err := p.out.SetReadDeadline(time.Now().Add(drainTimeout)); err != nil {
-			log.Printf("session: output drain deadline: %v", err)
+		exited.Store(true)
+		for _, f := range outs {
+			if err := f.SetReadDeadline(time.Now().Add(drainTimeout)); err != nil {
+				log.Printf("session: output drain deadline: %v", err)
+			}
 		}
-		<-outDone
+		for range outs {
+			<-outDone
+		}
 		return exitCode(err)
 	case err := <-inDone:
 		// The host went away (or broke protocol): hang up, like closing a terminal window.
 		hangup(cmd.Process.Pid, waitDone)
 		return -1, fmt.Errorf("session input: %w", err)
+	}
+}
+
+// pumpOutput forwards what the process writes to f as frames of type typ,
+// until f ends or its read deadline passes: runSession sets one when the
+// process exits, so a background job holding f open can't keep the session
+// alive. With pipes the deadline is moved on before each read once the
+// process has exited: what it wrote is all sent, however long the host takes
+// to read it, and the session ends once nothing has come for drainTimeout,
+// or drainCap after the exit was first seen, whichever comes first.
+// (A deadline that passed while a frame waited for the host would otherwise
+// drop the rest of a large output.) A pty keeps the fixed deadline: a
+// background job printing to the terminal must not hold the session.
+func pumpOutput(conn io.Writer, f *os.File, typ proto.FrameType, exited *atomic.Bool, tty bool) {
+	buf := make([]byte, 32*1024)
+	var last time.Time
+	for {
+		if !tty && exited.Load() {
+			if last.IsZero() {
+				last = time.Now().Add(drainCap)
+			}
+			d := time.Now().Add(drainTimeout)
+			if d.After(last) {
+				d = last
+			}
+			_ = f.SetReadDeadline(d)
+		}
+		n, err := f.Read(buf)
+		if n > 0 && proto.WriteFrame(conn, typ, buf[:n]) != nil {
+			return
+		}
+		if err != nil {
+			return
+		}
 	}
 }
 
@@ -227,6 +277,7 @@ func startTTY(cmd *exec.Cmd, h proto.SessionHeader) (*proc, error) {
 	return &proc{
 		cmd:     cmd,
 		out:     ptmx,
+		tty:     true,
 		in:      ptmx,
 		closeIn: func() error { return nil }, // a terminal has no end of input; Ctrl-D is just a byte
 		resize:  func(rows, cols uint16) error { return setsize(ptmx, rows, cols) },
@@ -235,37 +286,85 @@ func startTTY(cmd *exec.Cmd, h proto.SessionHeader) (*proc, error) {
 }
 
 // startPipes starts cmd with plain pipes: stdin, and stdout and stderr merged
-// into one output, as in a docker build log. The process gets its own process
-// group, so hangup reaches its children too.
-func startPipes(cmd *exec.Cmd, _ proto.SessionHeader) (*proc, error) {
-	inR, inW, err := os.Pipe()
+// into one output, as in a docker build log, or each on its own pipe when the
+// header asks (SeparateStderr). The process gets its own process group, so
+// hangup reaches its children too.
+func startPipes(cmd *exec.Cmd, h proto.SessionHeader) (*proc, error) {
+	var files []*os.File // every pipe end, closed on failure
+	pipe := func() (r, w *os.File, err error) {
+		if r, w, err = os.Pipe(); err == nil {
+			files = append(files, r, w)
+		}
+		return r, w, err
+	}
+	closeAll := func() {
+		for _, f := range files {
+			f.Close()
+		}
+	}
+	inR, inW, err := pipe()
 	if err != nil {
 		return nil, err
 	}
-	outR, outW, err := os.Pipe()
+	outR, outW, err := pipe()
 	if err != nil {
-		inR.Close()
-		inW.Close()
+		closeAll()
 		return nil, err
 	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, outW
+	var errR *os.File
+	errW := outW
+	if h.SeparateStderr {
+		if errR, errW, err = pipe(); err != nil {
+			closeAll()
+			return nil, err
+		}
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	cmd.SysProcAttr.Setpgid = true
 	err = startTracked(cmd, cmd.Start)
-	inR.Close() // the child has its own copies now
-	outW.Close()
 	if err != nil {
-		inW.Close()
-		outR.Close()
+		closeAll()
 		return nil, err
 	}
+	inR.Close() // the child has its own copies now
+	outW.Close()
+	if errR != nil {
+		errW.Close()
+	}
+	// The process may stop reading before the host stops sending (it closed
+	// its stdin, or it's exiting): the rest of the input is dropped, and the
+	// session still ends with the process's own exit code.
 	return &proc{
 		cmd:     cmd,
 		out:     outR,
-		in:      inW,
-		closeIn: inW.Close,
+		errOut:  errR,
+		in:      &discardAfterError{w: inW},
+		closeIn: func() error { inW.Close(); return nil }, // a second end of input is nothing new
 		resize:  func(uint16, uint16) error { return errors.New("resize needs a session with a tty") },
-		close:   func() { inW.Close(); outR.Close() },
+		close: func() {
+			inW.Close()
+			outR.Close()
+			if errR != nil {
+				errR.Close()
+			}
+		},
 	}, nil
+}
+
+// discardAfterError writes to w until a write fails, then accepts and drops
+// everything.
+type discardAfterError struct {
+	w      io.Writer
+	failed bool
+}
+
+func (d *discardAfterError) Write(p []byte) (int, error) {
+	if !d.failed {
+		if _, err := d.w.Write(p); err != nil {
+			d.failed = true
+		}
+	}
+	return len(p), nil
 }
 
 // pumpInput feeds Stdin frames to the process, with an empty one meaning end

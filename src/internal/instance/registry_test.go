@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,12 +65,13 @@ func TestLockHelper(t *testing.T) {
 
 func TestInfo(t *testing.T) {
 	dir := t.TempDir()
-	want := Info{Name: "claude-sandbox-x", Flavor: "claude-sandbox", Workdir: "/Users/me/x", PID: 42, Started: time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)}
+	want := Info{Name: "claude-sandbox-x", Flavor: "claude-sandbox", Workdir: "/Users/me/x", PID: 42, Started: time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC),
+		GuestWorkdir: "/work", StateDir: "/data/state/claude-sandbox", Shares: []ShareInfo{{Host: "/Users/me/x", Guest: "/work"}, {Host: "/Users/me/docs", Guest: "/Users/me/docs", ReadOnly: true}}}
 	if err := WriteInfo(dir, want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := ReadInfo(dir)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v", got, err)
 	}
 	if _, err := ReadInfo(t.TempDir()); err == nil {

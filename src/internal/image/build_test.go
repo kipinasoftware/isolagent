@@ -524,3 +524,98 @@ func TestBuildNetwork(t *testing.T) {
 		}
 	})
 }
+
+// kitDir writes a kit's files into a temporary folder.
+func kitDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestBuildKits(t *testing.T) {
+	var log bytes.Buffer
+	opts := buildOpts(t, `FROM debian:bookworm-slim
+RUN useradd -m claude
+ARG FLAVOR_ARG=kept
+USER claude
+WORKDIR /work
+`, &log)
+	opts.Kits = []Kit{
+		{Name: "node", SHA256: "h1", Dir: kitDir(t, map[string]string{
+			"Dockerfile": "ARG V=22\nENV NODE_HOME=/opt/node\nUSER nobody\nWORKDIR /opt\nRUN install $V\nCOPY n.sh /usr/local/bin/n.sh\n",
+			"n.sh":       "NODE SCRIPT",
+		})},
+		{Name: "gh", SHA256: "h2", Dir: kitDir(t, map[string]string{"Dockerfile": "RUN echo gh\n"})},
+		{Name: "hosts-only", SHA256: "h3", Dir: kitDir(t, nil)}, // no Dockerfile: no steps
+	}
+	g := &fakeGuest{}
+	if err := Build(context.Background(), g, opts); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	byKind := map[string]session{}
+	for _, s := range g.sessions {
+		got = append(got, kind(s))
+		byKind[kind(s)] = s
+	}
+	want := []string{"setup", "extract", "mounts", "RUN useradd -m claude", "workdir", "workdir", "RUN install $V", "copy", "RUN echo gh", "align", "image.json", "agentd", "cleanup"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("sessions:\n got  %q\n want %q", got, want)
+	}
+	// A kit starts as root, whatever the Dockerfile's USER; its own USER
+	// and WORKDIR end with it.
+	node, gh := byKind["RUN install $V"], byKind["RUN echo gh"]
+	if node.h.User != "nobody" || node.h.Cwd != "/opt" || !slices.Contains(node.h.Env, "V=22") || slices.Contains(node.h.Env, "FLAVOR_ARG=kept") {
+		t.Errorf("node's RUN: user %q cwd %q env %q", node.h.User, node.h.Cwd, node.h.Env)
+	}
+	if gh.h.User != "root" || gh.h.Cwd != "/work" || !slices.Contains(gh.h.Env, "NODE_HOME=/opt/node") || slices.Contains(gh.h.Env, "V=22") {
+		t.Errorf("gh's RUN: user %q cwd %q env %q", gh.h.User, gh.h.Cwd, gh.h.Env)
+	}
+	if c := byKind["copy"]; c.stdin != "NODE SCRIPT" {
+		t.Errorf("kit COPY read %q, want the kit's own n.sh", c.stdin)
+	}
+	if al := byKind["align"]; !slices.Equal(al.helperArgs(), []string{"claude", "501", "20"}) {
+		t.Errorf("align: %q, want the Dockerfile's user", al.helperArgs())
+	}
+	var cfg proto.ImageConfig
+	if err := json.Unmarshal([]byte(byKind["image.json"].stdin), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	wantKits := []proto.KitRef{{Name: "node", SHA256: "h1"}, {Name: "gh", SHA256: "h2"}, {Name: "hosts-only", SHA256: "h3"}}
+	if cfg.User != "claude" || cfg.WorkingDir != "/work" || !slices.Contains(cfg.Env, "NODE_HOME=/opt/node") || !slices.Equal(cfg.Kits, wantKits) {
+		t.Errorf("image.json = %+v", cfg)
+	}
+	for _, want := range []string{"==> Step 10/12: [node] RUN install $V", "==> Step 12/12: [gh] RUN echo gh"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, log.String())
+		}
+	}
+}
+
+func TestBuildKitRejects(t *testing.T) {
+	outside := kitDir(t, map[string]string{"secret": "S"})
+	for name, df := range map[string]string{
+		"FROM":        "FROM alpine\n",
+		"ENTRYPOINT":  `ENTRYPOINT ["sh"]` + "\n",
+		"CMD":         `CMD ["sh"]` + "\n",
+		"COPY escape": "COPY ../" + filepath.Base(outside) + "/secret /x\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := buildOpts(t, "FROM debian:bookworm-slim\n", io.Discard)
+			opts.Kits = []Kit{{Name: "bad", Dir: kitDir(t, map[string]string{"Dockerfile": df})}}
+			g := &fakeGuest{}
+			err := Build(context.Background(), g, opts)
+			if err == nil || !strings.Contains(err.Error(), "kit bad") {
+				t.Fatalf("err = %v", err)
+			}
+			if name != "COPY escape" && len(g.sessions) > 0 {
+				t.Errorf("a bad fragment started the VM: %d sessions", len(g.sessions))
+			}
+		})
+	}
+}

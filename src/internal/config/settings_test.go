@@ -21,6 +21,12 @@ func TestLoadSettings(t *testing.T) {
 		{"isolagent's own port", "tunnel_ports = [3128]\n", "3128 isn't usable"},
 		{"the container proxy port", "tunnel_ports = [3129]\n", "3129 isn't usable"},
 		{"not toml", "allow = example.com\n", ProjectFile},
+		{"vm size", "cpus = 8\nmemory_mib = 16384\n", ""},
+		{"memory only", "memory_mib = 8192\n", ""},
+		{"no cpus", "cpus = 0\n", "cpus = 0: at least 1"},
+		{"too many cpus", "cpus = 65\n", "cpus = 65: too many"},
+		{"too little memory", "memory_mib = 256\n", "memory_mib = 256: at least 512"},
+		{"no memory", "memory_mib = 0\n", "memory_mib = 0: at least 512"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -40,6 +46,9 @@ func TestLoadSettings(t *testing.T) {
 			}
 			if string(p.Raw) != tt.body {
 				t.Errorf("raw %q", p.Raw)
+			}
+			if tt.name == "vm size" && (p.CPUs != 8 || p.MemoryMiB != 16384) || tt.name == "memory only" && (p.CPUs != 0 || p.MemoryMiB != 8192) {
+				t.Errorf("got %d vCPUs, %d MiB", p.CPUs, p.MemoryMiB)
 			}
 			if tt.name == "full" && (!slices.Equal(p.Allow, []string{"example.com", ".npmjs.org"}) || !slices.Equal(p.TunnelPorts, []int{5432}) || !slices.Equal(p.Setup, []string{"npm ci"})) {
 				t.Errorf("got %+v", p)
@@ -83,5 +92,44 @@ func TestSettingsModelAccess(t *testing.T) {
 	}
 	if _, err := write("model_access = \"openai\"\n"); err == nil || !strings.Contains(err.Error(), "use subscription, bedrock or vertex") {
 		t.Errorf("unknown value: %v", err)
+	}
+}
+
+func TestSettingsKitsAndEnv(t *testing.T) {
+	for body, wantErr := range map[string]string{
+		`kits = ["node", "gh-cli"]`: "",
+		`env = ["NODE_OPTIONS=--max-old-space-size=4096", "npm_config_fund=false"]`: "",
+		`kits = ["Node"]`:         `"Node": use lowercase`,
+		`kits = ["node", "node"]`: "listed twice",
+		`kits = ["../x"]`:         "use lowercase",
+		`env = ["NO_EQUALS"]`:     "use NAME=value",
+		`env = ["1BAD=x"]`:        "use NAME=value",
+	} {
+		_, err := ParseSettings("f.toml", []byte(body))
+		if (err == nil) != (wantErr == "") || err != nil && !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("%s: err = %v, want %q", body, err, wantErr)
+		}
+	}
+}
+
+func TestLoadKit(t *testing.T) {
+	dir := t.TempDir()
+	if s, err := LoadKit(dir); err != nil || s == nil || len(s.Allow) > 0 {
+		t.Errorf("a kit without a file: %+v, %v", s, err)
+	}
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(dir, FlavorFile), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("allow = [\"nodejs.org\"]\ntunnel_ports = [9229]\nsetup = [\"npm -v\"]\nenv = [\"A=1\"]\n")
+	if s, err := LoadKit(dir); err != nil || !slices.Equal(s.Allow, []string{"nodejs.org"}) || !slices.Equal(s.Env, []string{"A=1"}) {
+		t.Errorf("kit file: %+v, %v", s, err)
+	}
+	for _, body := range []string{`kits = ["gh"]`, `flavor = "x"`, `model_access = "bedrock"`, `read_only = ["~/x"]`, `cpus = 2`, `memory_mib = 1024`} {
+		write(body)
+		if _, err := LoadKit(dir); err == nil || !strings.Contains(err.Error(), "a kit's file has only") {
+			t.Errorf("%s in a kit's file: err = %v", body, err)
+		}
 	}
 }

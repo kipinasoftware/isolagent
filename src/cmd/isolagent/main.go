@@ -2,13 +2,17 @@
 //
 //	isolagent run [-c | -s id | -shell] [dir]  the flavor's agent (Claude Code) in a sandbox for dir (default: here);
 //	                                   a second run for the same dir joins the running sandbox
-//	isolagent exec [dir|name]           a second terminal (zsh) into a running sandbox
+//	isolagent up [--name n] [--json] [dir]  the same sandbox without a terminal or a first session, until down
+//	isolagent exec [dir|name] [-- cmd]  a second terminal (zsh) into a running sandbox; with --no-tty,
+//	                                   cmd on the caller's stdin, stdout and stderr
 //	isolagent ps | down [dir|name] | prune | clean [-y]   list, stop, tidy up, delete image and state
 //	isolagent allow [dir|name] <host>   let one running sandbox reach host until it stops
-//	isolagent ports [dir|name] [-p mac:guest]...  publish sandbox ports on the Mac's 127.0.0.1, and list them
+//	isolagent ports [dir|name] [-p host:guest]... [--rm port]...  publish sandbox ports on the Mac's 127.0.0.1, and list them
 //	isolagent shell [-image file [dir]] an interactive shell in a fresh VM, thrown away on exit;
 //	                                   with an image, dir (default: here) is shared as /work
 //	isolagent build <flavor-dir>        build a flavor's Dockerfile into an image, without Docker
+//	isolagent flavors [dir]             the flavors, and whether their images are built
+//	isolagent approve [dir] --hash h    approve a project's .isolagent.toml without a prompt
 //	isolagent egress-log [-summary] [dir] follow a sandbox's egress log, or summarize it
 //	isolagent logs [-console] [-prev] [-f] [dir|name]  a sandbox's supervisor or guest console log
 package main
@@ -18,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -61,7 +66,8 @@ func main() {
 	case len(os.Args) >= 2 && os.Args[1] == "egress-log":
 		os.Exit(egressLog(os.Args[2:]))
 	case len(os.Args) >= 2:
-		if cmd, ok := map[string]func([]string) int{"init": initCmd, "exec": execShell, "ps": ps, "down": down, "allow": allow, "ports": ports, "logs": logs, "top": top, "prune": prune, "clean": clean}[os.Args[1]]; ok {
+		if cmd, ok := map[string]func([]string) int{"init": initCmd, "exec": execShell, "ps": ps, "down": down, "allow": allow, "ports": ports, "logs": logs, "top": top, "prune": prune, "clean": clean,
+			"up": up, superviseCmd: supervise, "approve": approve, "flavors": flavors}[os.Args[1]]; ok {
 			os.Exit(cmd(os.Args[2:]))
 		}
 	}
@@ -94,40 +100,85 @@ func run(args []string) int {
 		return 1
 	}
 	flavorName := fs.String("flavor", "claude-sandbox", "the sandbox flavor")
-	image := fs.String("image", "", "image to boot (default <repo>/images/<flavor>.ext4)")
+	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>.ext4)")
 	cont := fs.Bool("c", false, "continue the newest agent session")
 	session := fs.String("s", "", "resume the agent session with this id")
 	shellOnly := fs.Bool("shell", false, "start zsh instead of the agent")
-	fs.Var((*portSpecs)(&o.publish), "p", "publish `host:guest` on the host's 127.0.0.1 (or one port for both); repeatable")
+	startFlags(fs, &o)
 	_ = fs.Parse(args)
-	f, err := flavor.Get(*flavorName, env.cfg)
+	f, err := pickFlavor(fs, &o, env, *flavorName, *image, true)
 	if err != nil {
 		log.Print(err)
 		return 1
-	}
-	// A project's own flavor, unless --flavor or --image picks one.
-	explicit := false
-	fs.Visit(func(fl *flag.Flag) { explicit = explicit || fl.Name == "flavor" || fl.Name == "image" })
-	if !explicit {
-		pf, img, err := projectFlavor(fs.Args(), env.home, env.cfg)
-		if err != nil {
-			log.Print(err)
-			return 1
-		}
-		if pf != nil {
-			f, o.projectFlavor, *image = *pf, pf, img
-		}
 	}
 	cmd, err := agentCmd(f, *cont, *session, *shellOnly)
 	if err != nil {
 		log.Print(err)
 		return 2
 	}
-	o.image, o.dirArgs, o.cmd, o.managed = *image, fs.Args(), cmd, true
+	o.cmd = cmd
+	return sandbox(o, env)
+}
+
+// startFlags registers what run and up share about a start: its name, its
+// published ports, and the folders it shares besides the project.
+func startFlags(fs *flag.FlagSet, o *sandboxOpts) {
+	fs.Var((*portSpecs)(&o.publish), "p", "publish `host:guest` on the host's 127.0.0.1 (or one port for both; or a range, 41000-41009); repeatable")
+	fs.StringVar(&o.name, "name", "", "the sandbox's `name`, instead of <flavor>-<folder name>: lowercase letters, digits, dashes")
+	fs.BoolVar(&o.samePath, "same-path", false, "mount the project at its host path in the sandbox instead of /work")
+	fs.Var((*dirList)(&o.share), "share", "share this host `dir` read-write, at the same path; repeatable")
+	fs.Var((*dirList)(&o.readOnly), "read-only", "share this host `dir` read-only, at the same path; repeatable")
+	fs.Var((*dirList)(&o.gitDir), "git-dir", "share this repository's `.git` read-write, at the same path, for worktrees of it in a shared folder; repeatable")
+}
+
+// dirList collects a repeated flag naming host folders, as absolute paths:
+// the supervisor may run from another directory than the command.
+type dirList []string
+
+func (d *dirList) String() string { return strings.Join(*d, ",") }
+func (d *dirList) Set(s string) error {
+	if s == "" {
+		return errors.New("want a directory")
+	}
+	if s != "~" && !strings.HasPrefix(s, "~/") {
+		abs, err := filepath.Abs(s)
+		if err != nil {
+			return err
+		}
+		s = abs
+	}
+	*d = append(*d, s)
+	return nil
+}
+
+// pickFlavor fills in what a managed start (run, up) boots: the named
+// flavor's image, or, when neither --flavor nor --image is given and
+// projectFile says to look, the project's own flavor and its image.
+func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image string, projectFile bool) (flavor.Flavor, error) {
+	f, err := flavor.Get(flavorName, env.cfg)
+	if err != nil {
+		return f, err
+	}
+	explicit := false
+	fs.Visit(func(fl *flag.Flag) {
+		explicit = explicit || fl.Name == "flavor" || fl.Name == "image"
+		o.cpusSet = o.cpusSet || fl.Name == "cpus"
+		o.memSet = o.memSet || fl.Name == "mem"
+	})
+	if !explicit && projectFile {
+		pf, img, err := projectFlavor(fs.Args(), env.home, env.cfg)
+		if err != nil {
+			return f, err
+		}
+		if pf != nil {
+			f, o.projectFlavor, image = *pf, pf, img
+		}
+	}
+	o.image, o.dirArgs, o.managed = image, fs.Args(), true
 	if o.image == "" {
 		o.image = filepath.Join(imagesDir(), f.Name+".ext4")
 	}
-	return sandbox(o, env)
+	return f, nil
 }
 
 // sandboxOpts is what shell and run start.
@@ -135,6 +186,8 @@ type sandboxOpts struct {
 	kernel, initrd string
 	cpus           *uint
 	memMiB         *uint64
+	cpusSet        bool // --cpus, --mem were given: they win over the flavor's settings
+	memSet         bool
 	image          string   // empty: the bare initrd, nothing shared
 	dirArgs        []string // the project dir, if given
 	cmd            []string // replaces the image's CMD (run: the agent); nil keeps it
@@ -145,6 +198,15 @@ type sandboxOpts struct {
 	// projectFlavor is the project's own flavor (run, from its .isolagent.toml),
 	// used only once the file and the flavor are approved.
 	projectFlavor *flavor.Flavor
+	// What the caller chose for this start (run, up): a name instead of
+	// <flavor>-<folder>, the project at its host path instead of /work, and
+	// more folders to share, each at its host path.
+	name                    string
+	samePath                bool
+	share, readOnly, gitDir []string
+	// up: this process is the supervisor isolagent up started. It asks
+	// nothing, opens no session of its own, and keeps the sandbox until down.
+	up *upMode
 }
 
 // hostEnv is what every command reads from the Mac.
@@ -155,14 +217,7 @@ type hostEnv struct {
 
 // commonFlags reads the config and registers the flags shell and run share.
 func commonFlags(fs *flag.FlagSet) (sandboxOpts, hostEnv, bool) {
-	var env hostEnv
-	var err error
-	if env.home, err = os.UserHomeDir(); err == nil {
-		env.configDir, err = os.UserConfigDir()
-	}
-	if err == nil {
-		env.cfg, err = loadConfig(env.home)
-	}
+	env, err := readHostEnv()
 	if err != nil {
 		log.Print(err)
 		return sandboxOpts{}, env, false
@@ -180,76 +235,164 @@ func commonFlags(fs *flag.FlagSet) (sandboxOpts, hostEnv, bool) {
 
 func loadConfig(home string) (*config.Config, error) { return config.Load(config.Path(home), home) }
 
+// readHostEnv finds the home and data folders and reads the config.
+func readHostEnv() (hostEnv, error) {
+	var env hostEnv
+	var err error
+	if env.home, err = os.UserHomeDir(); err == nil {
+		if env.configDir, err = os.UserConfigDir(); err == nil {
+			env.cfg, err = loadConfig(env.home)
+		}
+	}
+	return env, err
+}
+
 // sandbox boots a VM, prepares it and relays one interactive session. For a
-// managed instance that's already running, it joins that one instead.
+// managed instance that's already running, it joins that one instead. For
+// isolagent up (o.up) there's no session and no terminal: once sessions can be
+// opened it says so to up's process, and keeps the sandbox until it's stopped.
 func sandbox(o sandboxOpts, env hostEnv) int {
+	// fail is how a start that didn't happen is reported; stderr is where the
+	// user (or up's process) reads about it.
+	fail := func(err error) int { log.Print(err); return 1 }
+	var stderr io.Writer = os.Stderr
+	ask := approver{in: os.Stdin, out: os.Stderr, shared: sharedApprovals(env.configDir)}
 	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
+	if o.up != nil {
+		fail, stderr = o.up.fail, o.up.out
+		ask.in, ask.out = nil, io.Discard
+	} else if !term.IsTerminal(fd) {
 		log.Print("isolagent needs a terminal on stdin")
 		return 1
 	}
-	plan, err := planFor(o.image, o.dirArgs, o.projectFlavor, env.home, env.configDir, env.cfg)
+	plan, err := planFor(o.image, o.dirArgs, o.projectFlavor, env.home, env.configDir, env.cfg, instance.Options{Name: o.name, SamePath: o.samePath})
 	if err != nil {
-		log.Print(err)
-		return 1
+		return fail(err)
+	}
+	if o.up != nil && o.projectFlavor == nil {
+		// Reported as an image to build, before anything is started for it.
+		if _, err := os.Stat(o.image); errors.Is(err, fs.ErrNotExist) {
+			return fail(&imageNeeded{Image: o.image, Flavor: plan.Flavor.Dir})
+		}
 	}
 
 	// The flavor's settings file is yours; a project's can be the agent's
 	// work, so it's read once here and used only after approval: later edits
 	// wait for the next start.
 	var flavorSettings, project *config.Settings
+	var kits []kitManifest
 	if plan != nil && o.projectFlavor == nil { // a project's flavor is read from its approved snapshot, below
 		if flavorSettings, err = config.LoadSettings(plan.Flavor.Settings); err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
+		}
+		if err := checkKitKeys(plan.Flavor.Settings, flavorSettings, true); err != nil {
+			return fail(err)
+		}
+		// The kits come from what the image was built with; a flavor edited
+		// since only gets a warning, its kits apply after a rebuild.
+		if kits, err = readKits(o.image); err != nil {
+			return fail(err)
+		}
+		var listed []string
+		if flavorSettings != nil {
+			listed = flavorSettings.Kits
+		}
+		if why := staleKits(kits, listed, config.KitsDir(plan.Flavor.Dir)); why != "" {
+			log.Printf("%s: rebuild it to match (isolagent build %s)", why, plan.Flavor.Dir)
 		}
 	}
 	var ln net.Listener
 	var consoleLog string // the instance dir's for a managed run, else a private temp dir's
+	var info instance.Info
+	var instDir string
 	if o.managed {
-		name := instance.Name(plan.Flavor, plan.Workdir)
+		name := plan.Name
 		dir := instance.Dir(env.configDir, name)
-		lock, ok, err := instance.TryLock(dir)
-		if err != nil {
-			log.Print(err)
-			return 1
-		}
+		instDir = dir
 		sock, err := instance.SocketPath(name)
 		if err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
 		}
-		if err := openDiag(dir, ok); err != nil {
-			log.Printf("supervisor log: %v", err) // the sandbox works without it
-		}
-		if !ok {
-			// Like docker exec into the running container: no entrypoint this time.
-			log.Printf("%s is already running: joining it", name)
-			if len(o.publish) > 0 {
-				if _, err := requestPorts(sock, o.publish); err != nil {
-					log.Printf("ports: %v", err)
-				}
+		var lock *instance.Lock
+		for start := time.Now(); ; time.Sleep(200 * time.Millisecond) {
+			var ok bool
+			if lock, ok, err = instance.TryLock(dir); err != nil {
+				return fail(err)
+			} else if ok {
+				break
 			}
-			code, err := runShell(joinDial(sock), fd, proto.SessionHeader{Argv: joinArgv(o.cmd)}, nil)
-			return joinReport(dir, code, err)
+			// A name made from the folder's is also another folder's of the
+			// same name, whose sandbox has another project as its workdir; a
+			// --name can be one already in use for another folder.
+			running, _ := instance.ReadInfo(dir) // not written yet when it has just started
+			if running.Workdir != "" && running.Workdir != plan.Workdir {
+				if o.name == "" {
+					return fail(fmt.Errorf("%s is already running, for %s: this folder has the same name, and would get that one's files. Give this sandbox its own name: --name <name>", name, running.Workdir))
+				}
+				return fail(fmt.Errorf("%s is already running, for %s, not %s: stop it first (isolagent down %s), or use another --name", name, running.Workdir, plan.Workdir, name))
+			}
+			if o.up == nil {
+				if err := openDiag(dir, false); err != nil {
+					log.Printf("supervisor log: %v", err) // the sandbox works without it
+				}
+				// Like docker exec into the running container: no entrypoint this time.
+				log.Printf("%s is already running: joining it", name)
+				if o.samePath || len(o.share)+len(o.readOnly)+len(o.gitDir) > 0 || o.cpusSet || o.memSet {
+					log.Print("what a sandbox shares, and its size, are decided when it starts: --same-path, --share, --read-only, --git-dir, --cpus and --mem are ignored")
+				}
+				if len(o.publish) > 0 {
+					if _, err := requestPorts(sock, o.publish); err != nil {
+						log.Printf("ports: %v", err)
+					}
+				}
+				code, err := runShell(joinDial(sock), fd, proto.SessionHeader{Argv: joinArgv(o.cmd)}, nil)
+				return joinReport(dir, code, err)
+			}
+			// up: running means sessions can be opened. A supervisor that is
+			// still starting, or on its way out, is waited for: then it's
+			// reported, or the lock is free and this one starts.
+			st, serr := requestStatus(sock, 2*time.Second)
+			if serr == nil && !st.Stopping || errors.Is(serr, errOldSupervisor) {
+				if o.samePath || len(o.share)+len(o.readOnly)+len(o.gitDir) > 0 || o.cpusSet || o.memSet || o.up.idle > 0 || o.up.noProjectFile {
+					log.Print("what a sandbox shares, and its size, --idle-timeout and --no-project-file, are decided when it starts: ignored for this one, which is running already")
+				}
+				if len(o.publish) > 0 {
+					if _, err := requestPorts(sock, o.publish); err != nil {
+						log.Printf("ports: %v", err)
+					}
+				}
+				return o.up.running(running, name, dir)
+			}
+			if time.Since(start) > upWait {
+				return fail(fmt.Errorf("%s is being started or stopped by another isolagent, and wasn't ready within %v", name, upWait))
+			}
 		}
 		defer lock.Release()
+		if err := openDiag(dir, true); err != nil {
+			log.Printf("supervisor log: %v", err) // the sandbox works without it
+		}
 		consoleLog = filepath.Join(dir, "console.log") // kept: it's where a guest crash shows
 		if project, err = config.LoadSettings(filepath.Join(plan.Workdir, config.ProjectFile)); err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
+		}
+		if o.up != nil && o.up.noProjectFile {
+			project = nil
+		}
+		if err := noVMSize(filepath.Join(plan.Workdir, config.ProjectFile), project); err != nil {
+			return fail(err)
+		}
+		if err := checkKitKeys(filepath.Join(plan.Workdir, config.ProjectFile), project, false); err != nil {
+			return fail(err)
 		}
 		if o.projectFlavor != nil {
-			if flavorSettings, err = useProjectFlavor(plan, project, dir, o.image, os.Stdin, os.Stderr); err != nil {
-				log.Print(err)
-				return 1
+			if flavorSettings, err = useProjectFlavor(plan, project, dir, o.image, ask); err != nil {
+				return fail(err)
 			}
 			log.Printf("using %s, with the flavor %s", filepath.Join(plan.Workdir, config.ProjectFile), o.projectFlavor.Dir)
 		} else if project != nil {
-			use, err := approveProject(project, nil, plan.Workdir, dir, os.Stdin, os.Stderr)
+			use, err := ask.project(project, nil, plan.Workdir, dir)
 			if err != nil {
-				log.Print(err)
-				return 1
+				return fail(err)
 			}
 			if !use {
 				log.Printf("starting without %s", config.ProjectFile)
@@ -258,16 +401,18 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				log.Printf("using %s", filepath.Join(plan.Workdir, config.ProjectFile))
 			}
 		}
-		info := instance.Info{Name: name, Flavor: plan.Flavor.Name, Workdir: plan.Workdir, PID: os.Getpid(), Started: time.Now()}
+		if err := vmSize(&o, flavorSettings); err != nil {
+			return fail(err)
+		}
+		info = instance.Info{Name: name, Flavor: plan.Flavor.Name, Workdir: plan.Workdir, PID: os.Getpid(), Started: time.Now(),
+			GuestWorkdir: plan.GuestWorkdir, StateDir: plan.StateHost(), CPUs: *o.cpus, MemoryMiB: *o.memMiB}
 		if err := instance.WriteInfo(dir, info); err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
 		}
 		defer os.Remove(filepath.Join(dir, "instance.json"))
 		os.Remove(sock) // left by a crashed supervisor: the lock says nobody's using it
 		if ln, err = net.Listen("unix", sock); err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
 		}
 		defer os.Remove(sock)
 		defer ln.Close()
@@ -276,12 +421,16 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		// From here on, env.cfg keeps only the provider this sandbox uses.
 		cfg, choice, from, err := modelAccess(env.cfg, flavorSettings, project)
 		if err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
 		}
 		env.cfg, plan.Flavor = cfg, plan.Flavor.WithConfig(cfg)
 		if from != "" {
 			log.Printf("model access: %s (from %s)", choice, from)
+		}
+		// The caller's own shares first: a settings file's read_only that
+		// overlaps one is the one that's skipped.
+		if err := plan.AddShares(o.share, o.readOnly, o.gitDir, env.home); err != nil {
+			return fail(err)
 		}
 		for _, s := range []*config.Settings{flavorSettings, project} {
 			if s != nil {
@@ -291,30 +440,37 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		for _, n := range plan.Notes {
 			log.Print(n)
 		}
+		if o.managed { // now that the shares are known
+			info.Shares = plan.ShareInfos()
+			if err := instance.WriteInfo(instDir, info); err != nil {
+				return fail(err)
+			}
+		}
 	}
 
 	// From here to the agent's first screen the user waits: a spinner on
-	// stderr says what for. Log lines and setup output go through it.
+	// stderr says what for. Log lines and setup output go through it. For up
+	// each step is a line of its own.
 	what := "sandbox"
 	if plan != nil {
-		what = instance.Name(plan.Flavor, plan.Workdir)
+		what = plan.Name
 	}
-	pr := startProgress(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())), what)
+	pr := startProgress(stderr, o.up == nil && term.IsTerminal(int(os.Stderr.Fd())), what)
+	pr.lines = o.up != nil
 	setLogOutput(pr)
 	finished := false
 	finish := func(msg string) {
 		if !finished {
 			finished = true
 			pr.Finish(msg)
-			setLogOutput(os.Stderr)
+			setLogOutput(stderr)
 		}
 	}
 	defer finish("")
 
 	if consoleLog == "" {
 		if consoleLog, err = tempLog("console.log"); err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
 		}
 	}
 	vmCfg := vm.Config{Kernel: o.kernel, Initrd: o.initrd, CPUs: *o.cpus, MemoryMiB: *o.memMiB, ConsoleLog: consoleLog}
@@ -324,8 +480,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		pr.Step("cloning the image")
 		clone, err := cloneImage(o.image)
 		if err != nil {
-			log.Print(err)
-			return 1
+			return fail(err)
 		}
 		defer os.Remove(clone)
 		// Booting from the image's disk; empty argv makes agentd run the
@@ -336,8 +491,11 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	pr.Step("booting the VM")
 	m, err := vm.Start(vmCfg)
 	if err != nil {
-		log.Print(err)
-		return 1
+		return fail(err)
+	}
+	headless := slices.Contains(m.Hello().Features, proto.FeatureStderr)
+	if o.up != nil && !headless {
+		log.Print("this image was built before isolagent exec --no-tty existed: until it's rebuilt (isolagent build), only sessions with a terminal work in it")
 	}
 
 	// Shares, host files, the egress gate and credentials are in place before
@@ -346,24 +504,44 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	code := 0
 	var extraEnv []string
 	var gw *gateway
+	// Sessions start in the project: the image's WORKDIR is /work, so only a
+	// project mounted somewhere else has to be named.
+	cwd := ""
+	if plan != nil && plan.GuestWorkdir != instance.GuestWork {
+		cwd = plan.GuestWorkdir
+	}
 	if plan != nil {
-		if extraEnv, gw, err = prepare(m, plan, env, flavorSettings, project, pr); gw != nil {
+		if extraEnv, gw, err = prepare(m, plan, env, flavorSettings, project, kits, pr); gw != nil {
 			defer gw.stop()
 		}
 	}
-	if setup := setupCommands(flavorSettings, project); err == nil && len(setup) > 0 {
+	if setup := append(kitSetup(kits), setupCommands(flavorSettings, project)...); err == nil && len(setup) > 0 {
 		run := func(h proto.SessionHeader) (int, error) {
 			pr.stepf("running setup: %s", shortCmd(h.Argv[len(h.Argv)-1]))
+			h.Cwd = cwd
 			return m.Run(h, nil, pr)
 		}
 		if serr := runSetup(run, setup, extraEnv); serr != nil {
 			log.Printf("%v; the agent starts anyway", serr)
 		}
 	}
+	if err == nil && o.up != nil {
+		// No first session runs the image's ENTRYPOINT here, and later ones
+		// never do: it runs once now, since it's what puts the host's
+		// instructions and settings where the agent reads them.
+		pr.Step("running the image's entrypoint")
+		ecode, eerr := m.Run(proto.SessionHeader{Cmd: []string{"true"}, ExtraEnv: extraEnv, Cwd: cwd}, nil, pr)
+		if eerr != nil {
+			err = fmt.Errorf("the image's entrypoint: %w", eerr)
+		} else if ecode != 0 {
+			err = fmt.Errorf("the image's entrypoint exited with %d", ecode)
+		}
+	}
 	clockStop := make(chan struct{})
 	defer close(clockStop)
 	go m.KeepClock(clockStop, 30*time.Second)
 	down := make(chan struct{})
+	var ctl *control
 	if err == nil && ln != nil {
 		var once sync.Once
 		pub := newPublisher(func() (net.Conn, error) { return m.Dial(proto.PublishPort) }, gw.proxy.TunnelPorts)
@@ -373,14 +551,35 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				log.Printf("ports: %v", err) // the agent still works without it
 			}
 		}
-		go serveControl(ln, m.DialSession, extraEnv, func() { once.Do(func() { close(down) }) }, gw.allow, gw.allowed, pub, guestQueries(m.Call))
+		ctl = &control{dial: m.DialSession, env: extraEnv, cwd: cwd, features: m.Hello().Features,
+			down: func() { once.Do(func() { close(down) }) }, allow: gw.allow, allowed: gw.allowed, pub: pub, query: guestQueries(m.Call)}
+		if o.up != nil {
+			ctl.idle = o.up.idle
+		}
+		go ctl.serve(ln)
 	}
-	if err == nil {
+	switch {
+	case err != nil:
+	case o.up != nil:
 		finish("ready")
-		code, err = runShell(m.DialSession, fd, proto.SessionHeader{Argv: argv, Cmd: o.cmd, ExtraEnv: extraEnv}, down)
+		// up's process has what it waited for, and may be gone from here on:
+		// nothing more is written to it.
+		stderr = io.Discard
+		setLogOutput(stderr)
+		o.up.ready(info, instDir)
+		ctl.watchIdle()
+		diag.Printf("stopping: %s", o.up.wait(down, m))
+	default:
+		finish("ready")
+		closed := func() {}
+		if ctl != nil {
+			closed = ctl.sessionOpened()
+		}
+		code, err = runShell(m.DialSession, fd, proto.SessionHeader{Argv: argv, Cmd: o.cmd, ExtraEnv: extraEnv, Cwd: cwd}, down)
+		closed()
+		diag.Printf("first session over (code %d, %v): shutting the VM down", code, err)
 	}
 	finish("")
-	diag.Printf("first session over (code %d, %v): shutting the VM down", code, err)
 	if errors.Is(err, errStoppedByDown) {
 		log.Print(err)
 		err = nil
@@ -390,7 +589,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		log.Printf("shutdown: %v", serr)
 		keepLog = true
 	}
-	if err != nil {
+	if err != nil && o.up == nil {
 		log.Print(err)
 	}
 	if keepLog {
@@ -399,6 +598,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			log.Printf("supervisor log: %s", filepath.Join(filepath.Dir(consoleLog), "supervisor.log"))
 		}
 		if err != nil {
+			if o.up != nil {
+				return fail(err) // last: it ends what up's process reads
+			}
 			return 1
 		}
 		return code
@@ -430,23 +632,24 @@ func report(code int, err error) int {
 // prepare starts the gate, mounts and pushes, and gathers the env the agent
 // gets: proxy settings, credentials, and the flavor's own env. The caller
 // stops the returned gateway once the session is over. project, if not
-// nil, adds egress rules and tunnel ports.
-func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, project *config.Settings, pr *progress) ([]string, *gateway, error) {
+// nil, adds egress rules and tunnel ports; the image's kits add rules,
+// tunnel ports and env.
+func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, project *config.Settings, kits []kitManifest, pr *progress) ([]string, *gateway, error) {
 	pr.Step("starting the egress gate")
 	md, awsConfig, err := credentialEndpoint(env.cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	if flavorSettings != nil && len(flavorSettings.Allow) == 0 {
+	if flavorSettings != nil && len(flavorSettings.Allow)+len(kitRules(kits)) == 0 {
 		log.Printf("%s has no allow rules: all outbound traffic is denied", plan.Flavor.Settings)
 	}
-	tunnelPorts := slices.Clone(env.cfg.TunnelPorts)
+	tunnelPorts := append(slices.Clone(env.cfg.TunnelPorts), kitPorts(kits)...)
 	for _, s := range []*config.Settings{flavorSettings, project} {
 		if s != nil {
 			tunnelPorts = append(tunnelPorts, s.TunnelPorts...)
 		}
 	}
-	gw, err := startGateway(m, plan, env.configDir, md, tunnelPorts)
+	gw, err := startGateway(m, plan, env.configDir, md, tunnelPorts, kitRules(kits))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -535,7 +738,9 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 		}
 		gw.proxy.CA, gw.proxy.Inject = ca, inj // before the agent starts: no traffic yet
 	}
-	agentEnvs := append(agentEnv(env.cfg, plan.Flavor, c, !inj.Empty()), timezoneEnv()...)
+	// Kits' env first: the guest keeps the last of a name, so isolagent's own and the flavor's win.
+	agentEnvs := append(kitEnv(kits), agentEnv(env.cfg, plan.Flavor, c, !inj.Empty())...)
+	agentEnvs = append(agentEnvs, timezoneEnv()...)
 	agentEnvs = append(agentEnvs, plan.Env...) // this sandbox's own database, if the agent has one
 	// Rootless Docker, in images that have it; the agent works without it.
 	pr.Step("starting Docker")
@@ -706,6 +911,51 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 }
 
 var errStoppedByDown = errors.New("stopped by isolagent down")
+
+// runPipes relays one session without a terminal between this process's
+// stdin, stdout and stderr and a running sandbox (exec --no-tty): nothing but
+// the command's own stdout is written to stdout. SIGHUP, SIGTERM and SIGINT
+// close the connection, which makes agentd hang up the command's process
+// group; the result is then 128 + the signal, as a shell reports it.
+func runPipes(dial func() (net.Conn, error), h proto.SessionHeader) (int, error) {
+	conn, err := dial()
+	if err != nil {
+		return 0, fmt.Errorf("open session: %w", err)
+	}
+	defer conn.Close()
+
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(sigs)
+	stopped := make(chan syscall.Signal, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case s := <-sigs:
+			diag.Printf("got %v: hanging up the session", s)
+			stopped <- s.(syscall.Signal)
+			conn.Close()
+		case <-done:
+		}
+	}()
+
+	diag.Printf("session %q: started, without a tty", h.Argv)
+	code, msg, err := relayPipes(conn, h, os.Stdin, os.Stdout, os.Stderr)
+	diag.Printf("session %q: ended, code %d, guest error %q, relay error %v", h.Argv, code, msg, err)
+	select {
+	case s := <-stopped:
+		return 128 + int(s), nil
+	default:
+	}
+	if err != nil {
+		return 0, err
+	}
+	if msg != "" {
+		return 0, errors.New(msg)
+	}
+	return code, nil
+}
 
 // cutShort ends the program's last screen when a session is stopped from
 // outside: colours reset, and the message that follows starts on a clean line
