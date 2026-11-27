@@ -1087,7 +1087,8 @@ env          = ["NODE_OPTIONS=--max-old-space-size=4096"]
 
 `<data>` below is `~/Library/Application Support/isolagent/` on macOS, and
 `$XDG_CONFIG_HOME/isolagent/` (by default `~/.config/isolagent/`) on Linux. `config.toml` is read
-from `~/.config/isolagent/` on both.
+from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it follows
+`XDG_CONFIG_HOME` too.
 
 | Path | What |
 |---|---|

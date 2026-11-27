@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -293,5 +294,29 @@ func TestWithModelAccess(t *testing.T) {
 	none, _ := load(t, flavors)
 	if _, err := none.WithModelAccess(UseBedrock); err == nil || !strings.Contains(err.Error(), "no [bedrock]") {
 		t.Errorf("unconfigured bedrock: %v", err)
+	}
+}
+
+// #41: on Linux config.toml follows XDG_CONFIG_HOME, as images, state and
+// approvals (os.UserConfigDir) do; macOS keeps ~/.config.
+func TestPathFollowsXDGOnLinux(t *testing.T) {
+	home, xdg := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	want := filepath.Join(xdg, "isolagent", "config.toml")
+	if runtime.GOOS == "darwin" {
+		want = filepath.Join(home, ".config", "isolagent", "config.toml")
+	}
+	if got := Path(home); got != want {
+		t.Errorf("Path = %s, want %s", got, want)
+	}
+	if runtime.GOOS != "darwin" {
+		dir, _ := os.UserConfigDir()
+		if filepath.Dir(Path(home)) != filepath.Join(dir, "isolagent") {
+			t.Errorf("config.toml in %s, the other files in %s", filepath.Dir(Path(home)), dir)
+		}
+	}
+	t.Setenv("XDG_CONFIG_HOME", "relative/ignored")
+	if got := Path(home); got != filepath.Join(home, ".config", "isolagent", "config.toml") {
+		t.Errorf("a relative XDG_CONFIG_HOME: %s", got)
 	}
 }
