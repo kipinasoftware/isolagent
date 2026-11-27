@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/kipinasoftware/isolagent/internal/proto"
 )
 
 const dialTimeout = 10 * time.Second
@@ -50,9 +52,10 @@ func (p *Proxy) ServePlain(c net.Conn) { p.serve(c, false) }
 
 func (p *Proxy) serve(c net.Conn, inject bool) {
 	defer c.Close()
-	br := bufio.NewReader(c)
+	rr := proto.NewRequestReader(c)
+	br := rr.R
 	for {
-		req, err := http.ReadRequest(br)
+		req, err := rr.ReadRequest()
 		if err != nil {
 			return
 		}

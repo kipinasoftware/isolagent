@@ -62,7 +62,7 @@ func controlServer(t *testing.T, dialErr error) (sock string, opened chan proto.
 		}
 		return strings.ToLower(h), nil
 	}
-	go serveControl(ln, dial, []string{"HTTPS_PROXY=http://127.0.0.1:3128", "GIT_AUTHOR_NAME=Erkka"}, func() { downs.Add(1) }, allow, func() []string { return []string{"example.com", ".npmjs.org"} }, newPublisher(fakeGuest, nil))
+	go serveControl(ln, dial, []string{"HTTPS_PROXY=http://127.0.0.1:3128", "GIT_AUTHOR_NAME=Erkka"}, func() { downs.Add(1) }, allow, func() []string { return []string{"example.com", ".npmjs.org"} }, newPublisher(fakeGuest, nil), fakeQuery)
 	return sock, opened, downs
 }
 

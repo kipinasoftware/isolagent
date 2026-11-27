@@ -47,6 +47,7 @@ var synopses = map[string]string{
 	"run":        "isolagent run [--flavor name] [-c | -s id] [--shell] [-p host:guest]... [dir]",
 	"exec":       "isolagent exec [--flavor name] [dir|name]",
 	"ps":         "isolagent ps",
+	"top":        "isolagent top [--flavor name] [--interval d]",
 	"down":       "isolagent down [--flavor name] [dir|name]",
 	"allow":      "isolagent allow [--flavor name] [--save] [dir|name] <host>",
 	"ports":      "isolagent ports [--flavor name] [dir|name] [-p host:guest]...",
@@ -65,6 +66,7 @@ var descriptions = map[string]string{
 	"run":        "start the flavor's agent in a sandbox for dir (default: here), or join the running one",
 	"exec":       "a second terminal (zsh) in a running sandbox",
 	"ps":         "list running sandboxes",
+	"top":        "live CPU, memory, disk and egress of running sandboxes",
 	"down":       "stop a sandbox",
 	"allow":      "let one running sandbox reach host (or .domain) until it stops; --save writes its allowed hosts to the project's .isolagent.toml",
 	"ports":      "publish sandbox ports on the host's 127.0.0.1; with no -p, list them",
@@ -82,7 +84,7 @@ var commandGroups = []struct {
 	cmds  []string
 }{
 	{"Set up", []string{"init", "build"}},
-	{"Sandboxes", []string{"run", "exec", "ps", "down", "logs"}},
+	{"Sandboxes", []string{"run", "exec", "ps", "top", "down", "logs"}},
 	{"Network", []string{"allow", "ports", "egress-log"}},
 	{"Maintenance", []string{"shell", "prune", "clean"}},
 }

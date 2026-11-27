@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kipinasoftware/isolagent/internal/proto"
 )
 
 // Injector adds credentials to requests for the hosts it applies to.
@@ -56,9 +58,9 @@ func (p *Proxy) intercept(c net.Conn, br *bufio.Reader, host, rule string) {
 		IdleConnTimeout:    30 * time.Second,
 	}
 	defer upstream.CloseIdleConnections()
-	cbr := bufio.NewReader(tc)
+	rr := proto.NewRequestReader(tc)
 	for {
-		req, err := http.ReadRequest(cbr)
+		req, err := rr.ReadRequest()
 		if err != nil {
 			return
 		}

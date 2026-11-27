@@ -208,12 +208,13 @@ isolagent run                  # Claude Code in a fresh microVM, the project as 
 The first time, log in inside Claude Code (`/login`). The login is kept on the host and reused by
 every later sandbox of that flavor.
 
-In a second terminal:
+In a second terminal, in the same project folder:
 
 ```sh
 isolagent exec                 # a zsh in the same sandbox
 isolagent egress-log           # watch what it reaches, live, in color
 isolagent ps                   # running sandboxes
+isolagent top                  # live CPU, memory, disk and egress of each
 isolagent down                 # stop it (or just quit the agent)
 ```
 
@@ -233,6 +234,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent run [flags] [dir]` | Start the flavor's agent in a sandbox for `dir` (default: here). If one is already running for `dir`, join it instead. |
 | `isolagent exec [dir\|name]` | A second terminal (zsh) in a running sandbox. |
 | `isolagent ps` | List running sandboxes: name, project, supervisor PID, uptime. |
+| `isolagent top [--flavor name] [--interval d]` | Live view of running sandboxes: guest CPU (with a short history), memory, root disk, and egress requests allowed/denied since `top` started. A sandbox with a request just denied turns red. `↑`/`↓` select a sandbox; `e` shows its destinations (with why each was denied, including from before `top` started), `p` its processes by CPU (`s` sorts by memory); `q` quits. Piped, it prints one table. |
 | `isolagent down [dir\|name]` | Stop a sandbox. |
 | `isolagent allow [dir\|name] <host>` | Let one running sandbox reach `host` (or `.domain`) until it stops, without touching the shared rules. |
 | `isolagent allow --save [dir\|name] [<host>]` | Write the hosts allowed in a running sandbox into its project's `.isolagent.toml`, so the next start has them (after you approve the change). |

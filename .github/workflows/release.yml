@@ -1,0 +1,43 @@
+name: release
+
+# Announces each published release in #isolagent through kipina-infra's alert agent
+# (source kipina.isolagent, role GitHubActionsIsolagentRelease).
+on:
+  release:
+    types: [published]
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC for the publish role
+    steps:
+      # GitHub Markdown -> Slack mrkdwn: headings and **bold** to *bold*, "- " to bullets, code
+      # fence languages dropped, hard-wrapped lines joined (Slack keeps every newline)
+      - id: notes
+        env:
+          BODY: ${{ github.event.release.body }}
+        run: |
+          {
+            echo 'text<<EOF_NOTES'
+            printf '%s\n' "$BODY" | tr -d '\r' | awk '
+              /^```/ { fence = !fence; flush(); print "```"; next }
+              fence { print; next }
+              { gsub(/\*\*/, "*") }
+              /^$/ { flush(); print; next }
+              /^#+ / { flush(); sub(/^#+ +/, ""); print "*" $0 "*"; next }
+              /^[-*] / { flush(); sub(/^[-*] /, "• "); para = $0; next }
+              { sub(/^ +/, ""); para = para == "" ? $0 : para " " $0 }
+              END { flush() }
+              function flush() { if (para != "") { print para; para = "" } }'
+            echo EOF_NOTES
+          } >> "$GITHUB_OUTPUT"
+      - uses: kipinasoftware/kipina-infra/.github/actions/alert@main
+        with:
+          source: isolagent
+          role: GitHubActionsIsolagentRelease
+          severity: INFO
+          title: isolagent ${{ github.event.release.tag_name }} released
+          text: ${{ steps.notes.outputs.text || github.event.release.name }}
+          url: ${{ github.event.release.html_url }}
+          key: ${{ github.event.release.tag_name }} # re-publishing the same release posts once a day at most
