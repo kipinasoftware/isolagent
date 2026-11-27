@@ -290,7 +290,7 @@ func flavors(args []string) int {
 		log.Print(err)
 		return 1
 	}
-	entries, err := flavorEntries(dirArgs, env, filepath.Join(repoRoot(), "images"))
+	entries, err := flavorEntries(dirArgs, env, imagesDir())
 	if err != nil {
 		log.Print(err) // the project's flavor; the others are still listed
 		if entries == nil {

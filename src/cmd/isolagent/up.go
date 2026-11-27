@@ -180,7 +180,7 @@ func upOpts(args []string) (o sandboxOpts, env hostEnv, u *upMode, asJSON bool, 
 	}
 	u = &upMode{}
 	flavorName := fs.String("flavor", "claude-sandbox", "the sandbox flavor")
-	image := fs.String("image", "", "image to boot (default <repo>/images/<flavor>.ext4)")
+	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>.ext4)")
 	fs.DurationVar(&u.idle, "idle-timeout", 0, "stop the sandbox after this long with no open sessions, e.g. 30m (default: never)")
 	fs.BoolVar(&u.noProjectFile, "no-project-file", false, "start without the project's .isolagent.toml, approved or not")
 	fs.BoolVar(&asJSON, "json", false, "print the result as one JSON object: the sandbox, or why it wasn't started")

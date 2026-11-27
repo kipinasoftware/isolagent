@@ -100,7 +100,7 @@ func run(args []string) int {
 		return 1
 	}
 	flavorName := fs.String("flavor", "claude-sandbox", "the sandbox flavor")
-	image := fs.String("image", "", "image to boot (default <repo>/images/<flavor>.ext4)")
+	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>.ext4)")
 	cont := fs.Bool("c", false, "continue the newest agent session")
 	session := fs.String("s", "", "resume the agent session with this id")
 	shellOnly := fs.Bool("shell", false, "start zsh instead of the agent")
@@ -176,7 +176,7 @@ func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image
 	}
 	o.image, o.dirArgs, o.managed = image, fs.Args(), true
 	if o.image == "" {
-		o.image = filepath.Join(repoRoot(), "images", f.Name+".ext4")
+		o.image = filepath.Join(imagesDir(), f.Name+".ext4")
 	}
 	return f, nil
 }
@@ -974,6 +974,16 @@ func repoRoot() string {
 		return "."
 	}
 	return filepath.Dir(filepath.Dir(exe))
+}
+
+// imagesDir holds the built images: <data>/images, outside the install so
+// they survive upgrades. Falls back to the repo's images/ without a config dir.
+func imagesDir() string {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		return filepath.Join(repoRoot(), "images")
+	}
+	return filepath.Join(d, "isolagent", "images")
 }
 
 // termSize returns the terminal's size, or 24x80 if it can't be read.

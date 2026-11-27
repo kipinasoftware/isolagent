@@ -17,11 +17,11 @@ func TestBuildPaths(t *testing.T) {
 	}
 
 	dockerfile, out, err := buildPaths(root, flavor, "", input)
-	if err != nil || dockerfile != filepath.Join(flavor, "Dockerfile") || out != filepath.Join(root, "images/claude-sandbox.ext4") {
+	if err != nil || dockerfile != filepath.Join(flavor, "Dockerfile") || out != filepath.Join(imagesDir(), "claude-sandbox.ext4") {
 		t.Errorf("got %s, %s, %v", dockerfile, out, err)
 	}
 	// A trailing slash on the flavor dir must not change the image name.
-	if _, out, _ := buildPaths(root, flavor+"/", "", input); out != filepath.Join(root, "images/claude-sandbox.ext4") {
+	if _, out, _ := buildPaths(root, flavor+"/", "", input); out != filepath.Join(imagesDir(), "claude-sandbox.ext4") {
 		t.Errorf("with a trailing slash: output %s", out)
 	}
 	if _, out, _ := buildPaths(root, flavor, "/tmp/custom.ext4", input); out != "/tmp/custom.ext4" {

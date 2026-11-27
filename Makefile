@@ -1,5 +1,5 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
-.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench test sast test-guest clean
+.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release test sast test-guest clean
 
 # The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
 # UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
@@ -36,21 +36,10 @@ endif
 # (from the distribution's package manager). Both are skipped when present.
 # Defined for every OS so `make deps` says why it does nothing on a Mac.
 CLOUD_HYPERVISOR_VERSION = v54.0
-CLOUD_HYPERVISOR_URL = https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/$(CLOUD_HYPERVISOR_VERSION)/cloud-hypervisor-static
 
 deps:
 ifeq ($(UNAME_S),Linux)
-	@if command -v cloud-hypervisor >/dev/null 2>&1 || command -v cloud-hypervisor-static >/dev/null 2>&1 || [ -n "$$ISOLAGENT_CLOUD_HYPERVISOR" ] || [ -x $(BINDIR)/cloud-hypervisor ]; then \
-		echo "cloud-hypervisor: already installed"; \
-	else \
-		echo "cloud-hypervisor: downloading $(CLOUD_HYPERVISOR_VERSION) to $(BINDIR)"; \
-		mkdir -p $(BINDIR) && curl -fsSL -o $(BINDIR)/cloud-hypervisor.tmp $(CLOUD_HYPERVISOR_URL) \
-			&& chmod +x $(BINDIR)/cloud-hypervisor.tmp && mv $(BINDIR)/cloud-hypervisor.tmp $(BINDIR)/cloud-hypervisor; \
-	fi
-	@./scripts/install-virtiofsd.sh
-	@if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then \
-		echo "warning: no access to /dev/kvm: add yourself to the kvm group ('sudo usermod -aG kvm $$USER') and log in again"; \
-	fi
+	@CLOUD_HYPERVISOR_VERSION=$(CLOUD_HYPERVISOR_VERSION) BINDIR=$(BINDIR) ./scripts/install-deps.sh
 else
 	@echo "deps: nothing to install on $(UNAME_S)"
 endif
@@ -92,8 +81,14 @@ vmbench:
 # --version prints the release: the tag, or the tag plus commits since and -dirty.
 RELEASE = $(shell git describe --tags --always --dirty 2>/dev/null)
 
+# Linux builds without cgo: nothing needs it, and a static binary runs on any
+# distribution regardless of glibc. macOS needs cgo (Virtualization.framework).
+ifeq ($(UNAME_S),Linux)
+ISOLAGENT_ENV = CGO_ENABLED=0
+endif
+
 isolagent:
-	go -C src build -ldflags '-X main.release=$(RELEASE)' -o $(CURDIR)/bin/isolagent ./cmd/isolagent
+	$(ISOLAGENT_ENV) go -C src build -ldflags '-X main.release=$(RELEASE)' -o $(CURDIR)/bin/isolagent ./cmd/isolagent
 ifneq ($(UNAME_S),Linux)
 	codesign --force --sign - --entitlements vz.entitlements bin/isolagent
 endif
@@ -119,6 +114,32 @@ endif
 
 bench: all
 	./bin/vmbench $(ARGS)
+
+# Release tarball, laid out like this repo (isolagent finds its files next to
+# itself): bin/isolagent and bin/agentd, the kernel and its config, the initrd,
+# the example flavors. On the Mac, signed with SIGN_IDENTITY (hardened runtime)
+# and notarized with NOTARY_ARGS; an empty NOTARY_ARGS skips notarizing.
+SIGN_IDENTITY ?= Developer ID Application: Kipina Software Oy (2TJU5V4276)
+NOTARY_ARGS ?= --keychain-profile kipina
+DIST = .out/dist/isolagent-$(RELEASE)-$(if $(filter Linux,$(UNAME_S)),linux,darwin)-$(GOARCH_GUEST)
+
+release: isolagent initrd
+	@case "$(RELEASE)" in *dirty*) echo "release: commit or stash your changes first ($(RELEASE))"; exit 1;; esac
+	rm -rf $(DIST) && mkdir -p $(DIST)/bin $(DIST)/assets $(DIST)/.out
+	cp bin/isolagent bin/agentd $(DIST)/bin/
+	cp -L assets/vmlinux assets/config-$(KERNEL_VERSION) $(DIST)/assets/
+	cp .out/initrd.cpio $(DIST)/.out/
+	cp -R examples scripts LICENSE README.md $(DIST)/
+ifneq ($(UNAME_S),Linux)
+	codesign --force --timestamp --options runtime --entitlements vz.entitlements --sign "$(SIGN_IDENTITY)" $(DIST)/bin/isolagent
+	@if [ -n "$(NOTARY_ARGS)" ]; then \
+		ditto -c -k $(DIST)/bin/isolagent $(DIST).zip && \
+		xcrun notarytool submit $(DIST).zip $(NOTARY_ARGS) --wait | tee $(DIST).notary.log && \
+		grep -q 'status: Accepted' $(DIST).notary.log; s=$$?; rm -f $(DIST).zip $(DIST).notary.log; exit $$s; \
+	fi
+endif
+	COPYFILE_DISABLE=1 tar -C .out/dist -czf $(DIST).tar.gz $(notdir $(DIST))
+	shasum -a 256 $(DIST).tar.gz
 
 test:
 	go -C src test ./...

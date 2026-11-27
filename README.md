@@ -127,7 +127,8 @@ each fix, were checked on Ubuntu 24.04.5.
 
 **Linux, from a release.** Each tagged release has an x86_64 tarball with the binary, the guest
 kernel and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from
-step 1 are still needed (`scripts/install-virtiofsd.sh` in the tarball installs virtiofsd).
+step 1 are still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's
+static binary into `~/.local/bin`, which must be on your `PATH`, and virtiofsd with your package manager).
 
 ```sh
 mkdir -p ~/git ~/.local/bin
@@ -156,8 +157,8 @@ make install     # a symlink in ~/.local/bin (BINDIR=... to change); make uninst
 
 On the Mac, the binary must stay codesigned with `vz.entitlements` (Virtualization.framework
 refuses to run without it), so always build with `make`, not `go build`. On Linux nothing is
-signed, and `make all` doesn't build `vmbench`. Either way, it finds the kernel, initrd and images
-next to itself, in this repository (`assets/`, `.out/`, `images/`).
+signed, and `make all` doesn't build `vmbench`. Either way, it finds the kernel and initrd
+next to itself, in this repository (`assets/`, `.out/`); built images go to `<data>/images/`.
 
 ### 3. `isolagent init`
 
@@ -194,7 +195,7 @@ is explained in the file and in [Configuration](#configuration-which-file-holds-
 ### 5. Build the image
 
 ```sh
-isolagent build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> images/claude-sandbox.ext4
+isolagent build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> <data>/images/claude-sandbox.ext4
 ```
 
 Rebuild after changing the Dockerfile, or after pulling a new isolagent (agentd lives in the image).
@@ -245,7 +246,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent ports [dir\|name] [-p host:guest]... [--rm port]...` | Publish sandbox ports on the host's `127.0.0.1`, or stop publishing them (`--rm`); with neither, list them. Both take a range, `41000-41009`. |
 | `isolagent logs [--console] [--prev] [-f] [dir\|name]` | Print a sandbox's supervisor log (sessions, errors, crash traces) or, with `--console`, its guest console (OOM kills, kernel panics). `--prev` is the run before the last start. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
-| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. `build --project [dir]` builds the project's [own flavor](#a-flavor-in-the-project) from its approved content, without asking; `--name` for a sandbox started with one, whose approval counts. |
+| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `<data>/images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. `build --project [dir]` builds the project's [own flavor](#a-flavor-in-the-project) from its approved content, without asking; `--name` for a sandbox started with one, whose approval counts. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
 | `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). In a project with [its own flavor](#a-flavor-in-the-project) and no `--flavor`: that project's image only, since its agent state is shared. Lists only what exists. |
@@ -261,7 +262,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `--shell` | Start zsh instead of the agent. |
 | `-p host:guest` | Publish a guest port on the host's `127.0.0.1` (repeatable; `-p 3000` means `3000:3000`, `-p 41000-41009` ten ports). |
 | `--cpus N`, `--mem MiB` | VM size. Default: the flavor's `cpus` and `memory_mib`, else the config's, else 4 vCPUs and 4096 MiB. |
-| `--image file` | Boot another image than `images/<flavor>.ext4`. |
+| `--image file` | Boot another image than `<data>/images/<flavor>.ext4`. |
 | `--name n` | The sandbox's name, instead of `<flavor>-<folder name>`: lowercase letters, digits and single dashes. Two folders with the same name need it to run at once. |
 | `--same-path` | Mount the project at its host path in the sandbox instead of `/work`; sessions start there. |
 | `--share dir` | Share a host folder read-write, at the same path (repeatable). A flag only: a settings file can't, since a project's is the agent's to write. |
@@ -955,7 +956,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 
 - Names use lowercase letters, digits and single dashes. `build` rejects any other name
   before it starts.
-- Everything else follows the full name: the image (`images/claude-python.ext4`), the agent state
+- Everything else follows the full name: the image (`<data>/images/claude-python.ext4`), the agent state
   on the host (`state/claude-python/`), and instance names (`claude-python-my-project`). So each
   flavor has its own login (`/login` once per flavor) and session history, and
   `clean --flavor claude-python` removes only that flavor. opencode's history is one SQLite file,
@@ -1001,7 +1002,7 @@ my-project/
   folder in `/work`, but that only shows up as a change at the next start, for you to approve.
 - **Built when needed.** With no image yet, or a flavor changed since its image was built, `run`
   asks to build it (a few minutes, the same build as `isolagent build`). Declining a rebuild starts
-  with the earlier image. The image is `images/<flavor>-<hash of the project path>.ext4`, so two
+  with the earlier image. The image is `<data>/images/<flavor>-<hash of the project path>.ext4`, so two
   projects can both have a `claude-dev`.
 - **One login.** A project flavor uses the agent state (login, sessions) of `<agent>-sandbox`, e.g.
   `claude-sandbox`'s, so you log in once, not per project.
@@ -1094,8 +1095,8 @@ from `~/.config/isolagent/` on both.
 | `<data>/approved/<hash>` | Approvals made with `isolagent approve`: one file per approved content, named by its hash |
 | `<data>/ca/` | The credential CA (`ca-key.pem` is 0600) |
 | `/tmp/isolagent-<uid>/` | Control sockets of running sandboxes (short paths: macOS limits socket paths to 104 bytes) |
-| `<repo>/images/<flavor>-<hash>.ext4`, `.flavor` | A project flavor's image, and the digest of the flavor content it was built from |
-| `<repo>/images/<flavor>.ext4` | Built images; each start boots a clone next to it, removed on exit (APFS clone on macOS; a reflink on btrfs or xfs, else a sparse copy, on Linux) |
+| `<data>/images/<flavor>-<hash>.ext4`, `.flavor` | A project flavor's image, and the digest of the flavor content it was built from |
+| `<data>/images/<flavor>.ext4` | Built images; each start boots a clone next to it, removed on exit (APFS clone on macOS; a reflink on btrfs or xfs, else a sparse copy, on Linux) |
 | `$TMPDIR/isolagent-<pid>.log` | `isolagent shell`'s guest console log, kept only when something failed |
 | `$TMPDIR/isolagent-vm-<pid>-*/` | Linux only: a running VM's vsock and `virtiofsd` sockets, removed when it stops (a supervisor killed with SIGKILL leaves one behind; `isolagent prune` removes it once that process is gone) |
 
