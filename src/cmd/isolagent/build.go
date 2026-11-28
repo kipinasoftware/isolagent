@@ -17,12 +17,12 @@ import (
 )
 
 // imageBuild builds a flavor directory's Dockerfile into an ext4 image:
-// isolagent build [flags] <flavor-dir>
+// isolagent build [flags] <flavor>   (a name in flavors_dir, or a directory)
 func imageBuild(args []string) int {
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
 	setUsage(fs)
 	root := repoRoot()
-	out := fs.String("o", "", "output image (default <data>/images/<flavor-dir name>.ext4)")
+	out := fs.String("o", "", "output image (default <data>/images/<flavor>.ext4)")
 	kernel := fs.String("kernel", filepath.Join(root, "assets/vmlinux"), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
 	initrd := fs.String("initrd", filepath.Join(root, ".out/initrd.cpio"), "builder initramfs (needs e2fsprogs and GNU tar)")
 	agentd := fs.String("agentd", filepath.Join(root, "bin/agentd"), "Linux agentd binary to install in the image")
@@ -54,15 +54,51 @@ func imageBuild(args []string) int {
 		return 0
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: isolagent build [flags] <flavor-dir>")
+		fmt.Fprintln(os.Stderr, "usage: isolagent build [flags] <flavor>   (a flavor name in flavors_dir, or its directory)")
+		return 2
+	}
+	dir, err := flavorDir(fs.Arg(0), func() (*config.Config, error) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		return loadConfig(home)
+	})
+	if err != nil {
+		log.Print(err)
 		return 2
 	}
 
-	if err := buildFlavor(root, fs.Arg(0), *out, *kernel, *initrd, *agentd, vmCfg); err != nil {
+	if err := buildFlavor(root, dir, *out, *kernel, *initrd, *agentd, vmCfg); err != nil {
 		log.Print(err)
 		return 1
 	}
 	return 0
+}
+
+// flavorDir is build's argument as a flavor directory: a directory that
+// exists, as before, else a flavor name, found in flavors_dir like --flavor
+// elsewhere. The config is read only for a name, so building from a
+// directory needs none.
+func flavorDir(arg string, cfg func() (*config.Config, error)) (string, error) {
+	if fi, err := os.Stat(arg); err == nil && fi.IsDir() {
+		return arg, nil
+	}
+	if flavor.CheckName(arg) != nil {
+		return "", fmt.Errorf("%s: no such directory, and not a flavor name", arg)
+	}
+	c, err := cfg()
+	if err != nil {
+		return "", fmt.Errorf("%s isn't a directory here, so it's looked up as a flavor in flavors_dir: %w", arg, err)
+	}
+	f, err := flavor.Get(arg, c)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(f.Dir); err != nil {
+		return "", fmt.Errorf("no flavor %s: %s doesn't exist", arg, f.Dir)
+	}
+	return f.Dir, nil
 }
 
 // buildFlavor builds the flavor in dir into out (default: <data>/images/<dir name>.ext4)

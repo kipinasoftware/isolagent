@@ -198,7 +198,7 @@ is explained in the file and in [Configuration](#configuration-which-file-holds-
 ### 5. Build the image
 
 ```sh
-isolagent build ~/isolagent-flavors/claude-sandbox    # 1–2 minutes -> <data>/images/claude-sandbox.ext4
+isolagent build claude-sandbox    # 1–2 minutes -> <data>/images/claude-sandbox.ext4
 ```
 
 Rebuild after changing the Dockerfile, or after pulling a new isolagent (agentd lives in the image).
@@ -249,7 +249,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `isolagent ports [dir\|name] [-p host:guest]... [--rm port]...` | Publish sandbox ports on the host's `127.0.0.1`, or stop publishing them (`--rm`); with neither, list them. Both take a range, `41000-41009`. |
 | `isolagent logs [--console] [--prev] [-f] [dir\|name]` | Print a sandbox's supervisor log (sessions, errors, crash traces) or, with `--console`, its guest console (OOM kills, kernel panics). `--prev` is the run before the last start. |
 | `isolagent egress-log [--summary] [dir\|name]` | Follow a sandbox's egress log, or summarize it by destination and verdict. |
-| `isolagent build <flavor-dir>` | Build a flavor's Dockerfile into `<data>/images/<flavor>.ext4`, without Docker. The directory's name must be a valid flavor name. `build --project [dir]` builds the project's [own flavor](#a-flavor-in-the-project) from its approved content, without asking; `--name` for a sandbox started with one, whose approval counts. |
+| `isolagent build <flavor>` | Build a flavor's Dockerfile into `<data>/images/<flavor>.ext4`, without Docker. `<flavor>` is a flavor's name, found in `flavors_dir` like `--flavor` elsewhere, or its directory (a directory of that name in the current folder wins); the directory's name must be a valid flavor name. `build --project [dir]` builds the project's [own flavor](#a-flavor-in-the-project) from its approved content, without asking; `--name` for a sandbox started with one, whose approval counts. |
 | `isolagent shell [--image file [dir]]` | An interactive shell in a throwaway VM: the bare builder initrd, or an image with `dir` as `/work`. |
 | `isolagent prune` | Remove what crashed supervisors left behind (stale instance files, sockets, image clones, and on Linux VM socket directories). |
 | `isolagent clean [-y] [--flavor name]` | Delete a flavor's image and agent state, including the agent login (default flavor claude-sandbox; asks first). In a project with [its own flavor](#a-flavor-in-the-project) and no `--flavor`: that project's image only, since its agent state is shared. Lists only what exists. |
@@ -608,7 +608,7 @@ and under the egress policy. Checked on macOS on 2026-10-30 with Cursor and VS C
    start.
 2. **Allow the editor's download.** Uncomment its hosts in the flavor's `isolagent.toml`
    (`downloads.cursor.com` for Cursor).
-3. **Build:** `isolagent build ~/isolagent-flavors/cursor-sandbox`. The build copies
+3. **Build:** `isolagent build cursor-sandbox`. The build copies
    `authorized_keys` into the image and makes the sandbox's own SSH host key, so changing either
    means building again.
 4. **Start the sandbox with the port published:** `isolagent run --flavor cursor-sandbox -p 2222`
@@ -717,7 +717,7 @@ sessions can be opened.
 | 1 | The start failed; the reason is on stderr (and in `error` with `--json`) | |
 | 2 | Bad flags | |
 | 3 | The project's `.isolagent.toml`, or its flavor, isn't approved in this content | `isolagent approve --hash <hash> <dir>`, or `up --no-project-file` |
-| 4 | The image doesn't exist, or a project flavor's was built from other content | `isolagent build <flavor-dir>`, or `isolagent build --project <dir>` |
+| 4 | The image doesn't exist, or a project flavor's was built from other content | `isolagent build <flavor>`, or `isolagent build --project <dir>` |
 
 With `--json`, a failure prints `{"error": …}` on stdout; for 3 with `approval` (`file`, `hash`,
 `diff` against the copy last approved for this sandbox, and `flavor` and `flavor_diff` when the

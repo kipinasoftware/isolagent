@@ -152,7 +152,7 @@ func buildProject(dirArgs []string, name string, env hostEnv, kernel, initrd, ag
 	}
 	defer r.cleanup()
 	if r.flavor == nil {
-		return fmt.Errorf("%s names no flavor of its own (flavor = \".isolagent/<name>\"): build one of yours with isolagent build <flavor-dir>", filepath.Join(r.workdir, config.ProjectFile))
+		return fmt.Errorf("%s names no flavor of its own (flavor = \".isolagent/<name>\"): build one of yours with isolagent build <flavor>", filepath.Join(r.workdir, config.ProjectFile))
 	}
 	if name == "" {
 		name = instance.Name(*r.flavor, r.workdir)

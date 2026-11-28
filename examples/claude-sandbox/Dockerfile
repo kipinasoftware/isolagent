@@ -1,6 +1,6 @@
 # A minimal claude-sandbox flavor: Claude Code, git and zsh on Debian.
 # Copy this directory into your flavors_dir and extend it.
-# Build: isolagent build <flavors_dir>/claude-sandbox
+# Build: isolagent build claude-sandbox
 
 FROM debian:bookworm-slim
 

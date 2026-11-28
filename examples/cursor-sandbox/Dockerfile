@@ -1,6 +1,6 @@
 # A minimal cursor-sandbox flavor: the Cursor CLI (cursor-agent), git and zsh on Debian.
 # Copy this directory into your flavors_dir and extend it.
-# Build: isolagent build <flavors_dir>/cursor-sandbox
+# Build: isolagent build cursor-sandbox
 
 FROM debian:bookworm-slim
 

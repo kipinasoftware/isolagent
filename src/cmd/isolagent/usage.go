@@ -56,7 +56,7 @@ var synopses = map[string]string{
 	"ports":      "isolagent ports [--flavor name] [dir|name] [-p host:guest]... [--rm port]...",
 	"egress-log": "isolagent egress-log [--summary] [--flavor name] [dir|name]",
 	"logs":       "isolagent logs [--console] [--prev] [-f] [--flavor name] [dir|name]",
-	"build":      "isolagent build [--disk GiB] [-o file] <flavor-dir> | build --project [--name n] [dir]",
+	"build":      "isolagent build [--disk GiB] [-o file] <flavor> | build --project [--name n] [dir]",
 	"shell":      "isolagent shell [--image file [dir]]",
 	"prune":      "isolagent prune",
 	"clean":      "isolagent clean [-y] [--flavor name]",
