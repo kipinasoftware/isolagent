@@ -30,7 +30,7 @@ type Config struct {
 	// (typically SSM port forwards); no other Mac port is.
 	TunnelPorts []int `toml:"tunnel_ports"`
 	// Vertex, when set, makes Claude Code use Vertex AI. Without it, Claude
-	// Code uses its own login (/login, or ANTHROPIC_API_KEY).
+	// Code uses its own login (/login, CLAUDE_CODE_OAUTH_TOKEN, or ANTHROPIC_API_KEY).
 	Vertex *Vertex `toml:"vertex"`
 	// AWS, when set, gives the sandbox temporary credentials for each account,
 	// from assuming RoleName on the Mac with Profile.
@@ -70,7 +70,7 @@ type Secret struct {
 
 // SecretNames are the env vars [secrets] can fill: the host secrets
 // isolagent reads (creds.Collect, creds.BedrockKey).
-var SecretNames = []string{"GH_TOKEN", "LINEAR_API_KEY", "CURSOR_API_KEY", "ANTHROPIC_API_KEY", "AWS_BEARER_TOKEN_BEDROCK"}
+var SecretNames = []string{"GH_TOKEN", "LINEAR_API_KEY", "CURSOR_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "AWS_BEARER_TOKEN_BEDROCK"}
 
 // SecretCommands is [secrets] as the command for each env var.
 func (c *Config) SecretCommands() map[string][]string {

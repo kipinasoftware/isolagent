@@ -80,13 +80,13 @@ the image contract.
 
 **How do environment variables get from my Mac into the VM?**
 Only a fixed list, read on the host at each start: git author, `GH_TOKEN`, `LINEAR_API_KEY`,
-`CURSOR_API_KEY`, `ANTHROPIC_API_KEY`, the Bedrock key when configured, the `[inject]` variables from `config.toml`, and `TZ`. Secrets the gate can inject are
+`CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, the Bedrock key when configured, the `[inject]` variables from `config.toml`, and `TZ`. Secrets the gate can inject are
 replaced by random placeholders before anything crosses to the VM. The list goes over vsock in the
 session header and lands in the agent's process environment; nothing is written to a file in the
 VM.
 
 **Does isolagent read my keychain?**
-Four named items: `linear-api-key`, `cursor-api-key`, `anthropic-api-key`, and `bedrock-api-key` (only in Bedrock
+Five named items: `linear-api-key`, `cursor-api-key`, `claude-code-oauth-token`, `anthropic-api-key`, and `bedrock-api-key` (only in Bedrock
 API-key mode), plus one per `[inject]` variable, named after it in lower case with dashes. On macOS they come from the keychain via Apple's `security` tool; on Linux from the
 Secret Service (GNOME Keyring, KWallet, KeePassXC) via `secret-tool lookup service <name>`. The
 environment variable always wins; the store is consulted only when it's unset or blank. The names

@@ -319,7 +319,7 @@ noted. They apply when a sandbox starts: a `run` that joins a running one ignore
 | Agent ↔ host | A separate kernel in a hardware-virtualized VM. The host shares only the project folder, the flavor's agent state folder, (for git worktrees) the main repository's `.git`, and the folders you list in `read_only`, which the agent can't write. A few host files are copied in, owned by root and read-only for the agent (`CLAUDE.md`, settings, `.p10k.zsh`). |
 | Network | No network card at runtime. Programs reach the internet only through the egress gate on the host: domain rules, HTTPS (`CONNECT`) only to port 443, plain HTTP only to port 80, no IP addresses. Every decision is logged with the rule that made it. |
 | Host ports | The guest reaches only the host ports listed in `tunnel_ports`. Published ports listen on the host's `127.0.0.1` only. |
-| Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, a Bedrock API key and the `[inject]` variables never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
+| Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, a Bedrock API key and the `[inject]` variables never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
 | Root | The agent runs as a non-root user with no `sudo`, so it can't change the managed policy in `/etc/claude-code` or the trust store. Sessions are accepted only from the host's vsock address, so a guest process can't open a root session. Docker inside is rootless: root in a container is not root in the VM. |
 | Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. A flavor it names in the project is approved with it, and used from a copy on the host, so edits from inside change nothing until you approve them. |
 
@@ -382,6 +382,7 @@ Read on the host when a sandbox starts:
 | Linear | `$LINEAR_API_KEY`, else the keychain item `linear-api-key` (Linux: Secret Service, see below) | A placeholder; injected for `mcp.linear.app`, `api.linear.app` |
 | Cursor API key (optional) | `$CURSOR_API_KEY`, else the keychain item `cursor-api-key` (Linux: Secret Service) | A placeholder; injected for `api2.cursor.sh` only. Without it, the Cursor CLI uses `cursor-agent login`, kept in the state dir |
 | Your own tokens (optional) | `[inject]` in the config names the env var and its hosts; read from `$<VAR>`, else the keychain item named after it in lower case with dashes (`MY_API_KEY`: `my-api-key`; Linux: Secret Service) | A placeholder; injected for those hosts only. For a tool in the image with its own API: an agent plugin, an MCP server, an internal model proxy |
+| Claude subscription token (optional) | `$CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), else the keychain item `claude-code-oauth-token` (Linux: Secret Service) | A placeholder; injected for `api.anthropic.com` only. Without it, Claude Code uses its own `/login`, kept in the state dir. Set on the host, it applies to every sandbox and replaces that `/login` |
 | Anthropic API key (optional) | `$ANTHROPIC_API_KEY`, else the keychain item `anthropic-api-key` (Linux: Secret Service) | `ANTHROPIC_API_KEY` (plain); without it, Claude Code uses its own `/login` |
 | Bedrock API key | Only with `[bedrock]` and no `account`: `$AWS_BEARER_TOKEN_BEDROCK`, else the keychain item `bedrock-api-key` (Linux: Secret Service) | A placeholder `AWS_BEARER_TOKEN_BEDROCK`; injected for `bedrock.<region>.amazonaws.com` and `bedrock-runtime.<region>.amazonaws.com` only (see [Amazon Bedrock](#amazon-bedrock)) |
 | Vertex AI | `[vertex]` in the config + `gcloud` on the host | A GCE metadata emulation at `127.0.0.1:8181` (`GCE_METADATA_HOST`): Google's auth libraries take it for the real one and get an access token minted on the host with `gcloud auth application-default print-access-token`. No credentials file, and the refresh token never leaves the host. The token is renewed in the background every 30 minutes, since gcloud can take 10 s or more and the libraries wait 3 s at most. |
@@ -389,11 +390,12 @@ Read on the host when a sandbox starts:
 
 **Keeping the keys in a keyring (Linux).** Where macOS has the keychain, Linux has the Secret Service
 (GNOME Keyring, KWallet, KeePassXC), which isolagent reads with `secret-tool` from `libsecret`. The
-items are the same four, plus one per `[inject]` variable (named after it in lower case with dashes), found by the attribute `service`; an environment variable still wins:
+items are the same five, plus one per `[inject]` variable (named after it in lower case with dashes), found by the attribute `service`; an environment variable still wins:
 
 ```sh
 secret-tool store --label=isolagent-linear service linear-api-key       # asks for the key on stdin
 secret-tool store --label=isolagent-cursor service cursor-api-key
+secret-tool store --label=isolagent-claude service claude-code-oauth-token
 secret-tool store --label=isolagent-anthropic service anthropic-api-key
 secret-tool store --label=isolagent-bedrock service bedrock-api-key
 ```
@@ -448,7 +450,7 @@ CURSOR_API_KEY           = { command = ["bw", "get", "password", "cursor-api-key
 - **When it runs:** at every sandbox start, on the host, without a shell. A rotated or revoked
   secret applies at the next start.
 - **The value gets no special path:** it's injected as a placeholder like any other, so
-  `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, the Bedrock key and the `[inject]` variables never enter the VM.
+  `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, the Bedrock key and the `[inject]` variables never enter the VM.
   `ANTHROPIC_API_KEY` stays plain, as before.
 - **When the command fails** (the CLI is missing, the vault is locked, 30 seconds pass, or it
   prints nothing), the sandbox starts without that secret, with a note. There's no fallback to
@@ -830,7 +832,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `models.opus`, `models.sonnet`, `models.haiku` | The inference profile id behind each slot; `haiku` is also opencode's small model |
 | `models.opencode` | opencode's main model when it differs from `start`; a slot or an id |
 
-**`[secrets]`**: where a host secret comes from instead of its env var or keychain item ([Secret managers](#secret-managers)). One key per secret: `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `ANTHROPIC_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`, or an `[inject]` name. <!-- gitleaks:allow (secret names, not values) -->
+**`[secrets]`**: where a host secret comes from instead of its env var or keychain item ([Secret managers](#secret-managers)). One key per secret: `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`, or an `[inject]` name. <!-- gitleaks:allow (secret names, not values) -->
 
 | Value | Meaning |
 |---|---|
@@ -862,10 +864,10 @@ Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-pr
 
 ### Fixed in code, not configurable
 
-The keychain item names (`linear-api-key`, `cursor-api-key`, `anthropic-api-key`, `bedrock-api-key`, and an `[inject]` variable's in lower case with dashes),
+The keychain item names (`linear-api-key`, `cursor-api-key`, `claude-code-oauth-token`, `anthropic-api-key`, `bedrock-api-key`, and an `[inject]` variable's in lower case with dashes),
 the secrets `[secrets]` can name, the 30-second limit for a `[secrets]` command,
 the hosts the built-in credentials are injected into (`.github.com`, `mcp.linear.app`, `api.linear.app`,
-`api2.cursor.sh`, the two Bedrock hosts of the region; `[inject]` adds your own), the proxy and credential ports (3128, 3129, 8181), instance names
+`api2.cursor.sh`, `api.anthropic.com`, the two Bedrock hosts of the region; `[inject]` adds your own), the proxy and credential ports (3128, 3129, 8181), instance names
 (unless `--name` gives one), and the paths under `~/Library/Application Support/isolagent`.
 
 ### `config.toml` example
