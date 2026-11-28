@@ -37,3 +37,25 @@ func TestModelAccessChoice(t *testing.T) {
 		})
 	}
 }
+
+func TestModelAccessBedrockModels(t *testing.T) {
+	cfg := &config.Config{Bedrock: &config.Bedrock{Region: "eu-north-1", Models: config.BedrockModels{Opus: "cfg-opus", Haiku: "cfg-haiku"}}}
+	flavor := &config.Settings{Bedrock: &config.SettingsBedrock{Models: config.BedrockModels{Opus: "flavor-opus", Start: "opus"}}}
+	project := &config.Settings{Bedrock: &config.SettingsBedrock{Models: config.BedrockModels{Opus: "project-opus"}}}
+	eff, _, _, err := modelAccess(cfg, flavor, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.BedrockModels{Start: "opus", Opus: "project-opus", Haiku: "cfg-haiku"}
+	if eff.Bedrock.Models != want || eff.Bedrock.Region != "eu-north-1" {
+		t.Errorf("got %+v, want %+v", eff.Bedrock, want)
+	}
+	if cfg.Bedrock.Models.Opus != "cfg-opus" {
+		t.Errorf("config.toml's table changed: %+v", cfg.Bedrock.Models)
+	}
+	// Without Bedrock the models are ignored.
+	eff, _, _, err = modelAccess(cfg, nil, &config.Settings{ModelAccess: config.Subscription, Bedrock: project.Bedrock})
+	if err != nil || eff.Bedrock != nil {
+		t.Errorf("subscription: %+v, %v", eff.Bedrock, err)
+	}
+}

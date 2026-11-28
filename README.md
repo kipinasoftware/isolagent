@@ -490,6 +490,9 @@ model_access = "bedrock"
 - **It's approved with the project file,** since it decides which of your accounts the agent uses:
   `vertex` gives the sandbox your gcloud token, `bedrock` uses your AWS account.
 - **Without `model_access`,** a configured `[bedrock]` or `[vertex]` is everyone's default, as before.
+- **Models can follow the project.** A flavor's or project's file can hold `[bedrock.models]` (the
+  same keys as in `config.toml`). Each one set replaces `config.toml`'s, the project's over the
+  flavor's; the rest stay. A `[bedrock]` key other than `models` is an error there.
 
 ## Amazon Bedrock
 
@@ -850,6 +853,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `cpus`, `memory_mib` | Flavor file only, one of your flavors: the size of its VMs, in place of the config's. `--cpus` and `--mem` win over both, with the same limits. In a project's file, or its own flavor's, they stop the start: the agent can write those files |
 | `kits` | Flavor file only, one of your flavors: kits from `kits/` next to it, built into its image in order ([Kits](#kits)) |
 | `env` | Kit file only: `NAME=value` pairs the agent's sessions get ([Kits](#kits)) |
+| `[bedrock.models]` | With Bedrock, the models (`start`, `opus`, `sonnet`, `haiku`, `opencode`), each set one over `config.toml`'s; the project's over the flavor's. Region and key can't be set here ([Per-project model access](#per-project-model-access)) |
 
 Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-projects-isolagenttoml).
 
