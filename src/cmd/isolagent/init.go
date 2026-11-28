@@ -72,6 +72,8 @@ const projectTemplate = `# Project settings for isolagent: what this repository'
 # read_only = ["../shared-config", "~/git/data-repo"]          # host folders the agent can read but not change, at the same path inside
 # flavor = ".isolagent/claude-dev"                            # the project's own flavor, a folder in the project; built and approved at run
 # model_access = "bedrock"                                     # subscription, bedrock or vertex: one configured in config.toml
+# [bedrock.models]                                             # with bedrock: models over config.toml's (region and key stay there)
+# start = "opus"                                               # a slot (opus, sonnet, haiku) or an id; also opus, sonnet, haiku, opencode
 `
 
 // initCmd writes the files a first setup needs: the config, the flavors

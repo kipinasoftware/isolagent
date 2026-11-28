@@ -12,6 +12,8 @@ import (
 // choice, and which file made it ("" for the default). The project's file
 // counts only once approved; the choice can only name a provider config.toml
 // configures, so a project can't route the user's credentials anywhere new.
+// With Bedrock, the flavor's and then the project's [bedrock.models] pick the
+// models; the region and key are config.toml's alone.
 func modelAccess(cfg *config.Config, flavorSettings, project *config.Settings) (*config.Config, string, string, error) {
 	choice, from := cfg.DefaultModelAccess(), ""
 	if flavorSettings != nil && flavorSettings.ModelAccess != "" {
@@ -21,8 +23,22 @@ func modelAccess(cfg *config.Config, flavorSettings, project *config.Settings) (
 		choice, from = project.ModelAccess, config.ProjectFile
 	}
 	eff, err := cfg.WithModelAccess(choice)
-	if err != nil && from != "" {
-		err = fmt.Errorf("%s: %w", from, err)
+	if err != nil {
+		if from != "" {
+			err = fmt.Errorf("%s: %w", from, err)
+		}
+		return nil, "", "", err
 	}
-	return eff, choice, from, err
+	// [bedrock.models] from the flavor, then the project, over config.toml's;
+	// a copy, so cfg's table stays as it is for other sandboxes.
+	if eff.Bedrock != nil {
+		b := *eff.Bedrock
+		for _, s := range []*config.Settings{flavorSettings, project} {
+			if s != nil && s.Bedrock != nil {
+				b.Models = b.Models.Over(s.Bedrock.Models)
+			}
+		}
+		eff.Bedrock = &b
+	}
+	return eff, choice, from, nil
 }

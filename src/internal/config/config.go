@@ -2,6 +2,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -368,13 +369,28 @@ func (c *Config) checkBedrock() error {
 	if b.Account != "" && !c.awsAccount(b.Account) {
 		return fmt.Errorf("account %q isn't one of [aws] accounts (by id or alias)", b.Account)
 	}
-	ms := b.Models
+	return b.Models.check()
+}
+
+// check makes sure each id is one token: they end up in the agent's env.
+func (ms BedrockModels) check() error {
 	for _, m := range []struct{ key, value string }{{"start", ms.Start}, {"opus", ms.Opus}, {"sonnet", ms.Sonnet}, {"haiku", ms.Haiku}, {"opencode", ms.Opencode}} {
 		if strings.ContainsFunc(m.value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 			return fmt.Errorf("models.%s = %q: a model id has no spaces or control characters", m.key, m.value)
 		}
 	}
 	return nil
+}
+
+// Over is ms with each slot of top that is set in its place.
+func (ms BedrockModels) Over(top BedrockModels) BedrockModels {
+	return BedrockModels{
+		Start:    cmp.Or(top.Start, ms.Start),
+		Opus:     cmp.Or(top.Opus, ms.Opus),
+		Sonnet:   cmp.Or(top.Sonnet, ms.Sonnet),
+		Haiku:    cmp.Or(top.Haiku, ms.Haiku),
+		Opencode: cmp.Or(top.Opencode, ms.Opencode),
+	}
 }
 
 // awsAccount reports whether name is the id or alias of an [aws] account
