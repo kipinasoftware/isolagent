@@ -90,28 +90,50 @@ func resolveRunning(args []string, flavors []flavor.Flavor, cwd, home string, en
 		}
 		return found[0], true
 	}
+	// A folder's sandbox is one named after it that was started for it: two
+	// folders of the same name (~/a/app, ~/b/app) get the same instance name,
+	// and a project file can pick a flavor whose name makes another
+	// project's. Else it's one started for it with --name.
+	byDir := func(dir string) (instance.Entry, bool) {
+		abs, _ := filepath.Abs(dir)
+		workdir, names := instance.Workdir(abs, home), namesFor(dir)
+		for _, e := range running {
+			if slices.Contains(names, e.Name) && e.Info.Workdir == workdir {
+				return e, true
+			}
+		}
+		return forDir(dir)
+	}
+	// A sandbox with dir's name that was started for another folder is
+	// said, not picked, also when it's the only one running.
+	elsewhere := func(dir string) error {
+		if e, ok := find(namesFor(dir)...); ok {
+			return fmt.Errorf("%s is running for %s, not %s: give its name to act on it", e.Name, e.Info.Workdir, dir)
+		}
+		return nil
+	}
 	if len(args) == 1 {
 		names := []string{args[0]}
 		if fi, err := os.Stat(args[0]); err == nil && fi.IsDir() {
 			names = namesFor(args[0])
-			if e, ok := find(names...); ok {
+			if e, ok := byDir(args[0]); ok {
 				return e, nil
 			}
-			if e, ok := forDir(args[0]); ok {
-				return e, nil
+			if err := elsewhere(args[0]); err != nil {
+				return instance.Entry{}, err
 			}
 		}
 		// A name; a folder here can have a running sandbox's name too.
-		if e, ok := find(append([]string{args[0]}, names...)...); ok {
+		if e, ok := find(args[0]); ok {
 			return e, nil
 		}
 		return instance.Entry{}, notRunning(strings.Join(names, " or "), running)
 	}
-	if e, ok := find(namesFor(cwd)...); ok {
+	if e, ok := byDir(cwd); ok {
 		return e, nil
 	}
-	if e, ok := forDir(cwd); ok {
-		return e, nil
+	if err := elsewhere(cwd); err != nil {
+		return instance.Entry{}, err
 	}
 	if len(running) == 1 {
 		return running[0], nil

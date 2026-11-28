@@ -55,7 +55,7 @@ func TestResolveRunning(t *testing.T) {
 	os.MkdirAll(repo, 0o755)
 	os.MkdirAll(other, 0o755)
 	entries := []instance.Entry{
-		{Name: "claude-sandbox-repo", Running: true},
+		{Name: "claude-sandbox-repo", Running: true, Info: instance.Info{Workdir: repo}},
 		{Name: "claude-sandbox-old", Running: false},
 	}
 	pick := func(args []string, cwd string, es []instance.Entry) (string, error) {
@@ -113,7 +113,7 @@ func TestResolveRunningAnyFlavor(t *testing.T) {
 	repo := filepath.Join(home, "repo")
 	os.MkdirAll(repo, 0o755)
 	both := []flavor.Flavor{claudeFlavor, {Name: "opencode-sandbox"}}
-	es := []instance.Entry{{Name: "opencode-sandbox-repo", Running: true}, {Name: "claude-sandbox-other", Running: true}}
+	es := []instance.Entry{{Name: "opencode-sandbox-repo", Running: true, Info: instance.Info{Workdir: repo}}, {Name: "claude-sandbox-other", Running: true}}
 	e, err := resolveRunning(nil, both, repo, home, es)
 	if err != nil || e.Name != "opencode-sandbox-repo" {
 		t.Errorf("got %q, %v", e.Name, err)
@@ -206,5 +206,32 @@ func TestCleanPlan(t *testing.T) {
 	other := []instance.Entry{{Name: "claude-node-other", Running: true, Info: instance.Info{Flavor: "claude-node"}}}
 	if _, _, err := plan("", proj, other); err != nil {
 		t.Errorf("another project's sandbox: %v", err)
+	}
+}
+
+// #25: two folders with the same name get the same instance name, and a
+// project file can pick a flavor that makes another project's. A folder's
+// commands mustn't act on the other folder's sandbox.
+func TestResolveRunningNameCollision(t *testing.T) {
+	home := t.TempDir()
+	a, b := filepath.Join(home, "a", "app"), filepath.Join(home, "b", "app")
+	os.MkdirAll(a, 0o755)
+	os.MkdirAll(b, 0o755)
+	es := []instance.Entry{{Name: "claude-sandbox-app", Running: true, Info: instance.Info{Workdir: a, Flavor: "claude-sandbox"}}}
+	flavors := []flavor.Flavor{claudeFlavor}
+	for _, c := range []struct {
+		args []string
+		cwd  string
+	}{{nil, b}, {[]string{b}, home}} {
+		if e, err := resolveRunning(c.args, flavors, c.cwd, home, es); err == nil || !strings.Contains(err.Error(), "is running for "+a) {
+			t.Errorf("args %q cwd %s: got %q, %v; want it refused", c.args, c.cwd, e.Name, err)
+		}
+	}
+	// Its own folder, and its name, still find it.
+	if e, err := resolveRunning(nil, flavors, a, home, es); err != nil || e.Name != "claude-sandbox-app" {
+		t.Errorf("from its own folder: %q, %v", e.Name, err)
+	}
+	if e, err := resolveRunning([]string{"claude-sandbox-app"}, flavors, b, home, es); err != nil || e.Name != "claude-sandbox-app" {
+		t.Errorf("by name: %q, %v", e.Name, err)
 	}
 }

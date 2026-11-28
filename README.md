@@ -977,7 +977,9 @@ Unsupported instructions are rejected before any VM boots. Images are built for 
 Mac that is NAT. On Linux there is no network card (that would need root): `RUN` steps reach the
 network through an HTTP proxy over vsock, with `HTTP_PROXY`/`HTTPS_PROXY` set, so only
 proxy-aware tools (apt, apk, curl, pip, npm, git over HTTPS, ...) get out; raw TCP, SSH and DNS
-lookups don't.
+lookups don't. The proxy dials from the host, so it refuses the host's own loopback and link-local
+addresses (local services, a cloud host's metadata endpoint), which NAT doesn't give a Mac build
+either.
 
 ### A flavor in the project
 

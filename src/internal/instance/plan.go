@@ -4,10 +4,12 @@ package instance
 
 import (
 	"cmp"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+
 	"os"
 	"path"
 	"path/filepath"
@@ -131,7 +133,7 @@ func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*
 
 	if f.DB != nil {
 		name := p.Name
-		if err := instanceDB(filepath.Join(state, f.DB.File), filepath.Join(state, "instances", name, f.DB.File)); err != nil {
+		if err := instanceDB(state, f.DB.File, filepath.Join("instances", name, f.DB.File)); err != nil {
 			return nil, err
 		}
 		p.Env = append(p.Env, f.DB.Env+"="+path.Join(f.StateDir, "instances", name, f.DB.File))
@@ -229,6 +231,12 @@ func (p *Plan) addShare(d, home, tag string, readOnly bool) (note string, ok boo
 	}
 	n := 0
 	for _, sh := range p.Shares {
+		// In a folder the sandbox can write (the project, a read-write
+		// share), the guest can swap a folder for a symlink: one that leads
+		// out of it would share whatever host folder the guest chose.
+		if !sh.ReadOnly && (within(guest, sh.Host) || within(guest, resolved(sh.Host))) && !within(host, resolved(sh.Host)) {
+			return "leads out of " + sh.Host + " through a symlink, which the sandbox can change, skipped", false
+		}
 		// Inside a read-write share of the same folder at the same path,
 		// there's nothing to add for another read-write one.
 		if !readOnly && !sh.ReadOnly && within(guest, sh.Guest) && resolved(sh.Guest) == resolved(sh.Host) && within(host, resolved(sh.Host)) {
@@ -306,56 +314,65 @@ func within(a, b string) bool {
 	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/")
 }
 
-// instanceDB makes sure the sandbox's database at db exists: when it doesn't,
+// instanceDB makes sure the sandbox's database db exists: when it doesn't,
 // and the flavor-wide database shared exists (from before databases were per
 // sandbox), db starts as a copy of it, with its write-ahead log, so earlier
 // sessions and logins carry over. Otherwise the agent creates db itself.
-func instanceDB(shared, db string) error {
-	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+// Both are paths in the flavor's state folder, which the guest can write, so
+// everything goes through an os.Root on it: a symlink the guest planted can't
+// make the host read or write outside it.
+func instanceDB(state, shared, db string) error {
+	root, err := os.OpenRoot(state)
+	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(db); err == nil {
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+		return fmt.Errorf("%s: %w", state, err)
+	}
+	if _, err := root.Stat(db); err == nil {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return fmt.Errorf("%s: %w", state, err)
 	}
-	if _, err := os.Stat(shared); err != nil {
-		return nil // no earlier database to carry over
+	if _, err := root.Stat(shared); err != nil {
+		return nil // no earlier database to carry over, or not one inside the state folder
 	}
 	// The WAL first: a database without its pending log would silently lack
 	// the newest writes, while a log without its database is ignored.
-	if err := copyFile(shared+"-wal", db+"-wal"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	if err := copyFile(root, shared+"-wal", db+"-wal"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s: %w", state, err)
 	}
-	return copyFile(shared, db)
+	if err := copyFile(root, shared, db); err != nil {
+		return fmt.Errorf("%s: %w", state, err)
+	}
+	return nil
 }
 
-// copyFile copies src to dst, mode 0600, through a temporary file next to
-// dst, so a failed copy leaves no half-written database behind.
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+// copyFile copies src to dst in root, mode 0600, through a temporary file
+// next to dst, so a failed copy leaves no half-written database behind.
+func copyFile(root *os.Root, src, dst string) error {
+	in, err := root.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*")
+	tmp := dst + "." + rand.Text() + ".tmp"
+	out, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(tmp, in); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		root.Remove(tmp)
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
+	if err := out.Close(); err != nil {
+		root.Remove(tmp)
 		return err
 	}
-	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), dst)
+	// Rename replaces dst itself, also when dst is a symlink, never its target.
+	return root.Rename(tmp, dst)
 }
 
 // Workdir is the Mac folder a sandbox started in dir works on: dir itself,
