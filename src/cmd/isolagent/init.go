@@ -135,9 +135,9 @@ func initHost(home, flavorsDir, examples string, out *os.File) error {
 Next:
   1. edit %s: your model access ([vertex] or [bedrock]) and, if you use it, [aws]
   2. edit the flavors in %s: the Dockerfile for the tools, isolagent.toml for the domains they reach
-  3. isolagent build %s/claude-sandbox   (a few minutes)
+  3. isolagent build claude-sandbox   (a few minutes)
   4. cd into a project and: isolagent run
-`, cfgPath, dir, dir)
+`, cfgPath, dir)
 	return nil
 }
 

@@ -130,7 +130,7 @@ func (ct *control) status() controlStatus {
 }
 
 // oldAgentd is what a session gets that needs a newer agentd than the image has.
-const oldAgentd = "the sandbox's image has an agentd from before isolagent could keep stderr apart from stdout: rebuild the image (isolagent build <flavor-dir>) and start the sandbox again"
+const oldAgentd = "the sandbox's image has an agentd from before isolagent could keep stderr apart from stdout: rebuild the image (isolagent build <flavor>) and start the sandbox again"
 
 // checkSession says why a joining session can't run as asked, or nil. Env
 // the supervisor sets for every session (the proxy, CA paths, credential

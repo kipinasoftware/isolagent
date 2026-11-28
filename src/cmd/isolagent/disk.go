@@ -15,10 +15,11 @@ import (
 // never written to. The caller removes the clone.
 //
 // shortcut: a clone is left behind if isolagent is killed with SIGKILL; phase 6's prune should sweep them.
-func cloneImage(image string) (string, error) {
+// build is the command that builds it, for the message when it's missing.
+func cloneImage(image, build string) (string, error) {
 	if _, err := os.Stat(image); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("image %s doesn't exist: it is built, not shipped; build it with `isolagent build <flavor-dir>` (the flavor's directory under flavors_dir), and again after pulling a new isolagent", image)
+			return "", fmt.Errorf("image %s doesn't exist: it is built, not shipped; build it with `%s`, and again after pulling a new isolagent", image, build)
 		}
 		return "", err
 	}

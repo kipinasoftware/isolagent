@@ -10,7 +10,7 @@
 //	isolagent ports [dir|name] [-p host:guest]... [--rm port]...  publish sandbox ports on the Mac's 127.0.0.1, and list them
 //	isolagent shell [-image file [dir]] an interactive shell in a fresh VM, thrown away on exit;
 //	                                   with an image, dir (default: here) is shared as /work
-//	isolagent build <flavor-dir>        build a flavor's Dockerfile into an image, without Docker
+//	isolagent build <flavor>            build a flavor's Dockerfile into an image, without Docker
 //	isolagent flavors [dir]             the flavors, and whether their images are built
 //	isolagent approve [dir] --hash h    approve a project's .isolagent.toml without a prompt
 //	isolagent egress-log [-summary] [dir] follow a sandbox's egress log, or summarize it
@@ -298,7 +298,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			listed = flavorSettings.Kits
 		}
 		if why := staleKits(kits, listed, config.KitsDir(plan.Flavor.Dir)); why != "" {
-			log.Printf("%s: rebuild it to match (isolagent build %s)", why, plan.Flavor.Dir)
+			log.Printf("%s: rebuild it to match (isolagent build %s)", why, plan.Flavor.Name)
 		}
 	}
 	var ln net.Listener
@@ -478,7 +478,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	argv := []string{"/bin/sh", "-l"}
 	if o.image != "" {
 		pr.Step("cloning the image")
-		clone, err := cloneImage(o.image)
+		clone, err := cloneImage(o.image, buildCommand(o, plan))
 		if err != nil {
 			return fail(err)
 		}
@@ -609,6 +609,19 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		_ = os.RemoveAll(filepath.Dir(consoleLog))
 	}
 	return code
+}
+
+// buildCommand is the command that builds the image o boots, for the
+// message when it's missing.
+func buildCommand(o sandboxOpts, plan *instance.Plan) string {
+	switch {
+	case plan == nil:
+	case o.projectFlavor != nil:
+		return "isolagent build --project"
+	case o.image == filepath.Join(imagesDir(), plan.Flavor.Name+".ext4"):
+		return "isolagent build " + plan.Flavor.Name
+	}
+	return "isolagent build <flavor>"
 }
 
 // joinArgv is what a session joining a running instance runs: the agent
