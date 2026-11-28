@@ -35,7 +35,17 @@ fi
 
 case ":$PATH:" in
 *":$bindir:"*) ;;
-*) echo "note: $bindir isn't on this shell's PATH yet (Ubuntu and Debian add it at login, once it exists): run 'export PATH=\"$bindir:\$PATH\"' or log in again before running isolagent from there. isolagent finds cloud-hypervisor in it regardless" ;;
+*)
+	echo "note: $bindir isn't on this shell's PATH yet (Ubuntu and Debian add it at login, once it exists): run 'export PATH=\"$bindir:\$PATH\"' or log in again before running isolagent from there"
+	# isolagent looks in ~/.local/bin itself, but not in another BINDIR.
+	if [ -x "$bindir/cloud-hypervisor" ]; then
+		if [ "$bindir" = "$HOME/.local/bin" ]; then
+			echo "note: isolagent finds $bindir/cloud-hypervisor even so"
+		else
+			echo "note: for isolagent to find $bindir/cloud-hypervisor, put $bindir on PATH or set ISOLAGENT_CLOUD_HYPERVISOR=$bindir/cloud-hypervisor"
+		fi
+	fi
+	;;
 esac
 
 if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
