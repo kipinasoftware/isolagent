@@ -320,3 +320,47 @@ func TestPathFollowsXDGOnLinux(t *testing.T) {
 		t.Errorf("a relative XDG_CONFIG_HOME: %s", got)
 	}
 }
+
+// #44: ISOLAGENT_CONFIG names a config of its own, with relative paths taken
+// from its folder and a namespace for its data; your own config is as before.
+func TestSeparateConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(EnvConfig, "")
+	own := Path(home)
+	if Namespace() != "" || Base(own) != "" {
+		t.Errorf("your own config: namespace %q base %q", Namespace(), Base(own))
+	}
+	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(own, []byte("flavors_dir = \"flavors\"\n"), 0o644)
+	if _, err := Load(own, home); err == nil || !strings.Contains(err.Error(), "absolute path") {
+		t.Errorf("relative flavors_dir in your own config: %v", err)
+	}
+
+	repo := t.TempDir()
+	sep := filepath.Join(repo, "tools", "isolagent.toml")
+	os.MkdirAll(filepath.Dir(sep), 0o755)
+	os.WriteFile(sep, []byte("flavors_dir = \"flavors\"\n"), 0o644)
+	t.Chdir(repo)
+	t.Setenv(EnvConfig, "tools/isolagent.toml") // relative: taken from the working dir
+	if got := Path(home); got != sep {
+		t.Errorf("Path = %s, want %s", got, sep)
+	}
+	ns := Namespace()
+	if len(ns) != 12 || Base(sep) != filepath.Dir(sep) {
+		t.Errorf("namespace %q base %q", ns, Base(sep))
+	}
+	c, err := Load(Path(home), home)
+	if err != nil || c.FlavorsDir != filepath.Join(repo, "tools", "flavors") {
+		t.Errorf("relative flavors_dir: %v, %v", c, err)
+	}
+	t.Setenv(EnvConfig, sep) // the same file, spelled absolute: the same namespace
+	if Namespace() != ns {
+		t.Errorf("namespace changed with the spelling: %s vs %s", Namespace(), ns)
+	}
+	t.Setenv(EnvConfig, filepath.Join(repo, "other.toml"))
+	if Namespace() == ns {
+		t.Error("two configs share a namespace")
+	}
+}

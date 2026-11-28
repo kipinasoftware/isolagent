@@ -151,3 +151,33 @@ func TestInitProjectPlantedSymlink(t *testing.T) {
 		t.Errorf("wrote through the symlink to %s: %v", target, err)
 	}
 }
+
+// #44: with ISOLAGENT_CONFIG, init writes that file, its flavors go next to
+// it, and the data folder is the config's own.
+func TestInitSeparateConfig(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	cfg := filepath.Join(dir, "isolagent.toml")
+	t.Setenv("ISOLAGENT_CONFIG", cfg)
+	examples := t.TempDir()
+	os.MkdirAll(filepath.Join(examples, "claude-sandbox"), 0o755)
+	os.WriteFile(filepath.Join(examples, "claude-sandbox", "Dockerfile"), []byte("FROM x\n"), 0o644)
+	out, _ := os.CreateTemp(t.TempDir(), "out")
+	defer out.Close()
+	if err := initHost(home, "flavors", examples, out); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(cfg, home)
+	if err != nil || c.FlavorsDir != filepath.Join(dir, "flavors") {
+		t.Fatalf("config %+v, %v", c, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "flavors", "claude-sandbox", "Dockerfile")); err != nil {
+		t.Errorf("flavors not next to the config: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config", "isolagent", "config.toml")); err == nil {
+		t.Error("wrote your own config.toml too")
+	}
+	root, err := dataRoot()
+	if own, _ := os.UserConfigDir(); err != nil || root != filepath.Join(own, "isolagent", "configs", config.Namespace()) {
+		t.Errorf("data root %s, %v", root, err)
+	}
+}

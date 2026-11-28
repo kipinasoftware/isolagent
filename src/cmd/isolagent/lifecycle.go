@@ -155,7 +155,7 @@ func commandEnv(name string, args []string) (*flag.FlagSet, hostEnv, *string, bo
 	var env hostEnv
 	var err error
 	if env.home, err = os.UserHomeDir(); err == nil {
-		if env.configDir, err = os.UserConfigDir(); err == nil {
+		if env.configDir, err = dataRoot(); err == nil {
 			env.cfg, err = loadConfig(env.home)
 		}
 	}

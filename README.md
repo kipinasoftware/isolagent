@@ -1092,7 +1092,7 @@ from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it fo
 
 | Path | What |
 |---|---|
-| `~/.config/isolagent/config.toml` | Configuration |
+| `~/.config/isolagent/config.toml` | Configuration (another one with [`ISOLAGENT_CONFIG`](#a-config-of-its-own-isolagent_config)) |
 | `<data>/state/<flavor>/` | Agent state shared into sandboxes (login, sessions, history) |
 | `<data>/state/<flavor>/instances/<name>/opencode.db` | opencode flavors: each sandbox's own database (sessions, and logins made with `/connect`). SQLite can't be written by two VMs at once, so it isn't shared; a first start copies the flavor's older `opencode.db`, if there is one |
 | `<data>/state/<flavor>/plugins/<name>/` | opencode flavors, with the example's entrypoint: a plugin checkout (`package.json` at its root) that opencode loads from there, its npm dependencies installed on first use. For a private plugin the image build can't fetch; `git pull` updates it, no rebuild. The agent user can write here, like the rest of its state |
@@ -1107,6 +1107,30 @@ from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it fo
 
 Instance names are `<flavor>-<project folder name>`, e.g. `claude-sandbox-my-project`, or what
 `--name` gave.
+
+### A config of its own: `ISOLAGENT_CONFIG`
+
+`ISOLAGENT_CONFIG=<path to a config.toml>` runs isolagent with that config instead of yours, for
+a setup kept apart from it: a program driving isolagent headless, a team's flavors kept in a
+repository, a throwaway config for trying things.
+
+```sh
+export ISOLAGENT_CONFIG=~/git/my-tool/isolagent/config.toml
+isolagent init          # writes that file, and the example flavors into flavors/ next to it
+isolagent build "$(dirname "$ISOLAGENT_CONFIG")/flavors/claude-sandbox"
+isolagent up            # ps, exec, down: only this config's sandboxes
+```
+
+- **Relative paths in that file are taken from its folder,** so a config in a repository can say
+  `flavors_dir = "flavors"` and work in every checkout. Your own config still takes only absolute
+  and `~/` paths.
+- **Everything else is its own too:** images, agent state and logins, sandboxes, approvals and the
+  credential CA live in `<data>/configs/<hash of the config's path>/isolagent/`, and its sandboxes'
+  control sockets apart from yours. Two configs with a `claude-sandbox` never share an image or a
+  login, and `ps`, `exec` and `down` see only the config's own sandboxes. The flip side: a config
+  has its own agent login, and approves projects on its own.
+- The same file named two ways (a relative path, a symlink) is two configs: name it the same way
+  every time, best with an absolute path.
 
 ## Development
 
