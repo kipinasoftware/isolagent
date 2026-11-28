@@ -128,7 +128,10 @@ each fix, were checked on Ubuntu 24.04.5.
 **Linux, from a release.** Each tagged release has an x86_64 tarball with the binary, the guest
 kernel and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from
 step 1 are still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's
-static binary into `~/.local/bin`, which must be on your `PATH`, and virtiofsd with your package manager).
+static binary into `~/.local/bin`, and virtiofsd with your package manager). isolagent finds that
+Cloud Hypervisor even when `~/.local/bin` isn't on `PATH` yet. If the script warns about `/dev/kvm`,
+run `sudo usermod -aG kvm $USER` and **log out and in again**: group changes reach only new logins, and
+until then `isolagent build` and `up` fail with a "needs access to /dev/kvm" hint.
 
 ```sh
 mkdir -p ~/git ~/.local/bin
