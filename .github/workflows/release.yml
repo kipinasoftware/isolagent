@@ -32,7 +32,9 @@ jobs:
               function flush() { if (para != "") { print para; para = "" } }'
             echo EOF_NOTES
           } >> "$GITHUB_OUTPUT"
-      - uses: kipinasoftware/kipina-infra/.github/actions/alert@main
+      # kipina-infra is private: a public repository can't use its actions, so this step
+      # breaks when isolagent goes public.
+      - uses: kipinasoftware/kipina-infra/.github/actions/alert@f6cdfbbfe60bfee58f9cec78112c21aff5053874 # main
         with:
           source: isolagent
           role: GitHubActionsIsolagentRelease
