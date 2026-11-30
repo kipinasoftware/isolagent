@@ -1,4 +1,4 @@
-// Package config reads isolagent's settings, ~/.config/isolagent/config.toml.
+// Package config reads isolagent's settings, config.toml (see Path).
 package config
 
 import (
@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -121,8 +123,18 @@ type Vertex struct {
 	Region    string `toml:"region"`
 }
 
-// Path is where the config file lives.
-func Path(home string) string { return filepath.Join(home, ".config", "isolagent", "config.toml") }
+// Path is where the config file lives: ~/.config/isolagent/config.toml, or
+// in $XDG_CONFIG_HOME on Linux, where isolagent's other files
+// (os.UserConfigDir) are too, so one install stays in one folder. macOS keeps
+// it in ~/.config whatever XDG_CONFIG_HOME says, and the rest in
+// ~/Library/Application Support.
+func Path(home string) string {
+	dir := filepath.Join(home, ".config")
+	if x := os.Getenv("XDG_CONFIG_HOME"); runtime.GOOS != "darwin" && filepath.IsAbs(x) {
+		dir = x
+	}
+	return filepath.Join(dir, "isolagent", "config.toml")
+}
 
 // Load reads the config file at path, filling in defaults. A missing file
 // reads as empty, which fails for want of flavors_dir; a key isolagent

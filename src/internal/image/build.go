@@ -77,12 +77,16 @@ touch /target/etc/resolv.conf && mount --bind /etc/resolv.conf /target/etc/resol
 	cleanupScript = `for p in /proc/[0-9]*; do [ "$(readlink $p/root)" = /target ] && kill -9 "${p#/proc/}"; done
 sleep 0.2
 umount /target/etc/resolv.conf /target/dev/pts /target/dev /target/sys /target/proc && umount /target`
-	// Renumber the user and their group, then fix files still owned by the old ids.
+	// Renumber the user and their group, then fix files still owned by the old
+	// ids. find's -user and -group, not -uid and -gid: BusyBox's find (Alpine)
+	// has only those, and both finds take a number there.
 	alignScript = `user=$1 uid=$2 gid=$3
+command -v usermod >/dev/null && command -v groupmod >/dev/null ||
+  { echo "the image needs usermod and groupmod to give $user the host's uid: install them (shadow on Alpine)" >&2; exit 1; }
 old_uid=$(id -u "$user") && old_gid=$(id -g "$user") && group=$(id -gn "$user") &&
 usermod -o -u "$uid" "$user" && groupmod -o -g "$gid" "$group" &&
-find / -xdev -uid "$old_uid" -exec chown -h "$uid" {} + &&
-find / -xdev -gid "$old_gid" -exec chgrp -h "$gid" {} +`
+find / -xdev -user "$old_uid" -exec chown -h "$uid" {} + &&
+find / -xdev -group "$old_gid" -exec chgrp -h "$gid" {} +`
 	agentdScript = `cat > /sbin/agentd && chmod 755 /sbin/agentd`
 	configScript = `mkdir -p "$(dirname "$1")" && cat > "$1" && chmod 644 "$1"`
 )
