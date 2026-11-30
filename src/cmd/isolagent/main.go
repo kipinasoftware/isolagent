@@ -174,6 +174,16 @@ func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image
 			f, o.projectFlavor, image = *pf, pf, img
 		}
 	}
+	// With no --flavor and the default never built, the one flavor that is built
+	// is the one meant (a Cursor user has only cursor-sandbox).
+	if !explicit && o.projectFlavor == nil {
+		if name := onlyBuiltFlavor(imagesDir(), f.Name); name != "" {
+			if f, err = flavor.Get(name, env.cfg); err != nil {
+				return f, err
+			}
+			log.Printf("using flavor %s, the only one built (pick another with --flavor)", name)
+		}
+	}
 	o.image, o.dirArgs, o.managed = image, fs.Args(), true
 	if o.image == "" {
 		o.image = filepath.Join(imagesDir(), f.Name+".ext4")
@@ -1024,4 +1034,25 @@ func termSize(fd int) (rows, cols uint16) {
 		return 24, 80
 	}
 	return uint16(h), uint16(w) // #nosec G115 -- terminal sizes are positive and far below 65535
+}
+
+// onlyBuiltFlavor is the flavor to use instead of def when def's image isn't
+// built and exactly one other flavor's is; else "". A project flavor's image
+// (it has a .flavor file next to it) and run clones (.name.run-pid) don't count.
+func onlyBuiltFlavor(dir, def string) string {
+	if _, err := os.Stat(filepath.Join(dir, def+".ext4")); err == nil {
+		return ""
+	}
+	imgs, _ := filepath.Glob(filepath.Join(dir, "*.ext4"))
+	var names []string
+	for _, img := range imgs {
+		if _, err := os.Stat(img + ".flavor"); err == nil || strings.HasPrefix(filepath.Base(img), ".") {
+			continue
+		}
+		names = append(names, strings.TrimSuffix(filepath.Base(img), ".ext4"))
+	}
+	if len(names) != 1 {
+		return ""
+	}
+	return names[0]
 }
