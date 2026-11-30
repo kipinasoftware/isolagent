@@ -90,6 +90,24 @@ func TestCursorCredential(t *testing.T) {
 	}
 }
 
+func TestClaudeOAuthCredential(t *testing.T) {
+	env, inj := Placeholders([]string{"CLAUDE_CODE_OAUTH_TOKEN=oat_real"}) // gitleaks:allow (fake test values)
+	key := placeholderOf(t, env, "CLAUDE_CODE_OAUTH_TOKEN")
+	if !strings.HasPrefix(key, "isolagent-claude-") || strings.Contains(strings.Join(env, " "), "oat_real") {
+		t.Errorf("guest env %q still holds the token or lacks its placeholder", env)
+	}
+	for _, tt := range []struct{ url, want, used string }{
+		{"https://api.anthropic.com/v1/messages", "Bearer oat_real", "claude"},
+		{"https://claude.ai/x", "Bearer " + key, ""},
+	} {
+		req, _ := http.NewRequest("POST", tt.url, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		if used := inj.Inject(req); used != tt.used || req.Header.Get("Authorization") != tt.want {
+			t.Errorf("%s: Authorization %q used %q, want %q %q", tt.url, req.Header.Get("Authorization"), used, tt.want, tt.used)
+		}
+	}
+}
+
 func TestCustomCredential(t *testing.T) {
 	custom := Custom("MY_API_KEY", []string{"api.example.com", ".internal.example"})
 	env, inj := Placeholders([]string{"MY_API_KEY=my_real", "GH_TOKEN=gho_real"}, custom) // gitleaks:allow (fake test values)

@@ -28,8 +28,8 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 
 # Model access: [vertex] and [bedrock] say how to reach each; model_access picks the default, and a
 # flavor's or project's settings can pick another. Unset: the one configured, else "subscription":
-# Claude Code's own /login (or ANTHROPIC_API_KEY from the environment, or the keychain / Secret Service
-# item anthropic-api-key). With both [vertex] and [bedrock], model_access is required.
+# Claude Code's own /login (or CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY from the environment, or the
+# keychain / Secret Service item claude-code-oauth-token / anthropic-api-key). With both [vertex] and [bedrock], model_access is required.
 # model_access = "subscription"      # subscription, bedrock or vertex
 
 # [vertex]                            # Claude Code and opencode on Vertex AI, with this host's gcloud application-default login

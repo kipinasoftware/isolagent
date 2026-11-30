@@ -21,19 +21,20 @@ func fakeRun(answers map[string]string) Runner {
 func noEnv(string) string { return "" }
 
 var everything = map[string]string{
-	"git config --global user.name":                          "Erkka",
-	"git config --global user.email":                         "erkka@example.com",
-	"gh auth token":                                          "gho_token",
-	"security find-generic-password -s linear-api-key -w":    "lin_key",
-	"security find-generic-password -s cursor-api-key -w":    "crsr_key",
-	"security find-generic-password -s anthropic-api-key -w": "sk-ant-key",
+	"git config --global user.name":                                "Erkka",
+	"git config --global user.email":                               "erkka@example.com",
+	"gh auth token":                                                "gho_token",
+	"security find-generic-password -s linear-api-key -w":          "lin_key",
+	"security find-generic-password -s cursor-api-key -w":          "crsr_key",
+	"security find-generic-password -s claude-code-oauth-token -w": "sk-ant-oat-key",
+	"security find-generic-password -s anthropic-api-key -w":       "sk-ant-key",
 }
 
 func TestCollectEverything(t *testing.T) {
 	r := collect(fakeRun(everything), noEnv, "darwin", Sources{})
 	want := []string{
 		"GIT_AUTHOR_NAME=Erkka", "GIT_AUTHOR_EMAIL=erkka@example.com", "GIT_COMMITTER_NAME=Erkka", "GIT_COMMITTER_EMAIL=erkka@example.com",
-		"GH_TOKEN=gho_token", "LINEAR_API_KEY=lin_key", "CURSOR_API_KEY=crsr_key", "ANTHROPIC_API_KEY=sk-ant-key", // gitleaks:allow (fake test values)
+		"GH_TOKEN=gho_token", "LINEAR_API_KEY=lin_key", "CURSOR_API_KEY=crsr_key", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-key", "ANTHROPIC_API_KEY=sk-ant-key", // gitleaks:allow (fake test values)
 	}
 	if !slices.Equal(r.Env, want) || len(r.Notes) != 0 {
 		t.Errorf("env %q notes %q", r.Env, r.Notes)
@@ -106,12 +107,12 @@ func TestCollectOnLinux(t *testing.T) {
 			return fakeRun(everything)(name, args...)
 		}
 	}
-	envKeys := map[string]string{"LINEAR_API_KEY": "lin_env", "CURSOR_API_KEY": "crsr_env", "ANTHROPIC_API_KEY": "sk-env"} // gitleaks:allow (fake test values)
+	envKeys := map[string]string{"LINEAR_API_KEY": "lin_env", "CURSOR_API_KEY": "crsr_env", "CLAUDE_CODE_OAUTH_TOKEN": "oat_env", "ANTHROPIC_API_KEY": "sk-env"} // gitleaks:allow (fake test values)
 
 	t.Run("keys from the environment", func(t *testing.T) {
 		ran = nil
 		r := collect(run, func(k string) string { return envKeys[k] }, "linux", Sources{})
-		for _, want := range []string{"LINEAR_API_KEY=lin_env", "ANTHROPIC_API_KEY=sk-env", "GH_TOKEN=gho_token"} {
+		for _, want := range []string{"LINEAR_API_KEY=lin_env", "CLAUDE_CODE_OAUTH_TOKEN=oat_env", "ANTHROPIC_API_KEY=sk-env", "GH_TOKEN=gho_token"} {
 			if !slices.Contains(r.Env, want) {
 				t.Errorf("env %q lacks %q", r.Env, want)
 			}
