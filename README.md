@@ -7,7 +7,7 @@ logs every request. Your tokens stay on the host, and the agent never gets root.
 
 ```sh
 cd ~/git/my-project
-isolagent run                 # Claude Code in a fresh microVM, the project as /work
+isolagent run                 # the built flavor in a fresh microVM, the project as /work
 ```
 
 - **A kernel per agent.** Apple Virtualization.framework via [`Code-Hex/vz`](https://github.com/Code-Hex/vz)
@@ -182,23 +182,32 @@ what exists, so it's safe to run again. `isolagent init --project` writes a comm
     Dockerfile                    # what's installed in the sandbox
     entrypoint.sh                 # copies your own CLAUDE.md and settings in, then runs the agent
     isolagent.toml                # the flavor's settings: what the sandbox may reach (Anthropic and GitHub)
+  cursor-sandbox/
+  opencode-sandbox/
 ```
 
-Keep it outside this repository, since it's yours to change. Add the tools your projects need
-to the `Dockerfile`, and the domains they reach to the `allow` list in `isolagent.toml`. For a second flavor
-of the same agent, copy it again under another `claude-…` name ([how names work](#flavors-and-images)).
+Each flavor directory holds a `Dockerfile`, an `entrypoint.sh` and an `isolagent.toml` (what the
+sandbox may reach). Keep it outside this repository, since it's yours to change. Add the tools
+your projects need to the `Dockerfile`, and the domains they reach to the `allow` list in
+`isolagent.toml`. For a second flavor of the same agent (another repository with different tools),
+copy it under another name, e.g. `claude-second-sandbox` ([how names work](#flavors-and-images)).
 [Writing a flavor](#writing-a-flavor) has what isolagent expects from either agent.
+
+In the commands below, `<flavor>` is the one you use: `claude-sandbox`, `opencode-sandbox` or
+`cursor-sandbox`, or a name you copied. So `isolagent build <flavor>` is e.g. `isolagent build cursor-sandbox`.
 
 ### 4. Adjust the config
 
-Open `~/.config/isolagent/config.toml` and uncomment what you use: `[vertex]` or `[bedrock]` for
-model access (with neither, Claude Code's own `/login`), `[aws]` for role credentials. Every key
-is explained in the file and in [Configuration](#configuration-which-file-holds-what).
+Open `~/.config/isolagent/config.toml` and uncomment what your flavor needs. VM size and `[aws]`
+are shared. `[vertex]` and `[bedrock]` are for Claude Code and opencode only; skip them for the
+Cursor CLI. First login for each flavor is in the [table after you run it](#which-flavor-login-and-extras).
+Every key is explained in the file and in [Configuration](#configuration-which-file-holds-what).
 
 ### 5. Build the image
 
 ```sh
-isolagent build claude-sandbox    # 1–2 minutes -> <data>/images/claude-sandbox.ext4
+isolagent build <flavor>          # e.g. isolagent build claude-sandbox
+                                  # 1–2 minutes -> <data>/images/claude-sandbox.ext4
 ```
 
 Rebuild after changing the Dockerfile, or after pulling a new isolagent (agentd lives in the image).
@@ -207,11 +216,23 @@ Rebuild after changing the Dockerfile, or after pulling a new isolagent (agentd 
 
 ```sh
 cd ~/git/my-project
-isolagent run                  # Claude Code in a fresh microVM, the project as /work
+isolagent run                     # <flavor> in a fresh microVM, the project as /work
 ```
 
-The first time, log in inside Claude Code (`/login`). The login is kept on the host and reused by
-every later sandbox of that flavor.
+If `<flavor>` is the only image built, `run` uses it. If several are built, pass `--flavor <flavor>`
+(`--flavor` defaults to `claude-sandbox`).
+
+The first time, log in as in the table below. The login is kept on the host and reused by every
+later sandbox of that flavor.
+
+#### Which flavor: login and extras
+
+| `<flavor>` | First login | Notes |
+|---|---|---|
+| `claude-sandbox` | `/login` inside the agent, or `$CLAUDE_CODE_OAUTH_TOKEN` / `$ANTHROPIC_API_KEY` on the host | `[vertex]` or `[bedrock]` in `config.toml` if you use them |
+| `opencode-sandbox` | opencode's own login / `/connect` | Vertex and Bedrock apply the same way |
+| `cursor-sandbox` (CLI) | `cursor-agent login`, or `$CURSOR_API_KEY` on the host | Models go through Cursor's backend; Vertex and Bedrock do not apply. After `api2.cursor.sh` the session token lives in the guest |
+| `cursor-sandbox` (Cursor IDE, VS Code, Copilot) | the editor's login on the **host** | Same image. Extra steps: [Editors over SSH](#editors-over-ssh-cursor-vs-code-copilot) (`authorized_keys`, uncomment download hosts, `isolagent run -p 2222`). Terminal, file edits and tools run in the VM; model traffic stays on the host. Copilot in VS Code is not yet checked end to end |
 
 In a second terminal, in the same project folder:
 
@@ -259,7 +280,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 
 | Flag | Meaning |
 |---|---|
-| `--flavor name` | Which flavor in `flavors_dir` (default `claude-sandbox`). |
+| `--flavor name` | Which flavor in `flavors_dir`. Default `claude-sandbox`; with no `--flavor`, the one flavor that is built. |
 | `-c` | Continue the newest agent session. |
 | `-s <id>` | Resume the agent session with this id. |
 | `--shell` | Start zsh instead of the agent. |
@@ -289,13 +310,13 @@ noted. They apply when a sandbox starts: a `run` that joins a running one ignore
 ```
  Host (isolagent supervisor, one per sandbox)                microVM (Linux, no NIC)
  ───────────────────────────────────────────                 ──────────────────────────────────────
- terminal  ◀── sessions (vsock 1026, framed pty) ──────────▶ agentd (PID 1) ─▶ claude / zsh as "claude"
+ terminal  ◀── sessions (vsock 1026, framed pty) ──────────▶ agentd (PID 1) ─▶ the agent / zsh as the image user
  egress gate ◀─ "proxy" (vsock 1027) ◀──────────────────────  127.0.0.1:3128  ◀─ HTTP(S)_PROXY
  credential endpoint ◀─ "creds" (vsock 1027) ◀──────────────  127.0.0.1:8181  ◀─ GCE metadata / AWS creds
  Host localhost:<port> ◀─ "tunnel <port>" (vsock 1027) ◀────  127.0.0.1:<port> (configured ports only)
  127.0.0.1:<host> ── "<guest port>" (vsock 1028) ──────────▶ 127.0.0.1:<guest>  (published ports)
  control (vsock 1025, JSON lines): exec, tunnels, clock, docker
- virtio-fs: project → /work, agent state → ~/.claude-data, a worktree's main .git
+ virtio-fs: project → /work, agent state, a worktree's main .git
 ```
 
 - **Boot.** Each start makes an instant copy-on-write clone (APFS on macOS; a reflink, or else a sparse copy, on Linux) of the flavor's ext4 image and boots it with
@@ -592,7 +613,15 @@ close when the sandbox stops, or with `--rm` (connections already open stay unti
 starts. A host port in `tunnel_ports` is refused: every sandbox can tunnel to it, so publishing it
 would hand this sandbox's server to the others. Publish on another host port (`-p 3001:8080`).
 
-### Editors over SSH: Cursor, VS Code
+### Editors over SSH: Cursor, VS Code, Copilot
+
+The **Cursor IDE**, **VS Code** and **GitHub Copilot** in VS Code reach the sandbox by Remote-SSH
+into `cursor-sandbox`. There is no `copilot-…` flavor. The terminal, file edits and tool commands
+run in the VM. Model requests do not: the editor on the host sends them, including any file
+contents it attaches, to Cursor or GitHub/Microsoft. The gate cannot log or block that traffic,
+and `[vertex]` / `[bedrock]` do not apply. The Cursor CLI in this same sandbox is stricter,
+because every connection it opens is allow-listed and logged. Copilot's tools in the sandbox are
+not yet checked end to end.
 
 The `cursor-sandbox` example runs an `sshd`, so a desktop editor's Remote-SSH can work inside the
 sandbox: its terminal, its agent's commands and its file edits run in the VM, as the non-root user
@@ -1238,7 +1267,7 @@ Linux hasn't been measured yet: `vmbench` is built for macOS only.
   for the same name right after it waits for the old one to finish.
 - Image assets are pinned by version but not yet by checksum.
 - Editors over SSH isolate only tool execution, not the editor's model traffic: see
-  [Editors over SSH](#editors-over-ssh-cursor-vs-code).
+  [Editors over SSH](#editors-over-ssh-cursor-vs-code-copilot).
 
 ## Maintainer and license
 

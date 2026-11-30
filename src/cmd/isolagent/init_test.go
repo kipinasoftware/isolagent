@@ -35,7 +35,7 @@ func TestInitHost(t *testing.T) {
 		}
 	}
 	// The example flavors are copied, with the executable bit kept.
-	for _, flavor := range []string{"claude-sandbox", "opencode-sandbox"} {
+	for _, flavor := range []string{"claude-sandbox", "opencode-sandbox", "cursor-sandbox"} {
 		for _, f := range []string{"Dockerfile", "entrypoint.sh", "isolagent.toml"} {
 			if _, err := os.Stat(filepath.Join(home, "flavors", flavor, f)); err != nil {
 				t.Errorf("%s/%s: %v", flavor, f, err)
