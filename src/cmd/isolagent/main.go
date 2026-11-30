@@ -437,6 +437,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 				plan.AddReadOnly(s.ReadOnly, env.home)
 			}
 		}
+		if err := checkWritable(plan, config.Path(env.home), o.projectFlavor == nil); err != nil {
+			return fail(err)
+		}
 		for _, n := range plan.Notes {
 			log.Print(n)
 		}
