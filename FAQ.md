@@ -62,6 +62,13 @@ access, paths, VM size, host ports). The flavor's `isolagent.toml`: what does th
 (egress rules, extra ports, setup commands). The project's `.isolagent.toml`: what does this one
 repository add. The README's "Configuration: which file holds what" lists every key.
 
+**Can I keep a second, separate setup, for a tool or a team?**
+Yes: `ISOLAGENT_CONFIG=<path to a config.toml>` runs isolagent with that config instead of yours.
+Relative paths in it are taken from its folder, and its images, agent logins, sandboxes and
+approvals are its own, so `ps`, `exec` and `down` see only its sandboxes. Keep it and its
+`flavors_dir` outside the folders you run sandboxes on (see "Why does isolagent refuse to start
+when my config is in the project?").
+
 **Do I need Docker installed?**
 No. Image builds run in isolagent's own builder VM, image pulls use a Go registry library, and
 nothing else needs Docker.
@@ -252,6 +259,15 @@ The example flavors in `examples/` (and so `isolagent init`) ship none: that's y
 Managed settings and policy `.md` files baked into the image (if the flavor has them) and the
 pushed host files are root-owned in a VM where the agent has no sudo. The project's `.isolagent.toml` is agent-writable, which is why it's
 approval-gated by content hash stored outside the VM.
+
+**Why does isolagent refuse to start when my config is in the project?**
+Because the sandbox can write its project, and every `--share` and `--git-dir`. With
+`config.toml` there, the agent could add a `[secrets]` command, which isolagent runs on your
+machine at the next start. With its flavor there, it could widen its own `allow` list, which is
+re-read on every request. So a start is refused when the config, the sandbox's flavor from
+`flavors_dir` or its `kits/` is inside a folder the sandbox can write, symlinks followed. Move it
+out. To keep a flavor in the repository you work on, make it the project's own flavor
+(`flavor = "…"` in `.isolagent.toml`): that is used from an approved copy.
 
 **Any caveat I should remember?**
 With the project mounted live, the agent can edit files the host runs implicitly: git hooks under
