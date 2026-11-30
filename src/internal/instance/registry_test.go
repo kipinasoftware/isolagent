@@ -208,3 +208,17 @@ func TestOrphanVMDirsMissingTempDir(t *testing.T) {
 		t.Error("no error for a temp dir that doesn't exist")
 	}
 }
+
+// #44: a config of its own has its own sockets; your own config's don't move.
+func TestSocketPathPerConfig(t *testing.T) {
+	t.Setenv("ISOLAGENT_CONFIG", "")
+	own, err := SocketPath("claude-sandbox-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ISOLAGENT_CONFIG", filepath.Join(t.TempDir(), "isolagent.toml"))
+	sep, err := SocketPath("claude-sandbox-app")
+	if err != nil || sep == own || filepath.Dir(sep) != filepath.Dir(own) {
+		t.Errorf("own %s, separate config %s, %v", own, sep, err)
+	}
+}

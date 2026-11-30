@@ -23,7 +23,7 @@ func noEnv(string) string { return "" }
 var everything = map[string]string{
 	"git config --global user.name":                                "Erkka",
 	"git config --global user.email":                               "erkka@example.com",
-	"gh auth token":                                                "gho_token",
+	"gh auth token":                                                "gho_token", // gitleaks:allow (fake test values)
 	"security find-generic-password -s linear-api-key -w":          "lin_key",
 	"security find-generic-password -s cursor-api-key -w":          "crsr_key",
 	"security find-generic-password -s claude-code-oauth-token -w": "sk-ant-oat-key",
@@ -112,7 +112,7 @@ func TestCollectOnLinux(t *testing.T) {
 	t.Run("keys from the environment", func(t *testing.T) {
 		ran = nil
 		r := collect(run, func(k string) string { return envKeys[k] }, "linux", Sources{})
-		for _, want := range []string{"LINEAR_API_KEY=lin_env", "CLAUDE_CODE_OAUTH_TOKEN=oat_env", "ANTHROPIC_API_KEY=sk-env", "GH_TOKEN=gho_token"} {
+		for _, want := range []string{"LINEAR_API_KEY=lin_env", "CLAUDE_CODE_OAUTH_TOKEN=oat_env", "ANTHROPIC_API_KEY=sk-env", "GH_TOKEN=gho_token"} { // gitleaks:allow (fake test values)
 			if !slices.Contains(r.Env, want) {
 				t.Errorf("env %q lacks %q", r.Env, want)
 			}

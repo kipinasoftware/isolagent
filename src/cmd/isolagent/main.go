@@ -240,7 +240,7 @@ func readHostEnv() (hostEnv, error) {
 	var env hostEnv
 	var err error
 	if env.home, err = os.UserHomeDir(); err == nil {
-		if env.configDir, err = os.UserConfigDir(); err == nil {
+		if env.configDir, err = dataRoot(); err == nil {
 			env.cfg, err = loadConfig(env.home)
 		}
 	}
@@ -436,6 +436,9 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 			if s != nil {
 				plan.AddReadOnly(s.ReadOnly, env.home)
 			}
+		}
+		if err := checkWritable(plan, config.Path(env.home), o.projectFlavor == nil); err != nil {
+			return fail(err)
 		}
 		for _, n := range plan.Notes {
 			log.Print(n)
@@ -989,10 +992,25 @@ func repoRoot() string {
 	return filepath.Dir(filepath.Dir(exe))
 }
 
+// dataRoot is the folder isolagent keeps its files in, under isolagent/
+// (<data> in the README): your config dir, or for a config named by
+// $ISOLAGENT_CONFIG a folder of its own, so two configs never share images,
+// agent state, sandboxes, approvals or the credential CA.
+func dataRoot() (string, error) {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	if ns := config.Namespace(); ns != "" {
+		return filepath.Join(d, "isolagent", "configs", ns), nil
+	}
+	return d, nil
+}
+
 // imagesDir holds the built images: <data>/images, outside the install so
 // they survive upgrades. Falls back to the repo's images/ without a config dir.
 func imagesDir() string {
-	d, err := os.UserConfigDir()
+	d, err := dataRoot()
 	if err != nil {
 		return filepath.Join(repoRoot(), "images")
 	}

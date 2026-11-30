@@ -3,6 +3,8 @@ package config
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -128,12 +130,47 @@ type Vertex struct {
 // (os.UserConfigDir) are too, so one install stays in one folder. macOS keeps
 // it in ~/.config whatever XDG_CONFIG_HOME says, and the rest in
 // ~/Library/Application Support.
+//
+// $ISOLAGENT_CONFIG names another config.toml instead, for a setup kept apart
+// from your own: a program driving isolagent, a team's flavors in a repo, a
+// test. Its images, state, sandboxes and approvals are its own (Namespace).
 func Path(home string) string {
+	if p := separatePath(); p != "" {
+		return p
+	}
 	dir := filepath.Join(home, ".config")
 	if x := os.Getenv("XDG_CONFIG_HOME"); runtime.GOOS != "darwin" && filepath.IsAbs(x) {
 		dir = x
 	}
 	return filepath.Join(dir, "isolagent", "config.toml")
+}
+
+// EnvConfig names a config.toml to use instead of your own.
+const EnvConfig = "ISOLAGENT_CONFIG"
+
+// separatePath is $ISOLAGENT_CONFIG made absolute, or "" when it isn't set.
+func separatePath() string {
+	p := os.Getenv(EnvConfig)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	return filepath.Clean(p)
+}
+
+// Namespace is "" for your own config, and for one named by $ISOLAGENT_CONFIG
+// a short digest of its absolute path: that config's images, state,
+// sandboxes and approvals live apart under it, so two configs with a flavor
+// of the same name never share an image or a login.
+func Namespace() string {
+	p := separatePath()
+	if p == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(p))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // Load reads the config file at path, filling in defaults. A missing file
@@ -150,14 +187,15 @@ func Load(path, home string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	if err := c.fill(home); err != nil {
+	if err := c.fill(home, Base(path)); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
 }
 
-// fill applies defaults, expands ~, and checks values.
-func (c *Config) fill(home string) error {
+// fill applies defaults, expands ~ (and relative paths from base, if
+// that's set), and checks values.
+func (c *Config) fill(home, base string) error {
 	if c.FlavorsDir == "" {
 		return errors.New("flavors_dir isn't set: point it at your flavor directories (README: Getting started)")
 	}
@@ -173,7 +211,7 @@ func (c *Config) fill(home string) error {
 		if *d.field == "" {
 			*d.field = d.value
 		}
-		p, err := ExpandPath(*d.field, home)
+		p, err := ResolvePath(*d.field, home, base)
 		if err != nil {
 			return err
 		}
@@ -447,6 +485,26 @@ func checkTunnelPorts(ports []int) error {
 // absolute. It's the rule for every path in config.toml, so isolagent init
 // checks --flavors-dir with it before writing one.
 func ExpandPath(p, home string) (string, error) {
+	return ResolvePath(p, home, "")
+}
+
+// Base is the folder relative paths in the config.toml at path are taken
+// from: that file's own folder for one named by $ISOLAGENT_CONFIG, so a
+// setup kept in a repository can say flavors_dir = "flavors". Your own
+// config takes no relative paths: "".
+func Base(path string) string {
+	if p := separatePath(); p != "" && filepath.Clean(path) == p {
+		return filepath.Dir(p)
+	}
+	return ""
+}
+
+// ResolvePath is ExpandPath, with a relative path taken from base, when
+// base isn't "".
+func ResolvePath(p, home, base string) (string, error) {
+	if base != "" && p != "" && p != "~" && !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
+		return filepath.Join(base, p), nil
+	}
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		return filepath.Join(home, p[1:]), nil
 	}

@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/vmdir"
 )
 
@@ -131,6 +132,11 @@ func socketPathIn(dir, name string) (string, error) {
 	st, ok := fi.Sys().(*syscall.Stat_t) // os.FileInfo carries the standard library's type, not x/sys's
 	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm() != 0o700 {
 		return "", fmt.Errorf("%s isn't a private directory of yours (want mode 0700, owned by you, not a symlink)", dir)
+	}
+	// A config of its own ($ISOLAGENT_CONFIG) has its own sockets: two configs
+	// can each run a sandbox of the same name. Your own config's are as before.
+	if ns := config.Namespace(); ns != "" {
+		name = ns + "/" + name
 	}
 	sum := sha256.Sum256([]byte(name))
 	return filepath.Join(dir, hex.EncodeToString(sum[:8])+".sock"), nil

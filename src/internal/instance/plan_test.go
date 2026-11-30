@@ -524,6 +524,45 @@ func TestPlanAddShares(t *testing.T) {
 	}
 }
 
+func TestWritableShare(t *testing.T) {
+	f := newFixture(t)
+	project := filepath.Join(f.home, "git/project")
+	shared := filepath.Join(f.home, "shared")
+	readOnly := filepath.Join(f.home, "docs")
+	outside := filepath.Join(f.home, ".config/isolagent")
+	for _, d := range []string{project, shared, readOnly, outside} {
+		os.MkdirAll(d, 0o755)
+	}
+	write(t, filepath.Join(project, "isolagent.toml"), "")
+	write(t, filepath.Join(shared, "isolagent.toml"), "")
+	write(t, filepath.Join(readOnly, "isolagent.toml"), "")
+	write(t, filepath.Join(outside, "config.toml"), "")
+	// A link outside every share to a file inside one, and a project reached through a link.
+	if err := os.Symlink(filepath.Join(project, "isolagent.toml"), filepath.Join(outside, "linked.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, filepath.Join(f.home, "project-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	p := f.plan(t, filepath.Join(f.home, "project-link"))
+	if err := p.AddShares([]string{shared}, []string{readOnly}, nil, f.home); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ path, want string }{
+		{filepath.Join(project, "isolagent.toml"), filepath.Join(f.home, "project-link")},
+		{filepath.Join(shared, "isolagent.toml"), shared},
+		{filepath.Join(outside, "linked.toml"), filepath.Join(f.home, "project-link")},
+		{filepath.Join(readOnly, "isolagent.toml"), ""},
+		{filepath.Join(outside, "config.toml"), ""},
+		{"", ""},
+	} {
+		if got := p.WritableShare(c.path); resolved(got) != resolved(c.want) {
+			t.Errorf("WritableShare(%s) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}
+
 // #15: the state folder is the guest's to write, so a symlink planted there
 // must not make the database migration read or write host files outside it.
 func TestInstanceDBStaysInStateFolder(t *testing.T) {

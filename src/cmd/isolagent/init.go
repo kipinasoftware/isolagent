@@ -82,7 +82,12 @@ const projectTemplate = `# Project settings for isolagent: what this repository'
 func initCmd(args []string) int {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	setUsage(fs)
-	flavorsDir := fs.String("flavors-dir", "~/isolagent-flavors", "where the flavors go (written into config.toml)")
+	// A config of its own ($ISOLAGENT_CONFIG) gets its own flavors, next to it.
+	defaultFlavors := "~/isolagent-flavors"
+	if os.Getenv(config.EnvConfig) != "" {
+		defaultFlavors = "flavors"
+	}
+	flavorsDir := fs.String("flavors-dir", defaultFlavors, "where the flavors go (written into config.toml); with $ISOLAGENT_CONFIG, relative to that file")
 	project := fs.Bool("project", false, "write a .isolagent.toml for the project in dir (default: here) instead")
 	_ = fs.Parse(args)
 	home, err := os.UserHomeDir()
@@ -105,11 +110,11 @@ func initCmd(args []string) int {
 func initHost(home, flavorsDir, examples string, out *os.File) error {
 	// Checked with config's own rule before anything is written, so init
 	// can't leave a config.toml that the next command refuses.
-	dir, err := config.ExpandPath(flavorsDir, home)
+	cfgPath := config.Path(home)
+	dir, err := config.ResolvePath(flavorsDir, home, config.Base(cfgPath))
 	if err != nil {
 		return fmt.Errorf("--flavors-dir %w", err)
 	}
-	cfgPath := config.Path(home)
 	if err := writeNew(cfgPath, fmt.Sprintf(configTemplate, flavorsDir), out); err != nil {
 		return err
 	}

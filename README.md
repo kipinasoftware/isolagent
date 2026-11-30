@@ -321,7 +321,7 @@ noted. They apply when a sandbox starts: a `run` that joins a running one ignore
 | Host ports | The guest reaches only the host ports listed in `tunnel_ports`. Published ports listen on the host's `127.0.0.1` only. |
 | Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, a Bedrock API key and the `[inject]` variables never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
 | Root | The agent runs as a non-root user with no `sudo`, so it can't change the managed policy in `/etc/claude-code` or the trust store. Sessions are accepted only from the host's vsock address, so a guest process can't open a root session. Docker inside is rootless: root in a container is not root in the VM. |
-| Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. A flavor it names in the project is approved with it, and used from a copy on the host, so edits from inside change nothing until you approve them. |
+| Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. A flavor it names in the project is approved with it, and used from a copy on the host, so edits from inside change nothing until you approve them. A start is refused when `config.toml`, the sandbox's flavor from `flavors_dir` or its `kits/` is inside a folder the sandbox can write ([why](#a-config-of-its-own-isolagent_config)). |
 
 What it doesn't protect against: anything the agent may legitimately do with the project folder and
 the allowed domains (it can push to allowed GitHub repos with your token, for example). Choose your
@@ -1103,7 +1103,7 @@ from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it fo
 
 | Path | What |
 |---|---|
-| `~/.config/isolagent/config.toml` | Configuration |
+| `~/.config/isolagent/config.toml` | Configuration (another one with [`ISOLAGENT_CONFIG`](#a-config-of-its-own-isolagent_config)) |
 | `<data>/state/<flavor>/` | Agent state shared into sandboxes (login, sessions, history) |
 | `<data>/state/<flavor>/instances/<name>/opencode.db` | opencode flavors: each sandbox's own database (sessions, and logins made with `/connect`). SQLite can't be written by two VMs at once, so it isn't shared; a first start copies the flavor's older `opencode.db`, if there is one |
 | `<data>/state/<flavor>/plugins/<name>/` | opencode flavors, with the example's entrypoint: a plugin checkout (`package.json` at its root) that opencode loads from there, its npm dependencies installed on first use. For a private plugin the image build can't fetch; `git pull` updates it, no rebuild. The agent user can write here, like the rest of its state |
@@ -1118,6 +1118,37 @@ from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it fo
 
 Instance names are `<flavor>-<project folder name>`, e.g. `claude-sandbox-my-project`, or what
 `--name` gave.
+
+### A config of its own: `ISOLAGENT_CONFIG`
+
+`ISOLAGENT_CONFIG=<path to a config.toml>` runs isolagent with that config instead of yours, for
+a setup kept apart from it: a program driving isolagent headless, a team's flavors kept in a
+repository, a throwaway config for trying things.
+
+```sh
+export ISOLAGENT_CONFIG=~/git/my-tool/isolagent/config.toml
+isolagent init          # writes that file, and the example flavors into flavors/ next to it
+isolagent build "$(dirname "$ISOLAGENT_CONFIG")/flavors/claude-sandbox"
+isolagent up            # ps, exec, down: only this config's sandboxes
+```
+
+- **Relative paths in that file are taken from its folder,** so a config in a repository can say
+  `flavors_dir = "flavors"` and work in every checkout. Your own config still takes only absolute
+  and `~/` paths.
+- **Everything else is its own too:** images, agent state and logins, sandboxes, approvals and the
+  credential CA live in `<data>/configs/<hash of the config's path>/isolagent/`, and its sandboxes'
+  control sockets apart from yours. Two configs with a `claude-sandbox` never share an image or a
+  login, and `ps`, `exec` and `down` see only the config's own sandboxes. The flip side: a config
+  has its own agent login, and approves projects on its own.
+- The same file named two ways (a relative path, a symlink) is two configs: name it the same way
+  every time, best with an absolute path.
+- **Keep the config and its `flavors_dir` outside the folders you run sandboxes on.** A sandbox
+  can write its project and every `--share` and `--git-dir`. In a config there, the agent could
+  add a `[secrets]` command, which isolagent runs on this machine at the next start; in a flavor
+  there, it could widen its own `allow` list, which is re-read on every request. So a start is
+  refused when the config, the sandbox's flavor folder or its `kits/` is inside a folder the
+  sandbox can write, symlinks followed. To keep a flavor in the repository you work on, make it
+  the project's [own flavor](#a-flavor-in-the-project): that is used from an approved copy.
 
 ## Development
 
