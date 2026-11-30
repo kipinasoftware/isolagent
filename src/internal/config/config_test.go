@@ -325,6 +325,7 @@ func TestPathFollowsXDGOnLinux(t *testing.T) {
 // from its folder and a namespace for its data; your own config is as before.
 func TestSeparateConfig(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // on Linux Path follows it: never write the tester's real config
 	t.Setenv(EnvConfig, "")
 	own := Path(home)
 	if Namespace() != "" || Base(own) != "" {
