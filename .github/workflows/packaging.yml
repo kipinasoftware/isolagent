@@ -1,0 +1,33 @@
+name: packaging
+
+# Builds the .deb from an unsigned Linux release tree and installs it with apt,
+# so a packaging change is checked before a release needs it.
+on:
+  pull_request:
+    paths: [packaging/**, Makefile, .github/workflows/packaging.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - run: make release deb RELEASE=v0.0.0-ci
+      - name: Install with apt and run it
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y ./.out/dist/isolagent-v0.0.0-ci-linux-amd64.deb
+          dpkg-deb --info ./.out/dist/isolagent-v0.0.0-ci-linux-amd64.deb
+          test "$(isolagent --version)" = "isolagent v0.0.0-ci"
+          test -f /usr/lib/isolagent/assets/vmlinux
+          test -f /usr/lib/isolagent/.out/initrd.cpio
+          test -d /usr/lib/isolagent/examples
+          sudo apt-get remove -y isolagent
+          test ! -e /usr/bin/isolagent

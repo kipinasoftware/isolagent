@@ -1,5 +1,5 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
-.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release test sast test-guest clean
+.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release cask deb test sast test-guest clean
 
 # The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
 # UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
@@ -140,6 +140,16 @@ ifneq ($(UNAME_S),Linux)
 endif
 	COPYFILE_DISABLE=1 tar -C .out/dist -czf $(DIST).tar.gz $(notdir $(DIST))
 	shasum -a 256 $(DIST).tar.gz
+
+# Packages from the release tree: the Homebrew cask (Mac) and the .deb (Linux).
+# Run after make release; RELEASE must be the same tag.
+cask:
+	sed -e 's/@VERSION@/$(RELEASE:v%=%)/' -e "s/@SHA256@/$$(shasum -a 256 $(DIST).tar.gz | cut -d' ' -f1)/" \
+		packaging/homebrew/isolagent.rb > $(DIST).cask.rb
+	@echo $(DIST).cask.rb
+
+deb:
+	sh packaging/deb/build.sh $(DIST) $(RELEASE:v%=%)
 
 test:
 	go -C src test ./...
