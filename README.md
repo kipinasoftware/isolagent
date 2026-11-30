@@ -319,9 +319,9 @@ noted. They apply when a sandbox starts: a `run` that joins a running one ignore
 | Agent ↔ host | A separate kernel in a hardware-virtualized VM. The host shares only the project folder, the flavor's agent state folder, (for git worktrees) the main repository's `.git`, and the folders you list in `read_only`, which the agent can't write. A few host files are copied in, owned by root and read-only for the agent (`CLAUDE.md`, settings, `.p10k.zsh`). |
 | Network | No network card at runtime. Programs reach the internet only through the egress gate on the host: domain rules, HTTPS (`CONNECT`) only to port 443, plain HTTP only to port 80, no IP addresses. Every decision is logged with the rule that made it. |
 | Host ports | The guest reaches only the host ports listed in `tunnel_ports`. Published ports listen on the host's `127.0.0.1` only. |
-| Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, a Bedrock API key and the `[inject]` variables never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
+| Credentials | `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, a Bedrock API key and the `[inject]` variables never enter the VM: the guest gets random placeholders per start. The gate decrypts only those credential hosts (for Bedrock, the region's two Bedrock hosts), with a per-install CA that is **name-constrained** to them, and swaps the real token in. All other HTTPS stays end to end. Cloud credentials (Vertex, AWS) are served on demand from the host, behind a required header. |
 | Root | The agent runs as a non-root user with no `sudo`, so it can't change the managed policy in `/etc/claude-code` or the trust store. Sessions are accepted only from the host's vsock address, so a guest process can't open a root session. Docker inside is rootless: root in a container is not root in the VM. |
-| Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. A flavor it names in the project is approved with it, and used from a copy on the host, so edits from inside change nothing until you approve them. |
+| Project files the agent can edit | `.isolagent.toml` is read once at start on the host, and used only after you approve that exact content. A flavor it names in the project is approved with it, and used from a copy on the host, so edits from inside change nothing until you approve them. A start is refused when `config.toml`, the sandbox's flavor from `flavors_dir` or its `kits/` is inside a folder the sandbox can write ([why](#a-config-of-its-own-isolagent_config)). |
 
 What it doesn't protect against: anything the agent may legitimately do with the project folder and
 the allowed domains (it can push to allowed GitHub repos with your token, for example). Choose your
@@ -382,6 +382,7 @@ Read on the host when a sandbox starts:
 | Linear | `$LINEAR_API_KEY`, else the keychain item `linear-api-key` (Linux: Secret Service, see below) | A placeholder; injected for `mcp.linear.app`, `api.linear.app` |
 | Cursor API key (optional) | `$CURSOR_API_KEY`, else the keychain item `cursor-api-key` (Linux: Secret Service) | A placeholder; injected for `api2.cursor.sh` only. Without it, the Cursor CLI uses `cursor-agent login`, kept in the state dir |
 | Your own tokens (optional) | `[inject]` in the config names the env var and its hosts; read from `$<VAR>`, else the keychain item named after it in lower case with dashes (`MY_API_KEY`: `my-api-key`; Linux: Secret Service) | A placeholder; injected for those hosts only. For a tool in the image with its own API: an agent plugin, an MCP server, an internal model proxy |
+| Claude subscription token (optional) | `$CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), else the keychain item `claude-code-oauth-token` (Linux: Secret Service) | A placeholder; injected for `api.anthropic.com` only. With it set, the gate decrypts and re-encrypts `api.anthropic.com` traffic on the host to add the token, as it does for GitHub; without it, that traffic stays end to end. Without it, Claude Code uses its own `/login`, kept in the state dir. Set on the host, it applies to every sandbox and replaces that `/login` |
 | Anthropic API key (optional) | `$ANTHROPIC_API_KEY`, else the keychain item `anthropic-api-key` (Linux: Secret Service) | `ANTHROPIC_API_KEY` (plain); without it, Claude Code uses its own `/login` |
 | Bedrock API key | Only with `[bedrock]` and no `account`: `$AWS_BEARER_TOKEN_BEDROCK`, else the keychain item `bedrock-api-key` (Linux: Secret Service) | A placeholder `AWS_BEARER_TOKEN_BEDROCK`; injected for `bedrock.<region>.amazonaws.com` and `bedrock-runtime.<region>.amazonaws.com` only (see [Amazon Bedrock](#amazon-bedrock)) |
 | Vertex AI | `[vertex]` in the config + `gcloud` on the host | A GCE metadata emulation at `127.0.0.1:8181` (`GCE_METADATA_HOST`): Google's auth libraries take it for the real one and get an access token minted on the host with `gcloud auth application-default print-access-token`. No credentials file, and the refresh token never leaves the host. The token is renewed in the background every 30 minutes, since gcloud can take 10 s or more and the libraries wait 3 s at most. |
@@ -389,11 +390,12 @@ Read on the host when a sandbox starts:
 
 **Keeping the keys in a keyring (Linux).** Where macOS has the keychain, Linux has the Secret Service
 (GNOME Keyring, KWallet, KeePassXC), which isolagent reads with `secret-tool` from `libsecret`. The
-items are the same four, plus one per `[inject]` variable (named after it in lower case with dashes), found by the attribute `service`; an environment variable still wins:
+items are the same five, plus one per `[inject]` variable (named after it in lower case with dashes), found by the attribute `service`; an environment variable still wins:
 
 ```sh
 secret-tool store --label=isolagent-linear service linear-api-key       # asks for the key on stdin
 secret-tool store --label=isolagent-cursor service cursor-api-key
+secret-tool store --label=isolagent-claude service claude-code-oauth-token
 secret-tool store --label=isolagent-anthropic service anthropic-api-key
 secret-tool store --label=isolagent-bedrock service bedrock-api-key
 ```
@@ -448,7 +450,7 @@ CURSOR_API_KEY           = { command = ["bw", "get", "password", "cursor-api-key
 - **When it runs:** at every sandbox start, on the host, without a shell. A rotated or revoked
   secret applies at the next start.
 - **The value gets no special path:** it's injected as a placeholder like any other, so
-  `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, the Bedrock key and the `[inject]` variables never enter the VM.
+  `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, the Bedrock key and the `[inject]` variables never enter the VM.
   `ANTHROPIC_API_KEY` stays plain, as before.
 - **When the command fails** (the CLI is missing, the vault is locked, 30 seconds pass, or it
   prints nothing), the sandbox starts without that secret, with a note. There's no fallback to
@@ -830,7 +832,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `models.opus`, `models.sonnet`, `models.haiku` | The inference profile id behind each slot; `haiku` is also opencode's small model |
 | `models.opencode` | opencode's main model when it differs from `start`; a slot or an id |
 
-**`[secrets]`**: where a host secret comes from instead of its env var or keychain item ([Secret managers](#secret-managers)). One key per secret: `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `ANTHROPIC_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`, or an `[inject]` name. <!-- gitleaks:allow (secret names, not values) -->
+**`[secrets]`**: where a host secret comes from instead of its env var or keychain item ([Secret managers](#secret-managers)). One key per secret: `GH_TOKEN`, `LINEAR_API_KEY`, `CURSOR_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`, or an `[inject]` name. <!-- gitleaks:allow (secret names, not values) -->
 
 | Value | Meaning |
 |---|---|
@@ -862,10 +864,10 @@ Details and the approval rule: [Settings](#settings-a-flavors-isolagenttoml-a-pr
 
 ### Fixed in code, not configurable
 
-The keychain item names (`linear-api-key`, `cursor-api-key`, `anthropic-api-key`, `bedrock-api-key`, and an `[inject]` variable's in lower case with dashes),
+The keychain item names (`linear-api-key`, `cursor-api-key`, `claude-code-oauth-token`, `anthropic-api-key`, `bedrock-api-key`, and an `[inject]` variable's in lower case with dashes),
 the secrets `[secrets]` can name, the 30-second limit for a `[secrets]` command,
 the hosts the built-in credentials are injected into (`.github.com`, `mcp.linear.app`, `api.linear.app`,
-`api2.cursor.sh`, the two Bedrock hosts of the region; `[inject]` adds your own), the proxy and credential ports (3128, 3129, 8181), instance names
+`api2.cursor.sh`, `api.anthropic.com`, the two Bedrock hosts of the region; `[inject]` adds your own), the proxy and credential ports (3128, 3129, 8181), instance names
 (unless `--name` gives one), and the paths under `~/Library/Application Support/isolagent`.
 
 ### `config.toml` example
@@ -1029,6 +1031,10 @@ What isolagent expects from a flavor's image; [Getting started](#getting-started
 | Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that |
 | `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes |
 
+- **Any Linux base works; the examples use Debian.** The build gives the image's user your host
+  uid with `usermod` and `groupmod`, and the CA for credentials is trusted with
+  `update-ca-certificates`. On Alpine, install them and `zsh` yourself:
+  `apk add --no-cache shadow zsh ca-certificates`.
 - **`ENTRYPOINT` must end in `exec "$@"`.** `run` passes the agent command (`claude --continue`,
   …) as its arguments; `run --shell` passes nothing, so set `CMD ["zsh"]`. `exec` into a running
   sandbox skips the entrypoint.
@@ -1092,11 +1098,12 @@ env          = ["NODE_OPTIONS=--max-old-space-size=4096"]
 
 `<data>` below is `~/Library/Application Support/isolagent/` on macOS, and
 `$XDG_CONFIG_HOME/isolagent/` (by default `~/.config/isolagent/`) on Linux. `config.toml` is read
-from `~/.config/isolagent/` on both.
+from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it follows
+`XDG_CONFIG_HOME` too.
 
 | Path | What |
 |---|---|
-| `~/.config/isolagent/config.toml` | Configuration |
+| `~/.config/isolagent/config.toml` | Configuration (another one with [`ISOLAGENT_CONFIG`](#a-config-of-its-own-isolagent_config)) |
 | `<data>/state/<flavor>/` | Agent state shared into sandboxes (login, sessions, history) |
 | `<data>/state/<flavor>/instances/<name>/opencode.db` | opencode flavors: each sandbox's own database (sessions, and logins made with `/connect`). SQLite can't be written by two VMs at once, so it isn't shared; a first start copies the flavor's older `opencode.db`, if there is one |
 | `<data>/state/<flavor>/plugins/<name>/` | opencode flavors, with the example's entrypoint: a plugin checkout (`package.json` at its root) that opencode loads from there, its npm dependencies installed on first use. For a private plugin the image build can't fetch; `git pull` updates it, no rebuild. The agent user can write here, like the rest of its state |
@@ -1111,6 +1118,37 @@ from `~/.config/isolagent/` on both.
 
 Instance names are `<flavor>-<project folder name>`, e.g. `claude-sandbox-my-project`, or what
 `--name` gave.
+
+### A config of its own: `ISOLAGENT_CONFIG`
+
+`ISOLAGENT_CONFIG=<path to a config.toml>` runs isolagent with that config instead of yours, for
+a setup kept apart from it: a program driving isolagent headless, a team's flavors kept in a
+repository, a throwaway config for trying things.
+
+```sh
+export ISOLAGENT_CONFIG=~/git/my-tool/isolagent/config.toml
+isolagent init          # writes that file, and the example flavors into flavors/ next to it
+isolagent build "$(dirname "$ISOLAGENT_CONFIG")/flavors/claude-sandbox"
+isolagent up            # ps, exec, down: only this config's sandboxes
+```
+
+- **Relative paths in that file are taken from its folder,** so a config in a repository can say
+  `flavors_dir = "flavors"` and work in every checkout. Your own config still takes only absolute
+  and `~/` paths.
+- **Everything else is its own too:** images, agent state and logins, sandboxes, approvals and the
+  credential CA live in `<data>/configs/<hash of the config's path>/isolagent/`, and its sandboxes'
+  control sockets apart from yours. Two configs with a `claude-sandbox` never share an image or a
+  login, and `ps`, `exec` and `down` see only the config's own sandboxes. The flip side: a config
+  has its own agent login, and approves projects on its own.
+- The same file named two ways (a relative path, a symlink) is two configs: name it the same way
+  every time, best with an absolute path.
+- **Keep the config and its `flavors_dir` outside the folders you run sandboxes on.** A sandbox
+  can write its project and every `--share` and `--git-dir`. In a config there, the agent could
+  add a `[secrets]` command, which isolagent runs on this machine at the next start; in a flavor
+  there, it could widen its own `allow` list, which is re-read on every request. So a start is
+  refused when the config, the sandbox's flavor folder or its `kits/` is inside a folder the
+  sandbox can write, symlinks followed. To keep a flavor in the repository you work on, make it
+  the project's [own flavor](#a-flavor-in-the-project): that is used from an approved copy.
 
 ## Development
 

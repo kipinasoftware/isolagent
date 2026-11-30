@@ -29,7 +29,7 @@ func egressLog(args []string) int {
 	flavorName := fs.String("flavor", "", "the sandbox's flavor (default: any)")
 	_ = fs.Parse(args)
 	home, err1 := os.UserHomeDir()
-	configDir, err2 := os.UserConfigDir()
+	configDir, err2 := dataRoot()
 	if err1 != nil || err2 != nil {
 		log.Print("can't find the home or config dir")
 		return 1

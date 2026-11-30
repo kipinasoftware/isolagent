@@ -290,6 +290,21 @@ func (p *Plan) overlaps(guest string) bool {
 	return false
 }
 
+// WritableShare is the host folder of a read-write share that holds path,
+// with symlinks followed on both sides, or "" when the guest can't write it.
+func (p *Plan) WritableShare(path string) string {
+	if path == "" {
+		return ""
+	}
+	path = resolved(path)
+	for _, sh := range p.Shares {
+		if !sh.ReadOnly && within(path, resolved(sh.Host)) {
+			return sh.Host
+		}
+	}
+	return ""
+}
+
 // ShareInfos is the plan's shares as an instance's Info lists them.
 func (p *Plan) ShareInfos() []ShareInfo {
 	var out []ShareInfo
