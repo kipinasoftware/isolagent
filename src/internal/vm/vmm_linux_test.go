@@ -35,6 +35,7 @@ func TestFinderFind(t *testing.T) {
 		{"PATH before fallbacks", nil, onPath, []string{"/usr/lib/virtiofsd"}, finder.virtiofsd, "/usr/bin/virtiofsd", ""},
 		{"fallback when not on PATH", nil, nil, []string{"/usr/lib/virtiofsd"}, finder.virtiofsd, "/usr/lib/virtiofsd", ""},
 		{"second fallback", nil, nil, []string{"/usr/libexec/virtiofsd"}, finder.virtiofsd, "/usr/libexec/virtiofsd", ""},
+		{"cloud-hypervisor in ~/.local/bin off PATH", nil, nil, []string{"/home/u/.local/bin/cloud-hypervisor"}, finder.cloudHypervisor, "/home/u/.local/bin/cloud-hypervisor", ""},
 		{"nothing: says what to do", nil, nil, nil, finder.virtiofsd, "", "install it or set " + envVirtiofsd},
 		{"nothing, cloud hypervisor", nil, nil, nil, finder.cloudHypervisor, "", "cloud-hypervisor not found"},
 	}
@@ -49,6 +50,7 @@ func TestFinderFind(t *testing.T) {
 					return "", errors.New("not found")
 				},
 				isExec: func(p string) bool { return slices.Contains(tt.exec, p) },
+				home:   "/home/u",
 			}
 			got, err := tt.call(f)
 			if tt.err != "" {

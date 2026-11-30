@@ -126,10 +126,30 @@ func TestLoadKit(t *testing.T) {
 	if s, err := LoadKit(dir); err != nil || !slices.Equal(s.Allow, []string{"nodejs.org"}) || !slices.Equal(s.Env, []string{"A=1"}) {
 		t.Errorf("kit file: %+v, %v", s, err)
 	}
-	for _, body := range []string{`kits = ["gh"]`, `flavor = "x"`, `model_access = "bedrock"`, `read_only = ["~/x"]`, `cpus = 2`, `memory_mib = 1024`} {
+	for _, body := range []string{`kits = ["gh"]`, `flavor = "x"`, `model_access = "bedrock"`, `read_only = ["~/x"]`, `cpus = 2`, `memory_mib = 1024`, "[bedrock.models]\nopus = \"x\""} {
 		write(body)
 		if _, err := LoadKit(dir); err == nil || !strings.Contains(err.Error(), "a kit's file has only") {
 			t.Errorf("%s in a kit's file: err = %v", body, err)
 		}
+	}
+}
+
+func TestSettingsBedrockModels(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) (*Settings, error) {
+		p := filepath.Join(dir, ProjectFile)
+		os.WriteFile(p, []byte(body), 0o644)
+		return LoadSettings(p)
+	}
+	s, err := write("[bedrock.models]\nstart = \"opus\"\nopus = \"eu.anthropic.claude-opus-5\"\n")
+	if err != nil || s.Bedrock == nil || s.Bedrock.Models.Opus != "eu.anthropic.claude-opus-5" || s.Bedrock.Models.Start != "opus" {
+		t.Errorf("got %+v, %v", s, err)
+	}
+	// The region and key are config.toml's alone.
+	if _, err := write("[bedrock]\nregion = \"us-east-1\"\n"); err == nil || !strings.Contains(err.Error(), "unknown keys: bedrock.region") {
+		t.Errorf("region in a project file: %v", err)
+	}
+	if _, err := write("[bedrock.models]\nopus = \"a b\"\n"); err == nil || !strings.Contains(err.Error(), "no spaces") {
+		t.Errorf("bad id: %v", err)
 	}
 }

@@ -43,8 +43,17 @@ type Settings struct {
 	Kits []string `toml:"kits"`
 	// Env, in a kit's file only: NAME=value pairs the agent's sessions get.
 	Env []string `toml:"env"`
+	// Bedrock holds only [bedrock.models]: which models, over config.toml's.
+	// The region and key stay in config.toml, so the file can't send the key
+	// anywhere new; an unknown key such as bedrock.region is an error.
+	Bedrock *SettingsBedrock `toml:"bedrock"`
 	// Raw is the file as read, which is what the user approves.
 	Raw []byte `toml:"-"`
+}
+
+// SettingsBedrock is a settings file's [bedrock] table.
+type SettingsBedrock struct {
+	Models BedrockModels `toml:"models"`
 }
 
 // LoadSettings reads the settings file at path. No file means nil and no error.
@@ -97,6 +106,9 @@ func ParseSettings(path string, raw []byte) (*Settings, error) {
 	if md.IsDefined("memory_mib") {
 		badMem = checkMemory(s.MemoryMiB)
 	}
+	if s.Bedrock != nil {
+		badModel = errors.Join(badModel, s.Bedrock.Models.check())
+	}
 	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel, badCPUs, badMem, checkKitNames(s.Kits), checkEnv(s.Env)); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -144,7 +156,7 @@ func LoadKit(dir string) (*Settings, error) {
 	if err != nil || s == nil {
 		return &Settings{}, err
 	}
-	if len(s.Kits) > 0 || s.Flavor != "" || s.ModelAccess != "" || len(s.ReadOnly) > 0 || s.CPUs != 0 || s.MemoryMiB != 0 {
+	if len(s.Kits) > 0 || s.Flavor != "" || s.ModelAccess != "" || s.Bedrock != nil || len(s.ReadOnly) > 0 || s.CPUs != 0 || s.MemoryMiB != 0 {
 		return nil, fmt.Errorf("%s: a kit's file has only allow, tunnel_ports, setup and env", path)
 	}
 	return s, nil

@@ -214,7 +214,14 @@ func collect(run Runner, getenv func(string) string, goos string, src Sources) R
 		}
 	}
 
-	// Optional: without it, Claude Code uses its own login (/login, kept in the state dir) or Vertex.
+	// Optional: without them, Claude Code uses its own login (/login, kept in the state dir) or Vertex.
+	if v := value("CLAUDE_CODE_OAUTH_TOKEN", keychain(goos, "claude-code-oauth-token")...); v != "" {
+		if note := badToken("CLAUDE_CODE_OAUTH_TOKEN", v); note != "" {
+			r.Notes = append(r.Notes, note)
+		} else {
+			r.Env = append(r.Env, "CLAUDE_CODE_OAUTH_TOKEN="+v)
+		}
+	}
 	if v := value("ANTHROPIC_API_KEY", keychain(goos, "anthropic-api-key")...); v != "" {
 		r.Env = append(r.Env, "ANTHROPIC_API_KEY="+v)
 	}

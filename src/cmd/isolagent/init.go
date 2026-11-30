@@ -28,8 +28,8 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 
 # Model access: [vertex] and [bedrock] say how to reach each; model_access picks the default, and a
 # flavor's or project's settings can pick another. Unset: the one configured, else "subscription":
-# Claude Code's own /login (or ANTHROPIC_API_KEY from the environment, or the keychain / Secret Service
-# item anthropic-api-key). With both [vertex] and [bedrock], model_access is required.
+# Claude Code's own /login (or CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY from the environment, or the
+# keychain / Secret Service item claude-code-oauth-token / anthropic-api-key). With both [vertex] and [bedrock], model_access is required.
 # model_access = "subscription"      # subscription, bedrock or vertex
 
 # [vertex]                            # Claude Code and opencode on Vertex AI, with this host's gcloud application-default login
@@ -72,6 +72,8 @@ const projectTemplate = `# Project settings for isolagent: what this repository'
 # read_only = ["../shared-config", "~/git/data-repo"]          # host folders the agent can read but not change, at the same path inside
 # flavor = ".isolagent/claude-dev"                            # the project's own flavor, a folder in the project; built and approved at run
 # model_access = "bedrock"                                     # subscription, bedrock or vertex: one configured in config.toml
+# [bedrock.models]                                             # with bedrock: models over config.toml's (region and key stay there)
+# start = "opus"                                               # a slot (opus, sonnet, haiku) or an id; also opus, sonnet, haiku, opencode
 `
 
 // initCmd writes the files a first setup needs: the config, the flavors
@@ -138,9 +140,9 @@ func initHost(home, flavorsDir, examples string, out *os.File) error {
 Next:
   1. edit %s: your model access ([vertex] or [bedrock]) and, if you use it, [aws]
   2. edit the flavors in %s: the Dockerfile for the tools, isolagent.toml for the domains they reach
-  3. isolagent build %s/claude-sandbox   (a few minutes)
+  3. isolagent build claude-sandbox   (a few minutes)
   4. cd into a project and: isolagent run
-`, cfgPath, dir, dir)
+`, cfgPath, dir)
 	return nil
 }
 

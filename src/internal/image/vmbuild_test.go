@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,7 +72,7 @@ func TestServeBuilderProxy(t *testing.T) {
 	host := strings.TrimPrefix(origin.URL, "http://")
 
 	f := &fakeVsock{}
-	stop, err := serveBuilderProxy(f)
+	stop, err := serveBuilderProxy(f, (&net.Dialer{}).DialContext) // relaying to a local server, not the address filter
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,5 +127,31 @@ func TestServeBuilderProxy(t *testing.T) {
 	stop()
 	if _, err := net.Dial("tcp", f.ln.Addr().String()); err == nil {
 		t.Error("still listening after stop")
+	}
+}
+
+// #19: on Linux the build proxy dials from the host, so it must not reach the
+// host's own loopback services or a cloud host's metadata address.
+func TestBuilderProxyRefusesHostAddresses(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1": true, "127.8.9.10": true, "::1": true, "::ffff:127.0.0.1": true,
+		"169.254.169.254": true, "fe80::1": true, "0.0.0.0": true, "::": true, "224.0.0.1": true,
+		"10.0.0.5": false, "192.168.1.20": false, "151.101.2.132": false, "2a04:4e42::644": false,
+	} {
+		if got := hostOnly(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("hostOnly(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	for _, target := range []string{ln.Addr().String(), "localhost:" + port} {
+		if c, err := dialNotHost(context.Background(), "tcp", target); err == nil {
+			c.Close()
+			t.Errorf("dialed %s, a loopback-only listener", target)
+		}
 	}
 }

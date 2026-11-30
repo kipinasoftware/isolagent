@@ -562,3 +562,71 @@ func TestWritableShare(t *testing.T) {
 		}
 	}
 }
+
+// #15: the state folder is the guest's to write, so a symlink planted there
+// must not make the database migration read or write host files outside it.
+func TestInstanceDBStaysInStateFolder(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("dummy-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The flavor-wide database is a link to a host file, the sandbox's own a dangling link.
+	state := t.TempDir()
+	os.MkdirAll(filepath.Join(state, "instances", "x"), 0o700)
+	os.Symlink(secret, filepath.Join(state, "opencode.db"))
+	os.Symlink("/nonexistent", filepath.Join(state, "instances", "x", "opencode.db"))
+	_ = instanceDB(state, "opencode.db", "instances/x/opencode.db")
+	if data, _ := os.ReadFile(filepath.Join(state, "instances", "x", "opencode.db")); strings.Contains(string(data), "dummy-secret") {
+		t.Error("a host file outside the state folder was copied into it")
+	}
+
+	// The sandbox's folder is a link to a host folder.
+	state = t.TempDir()
+	os.MkdirAll(filepath.Join(state, "instances"), 0o700)
+	os.WriteFile(filepath.Join(state, "opencode.db"), []byte("old sessions"), 0o600)
+	os.Symlink(outside, filepath.Join(state, "instances", "x"))
+	_ = instanceDB(state, "opencode.db", "instances/x/opencode.db")
+	if _, err := os.Stat(filepath.Join(outside, "opencode.db")); err == nil {
+		t.Error("the migration wrote into a host folder outside the state folder")
+	}
+
+	// The normal migration still works.
+	state = t.TempDir()
+	os.WriteFile(filepath.Join(state, "opencode.db"), []byte("old sessions"), 0o600)
+	os.WriteFile(filepath.Join(state, "opencode.db-wal"), []byte("old log"), 0o600)
+	if err := instanceDB(state, "opencode.db", "instances/x/opencode.db"); err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]string{"opencode.db": "old sessions", "opencode.db-wal": "old log"} {
+		if data, err := os.ReadFile(filepath.Join(state, "instances", "x", f)); err != nil || string(data) != want {
+			t.Errorf("%s: %q, %v", f, data, err)
+		}
+	}
+}
+
+// #16: the project is the guest's to write, so a read_only folder in it that
+// the guest swapped for a symlink must not share the host folder it points to.
+func TestReadOnlyRefusesSymlinkOutOfProject(t *testing.T) {
+	f := newFixture(t)
+	project := filepath.Join(f.home, "git", "p")
+	secret := filepath.Join(f.home, ".ssh")
+	write(t, filepath.Join(secret, "id_ed25519"), "dummy key")
+	os.MkdirAll(filepath.Join(project, "docs"), 0o755)
+	os.Symlink(secret, filepath.Join(project, "ro"))
+	os.Symlink(filepath.Join(project, "docs"), filepath.Join(project, "inside")) // stays in the project: fine
+	p := f.plan(t, project)
+	p.AddReadOnly([]string{"ro", "inside"}, f.home)
+	for _, sh := range p.Shares {
+		if within(sh.Host, secret) {
+			t.Errorf("shared %s (as %s) through a symlink in the project", sh.Host, sh.Guest)
+		}
+	}
+	if !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.HasPrefix(n, "read_only ro: leads out of") }) {
+		t.Errorf("notes %q", p.Notes)
+	}
+	if !slices.ContainsFunc(p.Shares, func(sh Share) bool { return sh.ReadOnly && sh.Guest == filepath.Join(project, "inside") }) {
+		t.Errorf("a symlink that stays in the project was refused: %s", shares(p))
+	}
+}

@@ -12,7 +12,7 @@ func TestCloneImage(t *testing.T) {
 	if err := os.WriteFile(image, []byte("pristine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	clone, err := cloneImage(image)
+	clone, err := cloneImage(image, "isolagent build claude-sandbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,11 +32,11 @@ func TestCloneImage(t *testing.T) {
 }
 
 func TestCloneImageMissing(t *testing.T) {
-	_, err := cloneImage(filepath.Join(t.TempDir(), "nope.ext4"))
+	_, err := cloneImage(filepath.Join(t.TempDir(), "nope.ext4"), "isolagent build claude-sandbox")
 	if err == nil {
 		t.Fatal("cloned an image that doesn't exist")
 	}
-	if !strings.Contains(err.Error(), "isolagent build") {
+	if !strings.Contains(err.Error(), "`isolagent build claude-sandbox`") {
 		t.Errorf("error doesn't say how to build the image: %v", err)
 	}
 }

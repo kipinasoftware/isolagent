@@ -27,15 +27,22 @@ type finder struct {
 	getenv   func(string) string
 	lookPath func(string) (string, error)
 	isExec   func(string) bool
+	home     string // the user's home, for ~/.local/bin; "" to skip it
 }
 
 var hostFinder = finder{
+	home:     homeDir(),
 	getenv:   os.Getenv,
 	lookPath: exec.LookPath,
 	isExec: func(p string) bool {
 		fi, err := os.Stat(p)
 		return err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0
 	},
+}
+
+func homeDir() string {
+	h, _ := os.UserHomeDir()
+	return h
 }
 
 // find returns the program to run: the path in env if set (used as is, so a
@@ -60,7 +67,13 @@ func (f finder) find(env string, names, fallbacks []string) (string, error) {
 }
 
 func (f finder) cloudHypervisor() (string, error) {
-	return f.find(envCloudHypervisor, []string{"cloud-hypervisor", "cloud-hypervisor-static"}, nil)
+	// scripts/install-deps.sh saves it in ~/.local/bin, which a shell that was
+	// open before that folder existed doesn't have on its PATH yet.
+	var fallbacks []string
+	if f.home != "" {
+		fallbacks = []string{f.home + "/.local/bin/cloud-hypervisor"}
+	}
+	return f.find(envCloudHypervisor, []string{"cloud-hypervisor", "cloud-hypervisor-static"}, fallbacks)
 }
 
 func (f finder) virtiofsd() (string, error) {

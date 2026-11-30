@@ -81,6 +81,24 @@ func (a *agent) Call(op string, argv ...string) (proto.Response, error) {
 	return resp, nil
 }
 
+// callWithin is Call given up after d: the connection is closed, which also
+// ends a read another Call is stuck in, so a guest that never answers can't
+// hold the caller (or a Call waiting for the lock) forever.
+func (a *agent) callWithin(d time.Duration, op string) error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.Call(op)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		a.conn.Close()
+		return fmt.Errorf("no answer within %v", d)
+	}
+}
+
 func (a *agent) read(v any) error {
 	if !a.sc.Scan() {
 		return errors.Join(errors.New("connection closed"), a.sc.Err())

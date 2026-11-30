@@ -6,8 +6,11 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"runtime"
+	"syscall"
+	"time"
 
 	"github.com/kipinasoftware/isolagent/internal/egress"
 	"github.com/kipinasoftware/isolagent/internal/proto"
@@ -52,7 +55,7 @@ func BuildImage(ctx context.Context, out string, vc VMConfig, opts Options) erro
 		return fmt.Errorf("start the builder VM: %w", err)
 	}
 	if !builderUsesNAT(runtime.GOOS) {
-		stop, err := serveBuilderProxy(m)
+		stop, err := serveBuilderProxy(m, dialNotHost)
 		if err != nil {
 			m.Shutdown()
 			return fmt.Errorf("builder proxy: %w", err)
@@ -80,16 +83,19 @@ type vsockListener interface {
 }
 
 // serveBuilderProxy serves the proxy the builder's agentd forwards to
-// (proto.HeaderProxy) until stop is called. A build may reach anything, as it
-// can through NAT on the Mac, so every request is allowed. Names are resolved
-// here, which is why the builder needs no DNS. Requests aren't logged: the
-// build's own output shows what failed.
-func serveBuilderProxy(m vsockListener) (stop func(), err error) {
+// (proto.HeaderProxy) until stop is called. A build may reach the network as
+// it can through NAT on the Mac, so every host is allowed, but not the host's
+// own loopback or link-local addresses (a cloud host's metadata service):
+// the proxy dials from the host, where NAT gives a build neither. Names are
+// resolved here, which is why the builder needs no DNS. Requests aren't
+// logged: the build's own output shows what failed. dial is dialNotHost;
+// tests reach a local server with a plain dial.
+func serveBuilderProxy(m vsockListener, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (stop func(), err error) {
 	ln, err := m.Listen(proto.GuestPort)
 	if err != nil {
 		return nil, err
 	}
-	p := &egress.Proxy{Policy: allowAll{}, Log: io.Discard}
+	p := &egress.Proxy{Policy: allowAll{}, Log: io.Discard, Dial: dial}
 	go egress.ServeGuest(ln, map[string]func(net.Conn, string){
 		proto.HeaderProxy: func(c net.Conn, _ string) { p.ServeConn(c) },
 	}, log.Printf)
@@ -100,4 +106,28 @@ type allowAll struct{}
 
 func (allowAll) Check(string, int, bool) egress.Decision {
 	return egress.Decision{Allow: true, Rule: "image build"}
+}
+
+// dialNotHost dials like the proxy does, but refuses loopback, link-local,
+// multicast and unspecified addresses. It checks the address actually
+// dialed, so a name that resolves to one is refused too.
+func dialNotHost(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return err
+		}
+		if hostOnly(ap.Addr()) {
+			return fmt.Errorf("%s is the host's own or link-local: an image build can't reach it", ap.Addr())
+		}
+		return nil
+	}}
+	return d.DialContext(ctx, network, addr)
+}
+
+// hostOnly says whether a is an address a build must not reach from the host.
+func hostOnly(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsInterfaceLocalMulticast() ||
+		a.IsMulticast() || a.IsUnspecified()
 }

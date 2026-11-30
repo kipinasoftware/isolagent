@@ -236,7 +236,7 @@ func (l *vsockListener) Accept() (net.Conn, error) {
 // Shutdown asks agentd to power the guest off and waits for the VM to stop.
 // If that fails or takes too long, the VM is stopped by force.
 func (m *Machine) Shutdown() error {
-	_, err := m.agent.Call("poweroff")
+	err := m.agent.callWithin(shutdownTimeout, "poweroff")
 	m.agent.conn.Close()
 	if err != nil {
 		_ = m.vm.Stop()

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -33,7 +34,7 @@ type Config struct {
 	// (typically SSM port forwards); no other Mac port is.
 	TunnelPorts []int `toml:"tunnel_ports"`
 	// Vertex, when set, makes Claude Code use Vertex AI. Without it, Claude
-	// Code uses its own login (/login, or ANTHROPIC_API_KEY).
+	// Code uses its own login (/login, CLAUDE_CODE_OAUTH_TOKEN, or ANTHROPIC_API_KEY).
 	Vertex *Vertex `toml:"vertex"`
 	// AWS, when set, gives the sandbox temporary credentials for each account,
 	// from assuming RoleName on the Mac with Profile.
@@ -73,7 +74,7 @@ type Secret struct {
 
 // SecretNames are the env vars [secrets] can fill: the host secrets
 // isolagent reads (creds.Collect, creds.BedrockKey).
-var SecretNames = []string{"GH_TOKEN", "LINEAR_API_KEY", "CURSOR_API_KEY", "ANTHROPIC_API_KEY", "AWS_BEARER_TOKEN_BEDROCK"}
+var SecretNames = []string{"GH_TOKEN", "LINEAR_API_KEY", "CURSOR_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "AWS_BEARER_TOKEN_BEDROCK"}
 
 // SecretCommands is [secrets] as the command for each env var.
 func (c *Config) SecretCommands() map[string][]string {
@@ -418,13 +419,28 @@ func (c *Config) checkBedrock() error {
 	if b.Account != "" && !c.awsAccount(b.Account) {
 		return fmt.Errorf("account %q isn't one of [aws] accounts (by id or alias)", b.Account)
 	}
-	ms := b.Models
+	return b.Models.check()
+}
+
+// check makes sure each id is one token: they end up in the agent's env.
+func (ms BedrockModels) check() error {
 	for _, m := range []struct{ key, value string }{{"start", ms.Start}, {"opus", ms.Opus}, {"sonnet", ms.Sonnet}, {"haiku", ms.Haiku}, {"opencode", ms.Opencode}} {
 		if strings.ContainsFunc(m.value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 			return fmt.Errorf("models.%s = %q: a model id has no spaces or control characters", m.key, m.value)
 		}
 	}
 	return nil
+}
+
+// Over is ms with each slot of top that is set in its place.
+func (ms BedrockModels) Over(top BedrockModels) BedrockModels {
+	return BedrockModels{
+		Start:    cmp.Or(top.Start, ms.Start),
+		Opus:     cmp.Or(top.Opus, ms.Opus),
+		Sonnet:   cmp.Or(top.Sonnet, ms.Sonnet),
+		Haiku:    cmp.Or(top.Haiku, ms.Haiku),
+		Opencode: cmp.Or(top.Opencode, ms.Opencode),
+	}
 }
 
 // awsAccount reports whether name is the id or alias of an [aws] account
