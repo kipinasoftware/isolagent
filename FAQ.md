@@ -1,7 +1,7 @@
 # isolagent FAQ
 
-Answers to the questions that came up while taking isolagent into use. The [README](README.md) is
-the reference; this is the "why does it do that" companion. Dates mark what was verified end to end.
+Common questions about using isolagent. The [README](README.md) is the reference; this is the
+"why does it do that" companion.
 
 ## Basics
 
@@ -10,18 +10,35 @@ It runs a coding agent (Claude Code, opencode or the Cursor CLI) in its own Linu
 machine, with no network card, so the only way out is an egress gate on the host that allows listed
 domains and logs everything, while your credentials stay on the host.
 
-**How is it different from the docker-agent-sandbox it replaces?**
-Same design, stronger boundary and fewer moving parts: a separate kernel instead of a container,
-no Docker Desktop, no squid sidecar, no Makefile per flavor. Everything the Makefiles did (Vertex
-env, AWS role credentials, GitHub and Linear tokens, host file mirroring, tunnel ports) is built in,
-and tokens that can be injected never enter the VM any more.
+**Why a microVM and not a container?**
+A container shares the host's kernel, so one kernel bug is enough to escape it, and giving the agent
+Docker inside a container usually means a privileged mode or the host's Docker socket. A microVM has
+its own kernel and no network card, so the agent can have rootless Docker and still reach nothing
+but the egress gate.
 
 **How is it different from Docker Sandboxes (sbx)?**
-Both are microVMs with a host proxy and credential injection. isolagent keeps the agent a
-non-root user with rootless Docker on a disk that is fresh every start, builds images without any
-Docker toolchain, has native Vertex and AWS role support, and needs no account. sbx gives the
-agent sudo and a rootful Docker Engine in a VM that persists, needs a Docker sign-in, and documents
-neither Vertex nor AWS credentials for the agent. Details in `docs/sbx-comparison.md` (local notes).
+Both run the agent in a microVM with its own kernel, block network traffic that no rule allows,
+log what was allowed and denied, and inject API keys from a proxy on the host so they never enter
+the VM. The differences, per Docker's documentation as of November 2026:
+
+- **Root.** sbx runs the agent as a non-root user with sudo inside the VM. In isolagent the agent
+  has no sudo, so it can't change the trust store or the managed settings baked into the image.
+- **Lifetime.** An sbx sandbox persists until `sbx rm`, with its installed packages and Docker
+  images. An isolagent sandbox boots a fresh copy of the image every start; only the project and
+  the agent state persist.
+- **Images.** sbx customizes sandboxes with kits, published as container images built with
+  `docker buildx`. isolagent builds a plain Dockerfile in its own builder VM, without Docker.
+- **Cloud credentials.** sbx injects a Google API key for Vertex AI hosts, and supports AWS only
+  as a place to read secrets from on the host. isolagent serves your gcloud login to Vertex
+  through an emulated metadata server, and AWS role credentials, including Bedrock, through
+  `credential_process`.
+- **Account and licence.** sbx needs a Docker sign-in and is proprietary (free to use, with paid
+  organization-wide policy management). isolagent needs no account and is Apache 2.0.
+- **Coverage.** sbx supports more agents (Codex, Copilot and others) and runs on Windows 11 and
+  Ubuntu 24.04+. isolagent supports Claude Code, opencode and the Cursor CLI, on Apple Silicon
+  Macs and x86_64 Linux with KVM (tested on Arch, Ubuntu and Fedora).
+
+Sources: docs.docker.com/ai/sandboxes (security, architecture, credentials, customize, install).
 
 **Which agents are supported?**
 Claude Code, opencode and the Cursor CLI (`cursor-agent`), chosen by the flavor name's prefix
@@ -47,17 +64,15 @@ repository add. The README's "Configuration: which file holds what" lists every 
 
 **Do I need Docker installed?**
 No. Image builds run in isolagent's own builder VM, image pulls use a Go registry library, and
-nothing else needs Docker. Docker Desktop can be uninstalled.
+nothing else needs Docker.
 
-**When do I need to rebuild what?**
-`make isolagent` after changes to the CLI or `internal/` (except `proto/`). `make all` plus
-`isolagent build` after changes to `guest/agentd/` or `internal/proto/`, because agentd lives
-inside every image. `isolagent build <flavor>` after any Dockerfile change. `make assets`
-only when the pinned kernel or Alpine versions change. Allow-list edits need nothing: they're
-live-reloaded.
+**When do I need to rebuild an image?**
+`isolagent build <flavor>` after any change to the flavor's Dockerfile, and after upgrading
+isolagent, because its guest init (agentd) lives inside every image. Allow-list edits need
+nothing: they're live-reloaded.
 
 **Where are the images and how big are they?**
-`<data>/images/<flavor>.ext4`, 8 GB nominal, sparse (two images took 4.7 GB on disk). Each start
+`<data>/images/<flavor>.ext4`, 8 GB nominal but sparse, so only what's written takes space. Each start
 boots an APFS or reflink clone next to them, deleted on exit. `isolagent prune` removes clones a
 crashed supervisor left behind.
 
@@ -67,18 +82,18 @@ GNU tar that formats the disk, unpacks your Debian base image and runs each `RUN
 Your sandboxes boot the Debian disk directly; Alpine never ends up in them.
 
 **Does the Debian image from Docker Hub contain a kernel?**
-No, container images never do. isolagent brings the Kata Containers kernel (`make assets`) and
+No, container images never do. isolagent brings its own guest kernel (from Kata Containers) and
 boots your image with `init=/sbin/agentd`; Debian's systemd isn't used.
 
-**How do I add a tool like OpenTofu to a flavor?**
-A pinned `RUN` in the Dockerfile (GitHub release or apt repo) into a root-owned path, the tool's
-registry hosts in the flavor's `allow`, deny rules for its dangerous subcommands in the policy
-files if it can mutate anything, then `isolagent build`. The README's "Writing a flavor" has
-the image contract.
+**How do I add a tool to a flavor?**
+A pinned `RUN` in the Dockerfile (a release download or an apt repository) into a root-owned path,
+the hosts the tool talks to in the flavor's `allow`, and `isolagent build`. If the tool can change
+things outside the sandbox (a cloud CLI, Terraform), consider denying its dangerous subcommands in
+the agent's managed settings. The README's "Writing a flavor" has the image contract.
 
 ## Credentials
 
-**How do environment variables get from my Mac into the VM?**
+**How do environment variables get from my machine into the VM?**
 Only a fixed list, read on the host at each start: git author, `GH_TOKEN`, `LINEAR_API_KEY`,
 `CURSOR_API_KEY`, `ANTHROPIC_API_KEY`, the Bedrock key when configured, the `[inject]` variables from `config.toml`, and `TZ`. Secrets the gate can inject are
 replaced by random placeholders before anything crosses to the VM. The list goes over vsock in the
@@ -106,14 +121,13 @@ error: isolagent notes where it looked and starts without that key.
 
 **Is the Linear key masked the same way as the GitHub token?**
 Yes. Both are placeholders in the VM, swapped by the gate only for their hosts, under a CA
-name-constrained to those domains. Verified for Linear's MCP server on 2026-10-12.
+name-constrained to those domains. This covers Linear's MCP server too.
 
 **And the Cursor API key?**
 A placeholder too, injected only on `api2.cursor.sh`, where the Cursor CLI trades it for a session
 token. That session token is real and stays in the VM (and in the state folder), as it would after
-`cursor-agent login`, so the key's protection ends at the exchange. The gate's rewrite was verified
-on 2026-10-30 with a dummy key (the egress log shows `rule=credential:cursor`); a real key wasn't
-available to test the full login. Without a key, `cursor-agent login` works and is kept per flavor.
+`cursor-agent login`, so the key's protection ends at the exchange. Without a key,
+`cursor-agent login` works and is kept per flavor.
 
 **Can the Cursor CLI use Vertex or Bedrock?**
 No. Its models always go through Cursor's backend, so `[vertex]` and `[bedrock]` don't apply, and
@@ -121,9 +135,9 @@ its prompts and file context go to Cursor.
 
 **What about AWS?**
 AWS can't be masked: SigV4 signs each request with the secret inside the client. isolagent bounds
-the exposure instead: a read-only role per account, assumed on the host on demand, served as
-one-hour keys through `credential_process`, never written to disk, with the host's real error
-passed through when a login has expired. Verified across four accounts on 2026-10-12.
+the exposure instead: the role you configure (ideally read-only) is assumed per account on the
+host on demand and served as one-hour keys through `credential_process`, never written to disk,
+with the host's real error passed through when a login has expired.
 
 **What is `credential_process`?**
 A standard AWS config option: instead of keys, a profile names a command that prints credential
@@ -134,8 +148,7 @@ through the VM's credential endpoint. It exists as a script so the host's error 
 The guest sees a GCE metadata server at `127.0.0.1:8181` through `GCE_METADATA_HOST`. Google's
 client libraries take it for the real one and fetch access tokens minted on the host with gcloud.
 The refresh token never leaves the host. Tokens are renewed in the background every 30 minutes
-because gcloud can take 10 seconds or more while the libraries wait 3 seconds. Verified for both
-agents on 2026-10-12.
+because gcloud can take 10 seconds or more while the libraries wait 3 seconds.
 
 **Which model-access paths exist?**
 Four, chosen in `config.toml`: Claude Code's own login (nothing configured), `[vertex]`,
@@ -164,9 +177,8 @@ There is no global list in `config.toml`.
 
 **The agent doesn't respond. Is something blocked?**
 `isolagent egress-log` shows every decision live; `--summary` groups them. A `DENY … no rule
-matches <host>` names the domain to add. If nothing is denied, the agent is busy: opencode's first
-snapshot of a very large `/work` has taken 80 seconds, and gcloud used to stall the first Vertex
-call before background refresh existed.
+matches <host>` names the domain to add. If nothing is denied, the agent is probably busy: opencode's
+first snapshot of a very large `/work`, for example, can take over a minute.
 
 **Everything is denied after I edited the flavor. Why?**
 A broken TOML edit keeps the previous rules and logs the parse error as a `POLICY` line in the
@@ -186,14 +198,16 @@ HTTP goes only to port 80, HTTPS only to 443, and IP addresses are refused.
 
 **Why does a start take 20 seconds?**
 The spinner says which step. The common culprits: gcloud minting the first Vertex token (5 to 15
-seconds on some Macs, mostly gcloud's own startup), opencode installing its plugin dependencies
+seconds on some machines, mostly gcloud's own startup), opencode installing its plugin dependencies
 from npm on every start because the disk is fresh, and p10k fetching gitstatusd. VM boot itself is
 about a second.
 
-**How do I reach a database behind an SSM tunnel?**
-Run the port forward on the host as before. Ports in `tunnel_ports` (default 55432, 63799, 44443,
-8080) are reachable inside as `proxy:<port>` or `localhost:<port>`. A tunnel that isn't up shows as
-`ERROR TUNNEL` in the egress log. Verified with host listeners on 2026-10-12.
+**How do I reach a database or another service running on my host?**
+List its port in `tunnel_ports` in `config.toml` (default 55432, 63799, 44443, 8080), or in a
+flavor's or project's `isolagent.toml`. Inside, it's reachable as `proxy:<port>` or
+`localhost:<port>`. Only listed ports are reachable. This works the same for anything listening on
+the host's localhost, such as a local database or a port forward to a remote one. A port with
+nothing listening shows as `ERROR TUNNEL` in the egress log.
 
 **How do I see a dev server running in the sandbox?**
 `isolagent run -p 3000` or `isolagent ports -p 3000` later; it listens on the host's
@@ -202,8 +216,7 @@ Run the port forward on the host as before. Ports in `tunnel_ports` (default 554
 **What is rootless Docker and why does it matter?**
 The Docker daemon running as the agent user in a user namespace. Root inside a container is the
 agent user outside, so a hostile container can only do what the agent could. No `--memory` or
-`--cpus` limits (no systemd cgroups), and pulled images vanish at restart. Verified on 2026-10-13
-with Postgres and `docker build`.
+`--cpus` limits (no systemd cgroups), and pulled images vanish at restart.
 
 **How do I check which provider opencode is using?**
 The TUI footer shows `provider/model`; `/models` lists the enabled providers; from a shell
@@ -211,8 +224,8 @@ The TUI footer shows `provider/model`; `/models` lists the enabled providers; fr
 shows which endpoints it reaches.
 
 **Where is the agent's login kept?**
-In `~/Library/Application Support/isolagent/state/<flavor>/`, shared into every sandbox of that
-flavor. `/login` once per flavor. `isolagent clean --flavor <name>` deletes it with the image.
+In `<data>/state/<flavor>/` (on macOS `~/Library/Application Support/isolagent/`), shared into
+every sandbox of that flavor. `/login` once per flavor. `isolagent clean --flavor <name>` deletes it with the image.
 
 **Why does opencode show "Unexpected server error", or why is its history per project?**
 opencode keeps its sessions (and any login made with `/connect`) in one SQLite database, in
@@ -269,8 +282,12 @@ virtualization enabled.
 `make test` runs every package on the host without a VM; `make test-guest` runs agentd's
 Linux-only tests inside a real VM. Credential tests use fake runners and never touch a keychain.
 
-**How did you verify things end to end?**
-A pty driver that starts `isolagent run --shell`, types one command, `exec sh /work/<script>`, and
-captures the output. Typing commands one by one through the sandbox's zsh breaks on URLs because
-oh-my-zsh's `url-quote-magic` escapes `;` and `?`. Set `AWS_PAGER=""` in such scripts or the AWS CLI
-opens a pager on the pty.
+**What do I rebuild after changing the source?**
+`make isolagent` after changes to the CLI or `internal/` (except `proto/`). `make all` plus
+`isolagent build` after changes to `guest/agentd/` or `internal/proto/`, because agentd lives
+inside every image. `make assets` only when the pinned kernel or Alpine versions change.
+
+**How do I script something inside a sandbox?**
+`isolagent exec --no-tty -- <cmd>` runs a command on your stdin and stdout and returns its exit
+code, and `isolagent up` starts a sandbox without a terminal. The README's "Headless use" has the
+details.
