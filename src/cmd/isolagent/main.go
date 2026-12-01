@@ -279,10 +279,14 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	if o.up != nil && o.projectFlavor == nil {
-		// Reported as an image to build, before anything is started for it.
+	if o.managed && o.projectFlavor == nil {
+		// Reported before anything is started for it, or made for it: an
+		// instance dir left by a start that couldn't happen is just clutter.
 		if _, err := os.Stat(o.image); errors.Is(err, fs.ErrNotExist) {
-			return fail(&imageNeeded{Image: o.image, Flavor: plan.Flavor.Dir})
+			if o.up != nil {
+				return fail(&imageNeeded{Image: o.image, Flavor: plan.Flavor.Dir})
+			}
+			return fail(missingImage(o.image, buildCommand(o, plan)))
 		}
 	}
 
