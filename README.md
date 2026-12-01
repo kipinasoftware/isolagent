@@ -52,7 +52,7 @@ isolagent run                 # Claude Code in a fresh microVM, the project as /
 ## Getting started
 
 isolagent ships no agent images: you describe them yourself, as a Dockerfile per agent (a
-**flavor**). So a first setup has four parts: build isolagent, let `isolagent init` write the
+**flavor**). So a first setup has four parts: install isolagent, let `isolagent init` write the
 config and the example flavors, adjust them, build the image. After that, using it is `cd` into a
 project and `isolagent run`.
 
@@ -60,8 +60,8 @@ project and `isolagent run`.
 
 **macOS**
 
-- A Mac with **Apple Silicon** and a recent macOS.
-- **Go 1.26** and Xcode's command line tools (`xcode-select --install`), for cgo and `codesign`.
+- A Mac with **Apple Silicon** and a recent macOS. Nothing else: Virtualization.framework is part
+  of macOS.
 
 **Linux**
 
@@ -78,8 +78,6 @@ project and `isolagent run`.
   which `virtiofsd` uses to sandbox itself. The default on Arch and Fedora (`newuidmap` comes with
   `shadow-utils` there); Ubuntu 24.04 and later restrict
   them, see [Ubuntu and AppArmor](#ubuntu-and-apparmor).
-- **Go 1.26**, `make`, `curl`, GNU `tar` and `zstd`, for `make assets` and `make all`. On Fedora:
-  `sudo dnf install golang make curl tar zstd`.
 - Linear, Anthropic and Bedrock keys come from environment variables, else from the Secret Service
   keyring through `secret-tool` (`libsecret-tools` on Ubuntu, `libsecret` on Arch and Fedora);
   see [Credentials](#credentials).
@@ -87,7 +85,7 @@ project and `isolagent run`.
 **Both, optional:** `gh auth login` (GitHub inside the sandbox, without your token entering it) and
 `git config --global user.name` / `user.email` (the commit author inside).
 
-No Docker, Homebrew packages or root are needed.
+No Docker or root is needed. Building from source also needs Go (see step 2).
 
 #### Ubuntu and AppArmor
 
@@ -123,24 +121,40 @@ needs `newuidmap`. What I saw on Ubuntu 24.04.5 with `virtiofsd` 1.10.0, as a no
 isolagent's own error says which of the two failed. Both cases, and a full `isolagent run` with
 each fix, were checked on Ubuntu 24.04.5.
 
-### 2. Build and install isolagent
+### 2. Install isolagent
 
-**Linux, from a release.** Each tagged release has an x86_64 tarball with the binary, the guest
-kernel and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from
-step 1 are still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's
-static binary into `~/.local/bin`, and virtiofsd with your package manager). isolagent finds that
-Cloud Hypervisor even when `~/.local/bin` isn't on `PATH` yet. If the script warns about `/dev/kvm`,
-run `sudo usermod -aG kvm $USER` and **log out and in again**: group changes reach only new logins, and
+**macOS, with Homebrew.** The signed and notarized release, with the guest kernel and the builder
+initrd:
+
+```sh
+brew install kipinasoftware/tap/isolagent
+brew upgrade --cask isolagent     # later, for a new release
+```
+
+**Linux, from a release.** Each release has an x86_64 tarball with the binary, the guest kernel
+and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from step 1 are
+still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's static
+binary into `~/.local/bin`, and virtiofsd with your package manager). isolagent finds that Cloud
+Hypervisor even when `~/.local/bin` isn't on `PATH` yet. If the script warns about `/dev/kvm`, run
+`sudo usermod -aG kvm $USER` and **log out and in again**: group changes reach only new logins, and
 until then `isolagent build` and `up` fail with a "needs access to /dev/kvm" hint.
 
 ```sh
-mkdir -p ~/git ~/.local/bin
-curl -fsSL https://github.com/kipinasoftware/isolagent/releases/latest/download/isolagent-linux-amd64.tar.gz | tar -xz -C ~/git
-ln -sfn ~/git/isolagent-linux-amd64/bin/isolagent ~/.local/bin/isolagent
+v=v1.9.0   # the latest release: https://github.com/kipinasoftware/isolagent/releases/latest
+mkdir -p ~/.local/share/isolagent ~/.local/bin
+curl -fsSL https://github.com/kipinasoftware/isolagent/releases/download/$v/isolagent-$v-linux-amd64.tar.gz \
+  | tar -xz -C ~/.local/share/isolagent
+ln -sfn ~/.local/share/isolagent/isolagent-$v-linux-amd64/bin/isolagent ~/.local/bin/isolagent
+~/.local/share/isolagent/isolagent-$v-linux-amd64/scripts/install-deps.sh
 ```
 
-The binary finds the kernel and initrd next to itself, so keep the directory and link to it, as
-`make install` does. Otherwise, build from source:
+The binary finds the kernel and initrd next to itself, through the link, so keep the directory. To
+upgrade, run the same lines with the new version: the link moves to it, and the old directory can
+be deleted.
+
+**From source.** Needs Go 1.26, `make`, `curl`, GNU `tar` and `zstd` (on Fedora:
+`sudo dnf install golang make curl tar zstd`), and on macOS Xcode's command line tools
+(`xcode-select --install`), for cgo and `codesign`.
 
 ```sh
 git clone git@github.com:kipinasoftware/isolagent.git ~/git/isolagent
@@ -150,10 +164,10 @@ make all         # on Linux, first `make deps` (Cloud Hypervisor into BINDIR, vi
 make install     # a symlink in ~/.local/bin (BINDIR=... to change); make uninstall removes it
 ```
 
-`~/.local/bin` must be on your `PATH`. Check with `isolagent ps`: it should complain that
-`flavors_dir` isn't set, which steps 3 and 4 fix. On Ubuntu and Debian, `~/.profile` adds
-`~/.local/bin` to `PATH` only if it exists when you log in, so right after the first
-`make install` the shell you're in says `isolagent: command not found`: run `source ~/.profile`
+Without Homebrew, `~/.local/bin` must be on your `PATH`. Check with `isolagent ps`: it should
+complain that `flavors_dir` isn't set, which steps 3 and 4 fix. On Ubuntu and Debian, `~/.profile`
+adds `~/.local/bin` to `PATH` only if it exists when you log in, so right after the first install
+the shell you're in says `isolagent: command not found`: run `source ~/.profile`
 (or log in again) once. zsh doesn't read `~/.profile`, so with zsh add
 `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` instead. `make install` prints a note when
 `~/.local/bin` isn't on `PATH`.
