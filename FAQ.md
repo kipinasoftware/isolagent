@@ -42,9 +42,11 @@ Sources: docs.docker.com/ai/sandboxes (security, architecture, credentials, cust
 
 **Which agents are supported?**
 Claude Code, opencode and the Cursor CLI (`cursor-agent`), chosen by the flavor name's prefix
-(`claude-…`, `opencode-…`, `cursor-…`). Each flavor is your own Dockerfile. The Cursor IDE and VS Code work over Remote-SSH into the
-`cursor-sandbox` example, but only their tool execution is sandboxed: the editor's model traffic
-goes from your host straight to its vendor (see the README's "Editors over SSH").
+(`claude-…`, `opencode-…`, `cursor-…`). Each flavor is your own Dockerfile. The Cursor IDE, VS Code
+and Copilot are not separate flavors: they Remote-SSH into `cursor-sandbox`. The terminal, file
+edits and tool commands run in the VM; model requests go from the editor on the host straight to
+its vendor (see the README's "Editors over SSH"). Copilot running tools in the sandbox is not yet
+checked end to end.
 
 ## Setup
 
