@@ -30,6 +30,9 @@ RUN useradd -m -s /bin/zsh cursor
 USER cursor
 WORKDIR /home/cursor
 
+# An empty ~/.zshrc: without one, zsh's first-run menu clears the screen, VNC password and all.
+RUN echo '# isolagent: keeps zsh-newuser-install from running' > /home/cursor/.zshrc
+
 RUN git config --global 'credential.https://github.com.helper' \
         '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
     && git config --global 'url.https://github.com/.insteadOf' 'git@github.com:' \
