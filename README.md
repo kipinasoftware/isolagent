@@ -672,7 +672,25 @@ Host isolagent
   Port 2222
   User cursor
   IdentityFile ~/.ssh/my_other_key
+  ForwardAgent no
 ```
+
+**Keep the editor from reaching back into your Mac.** A Remote-SSH session is a channel from the
+sandbox to your host, and two of its defaults widen it:
+
+- **SSH agent forwarding.** With it, anything in the sandbox can use your host's SSH keys for as
+  long as the editor is connected: push to your repositories, log in to your servers. Connect
+  through a host entry with `ForwardAgent no` (above) rather than `cursor@127.0.0.1:2222`, so a
+  `ForwardAgent yes` under `Host *` doesn't apply, and in VS Code also set
+  `"remote.SSH.enableAgentForwarding": false`, which is on by default. Setting it in the sandbox's
+  `sshd_config` isn't enough: `sshd` runs as the same user as the agent, which can restart it.
+- **Automatic port forwarding.** The editor forwards ports that programs in the sandbox listen on
+  to your host's `127.0.0.1`, without asking. Set `"remote.autoForwardPorts": false` in the
+  editor's user settings, and forward a port by hand when you want one.
+
+Neither setting has been checked in Cursor yet; it's a fork of VS Code and should read the same names, but its Remote-SSH extension is
+its own, so check after an update that agent forwarding is still off: `ssh-add -l` in the
+sandbox's terminal should fail.
 
 After a rebuild, SSH warns that the host key changed (the build made a new one). Forget the old one
 with `ssh-keygen -R "[127.0.0.1]:2222"` and connect again.

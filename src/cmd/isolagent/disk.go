@@ -8,6 +8,12 @@ import (
 	"path/filepath"
 )
 
+// missingImage is the error for an image that isn't built; build is the
+// command that builds it.
+func missingImage(image, build string) error {
+	return fmt.Errorf("image %s doesn't exist: it is built, not shipped; build it with `%s`, and again after pulling a new isolagent", image, build)
+}
+
 // cloneImage makes a disposable copy of a built image for one run, next to
 // it. It's a copy-on-write clone where the filesystem has them (APFS on the
 // Mac, btrfs and xfs on Linux): instant, and it only takes space for what the
@@ -19,7 +25,7 @@ import (
 func cloneImage(image, build string) (string, error) {
 	if _, err := os.Stat(image); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("image %s doesn't exist: it is built, not shipped; build it with `%s`, and again after pulling a new isolagent", image, build)
+			return "", missingImage(image, build)
 		}
 		return "", err
 	}

@@ -1,8 +1,15 @@
 name: test
 
 on:
+  # Branches run on their pull request; a push runs only on main, so a PR isn't tested twice.
   push:
+    branches: [main]
   pull_request:
+
+# A newer push to the same pull request cancels the older run; main runs every commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

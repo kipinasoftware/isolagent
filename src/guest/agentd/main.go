@@ -243,9 +243,36 @@ func kernelRelease() string {
 }
 
 func poweroff() {
+	if os.Getpid() == 1 {
+		stopAll(stopGrace)
+	}
 	unix.Sync()
 	_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
 	select {}
+}
+
+// stopGrace is how long poweroff waits for processes to exit. The host
+// waits 10s for the VM to stop (shutdownTimeout in internal/vm).
+const stopGrace = 5 * time.Second
+
+// stopAll asks every process to exit and waits up to grace for them, so a
+// program writing to a shared folder (Cursor's settings database) finishes
+// instead of being cut off mid-write. SIGTERM first; after a second, SIGHUP
+// for what's left: interactive shells ignore SIGTERM and exit when their
+// terminal hangs up. Sent together, SIGHUP would kill a program before its
+// SIGTERM handler ran.
+func stopAll(grace time.Duration) {
+	_ = unix.Kill(-1, unix.SIGTERM)
+	waitExit(min(time.Second, grace))
+	_ = unix.Kill(-1, unix.SIGHUP)
+	waitExit(grace - min(time.Second, grace))
+}
+
+// waitExit waits up to d for every process but agentd to exit.
+func waitExit(d time.Duration) {
+	for end := time.Now().Add(d); liveProcs("/proc", os.Getpid()) > 0 && time.Now().Before(end); {
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // fatal powers the VM off when running as init, since PID 1 exiting panics the kernel.
