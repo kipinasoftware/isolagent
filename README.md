@@ -729,6 +729,8 @@ How it fits together:
 - The clipboard is shared with the Mac over VNC, in both directions, when Screen Sharing's shared
   clipboard is on (Edit menu). The login link reaching the Mac's clipboard is checked only inside
   the sandbox so far.
+- Cursor opens in its Agents window (`cursor --glass` in `entrypoint.sh`); the **IDE** button
+  switches to the editor. Drop `--glass` to start in the editor instead.
 - Cursor's own Chromium sandbox stays on.
 
 Limits: the state folder is per flavor, so two `cursor-desktop` sandboxes running at once share one

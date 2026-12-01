@@ -21,8 +21,9 @@ export XDG_RUNTIME_DIR=/tmp/runtime-cursor
 mkdir -m 700 -p "$XDG_RUNTIME_DIR"
 rm -f "$HOME"/.config/Cursor/*-main.sock "$HOME/.config/Cursor/code.lock"
 
+# --glass opens the Agents window; --classic (or deleting --glass) opens the editor.
 # No keyring in here; one would add nothing anyway, as the agent runs as the same user and could read it.
-cursor --password-store=basic --force-device-scale-factor=2 /work > "$HOME/.vnc/cursor.log" 2>&1 &
+cursor --glass --password-store=basic --force-device-scale-factor=2 /work > "$HOME/.vnc/cursor.log" 2>&1 &
 
 echo "Cursor desktop: open vnc://127.0.0.1:5901 on the Mac, password $pw"
 echo "Links Cursor opens (the login page) are printed here and put on the clipboard, to paste in your Mac's browser."
