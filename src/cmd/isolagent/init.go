@@ -4,12 +4,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
+	"github.com/kipinasoftware/isolagent/internal/flavor"
 )
 
 // configTemplate is the config.toml init writes: every key, all but the
@@ -105,6 +107,35 @@ func initCmd(args []string) int {
 	return report(0, initHost(home, *flavorsDir, filepath.Join(repoRoot(), "examples"), os.Stdout))
 }
 
+// copyExample copies the example folder src to dst, unless dst exists.
+func copyExample(src, dst, name string, out io.Writer) error {
+	if _, err := os.Stat(dst); err == nil {
+		fmt.Fprintf(out, "exists, left alone: %s\n", dst)
+		return nil
+	}
+	if err := copyTree(src, dst); err != nil {
+		return fmt.Errorf("copy %s: %w", name, err)
+	}
+	fmt.Fprintf(out, "wrote %s (from %s)\n", dst, name)
+	return nil
+}
+
+// copyExamples copies each folder in src to dst, one by one (copyExample).
+func copyExamples(src, dst, prefix string, out io.Writer) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			if err := copyExample(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name()), prefix+e.Name(), out); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // initHost writes config.toml and the flavors directory. examples is the
 // repository's examples directory, whose flavors are copied.
 func initHost(home, flavorsDir, examples string, out *os.File) error {
@@ -126,15 +157,16 @@ func initHost(home, flavorsDir, examples string, out *os.File) error {
 		if !e.IsDir() {
 			continue
 		}
-		dst := filepath.Join(dir, e.Name())
-		if _, err := os.Stat(dst); err == nil {
-			fmt.Fprintf(out, "exists, left alone: %s\n", dst)
+		if e.Name() == flavor.KitsFolder {
+			// Kit by kit, so a kits/ folder of your own still gets new example kits.
+			if err := copyExamples(filepath.Join(examples, e.Name()), filepath.Join(dir, e.Name()), "examples/"+e.Name()+"/", out); err != nil {
+				return err
+			}
 			continue
 		}
-		if err := copyTree(filepath.Join(examples, e.Name()), dst); err != nil {
-			return fmt.Errorf("copy %s: %w", e.Name(), err)
+		if err := copyExample(filepath.Join(examples, e.Name()), filepath.Join(dir, e.Name()), "examples/"+e.Name(), out); err != nil {
+			return err
 		}
-		fmt.Fprintf(out, "wrote %s (from examples/%s)\n", dst, e.Name())
 	}
 	fmt.Fprintf(out, `
 Next:

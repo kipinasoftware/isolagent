@@ -172,7 +172,7 @@ func buildProject(dirArgs []string, name string, env hostEnv, kernel, initrd, ag
 // flavorEntry is one flavor in isolagent flavors.
 type flavorEntry struct {
 	Name    string `json:"name"`
-	Agent   string `json:"agent"`   // claude, opencode or cursor
+	Agent   string `json:"agent"`   // claude, opencode or cursor; for an agent-neutral flavor its agent kit, or empty
 	Dir     string `json:"dir"`     // the flavor's folder: Dockerfile, isolagent.toml
 	Project bool   `json:"project"` // the project's own, from its .isolagent.toml
 	Image   string `json:"image"`
@@ -205,6 +205,9 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 		}
 		if _, choice, _, err := modelAccess(env.cfg, s, project); err == nil {
 			e.ModelAccess = choice
+		}
+		if e.Agent == "" && s != nil {
+			e.Agent = s.AgentKit
 		}
 		if e.Project && noVMSize(settings, s) != nil {
 			return
@@ -251,10 +254,9 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 	return append(out, e), nil
 }
 
-func agentOf(flavorName string) string {
-	agent, _, _ := strings.Cut(flavorName, "-")
-	return agent
-}
+// agentOf is the built-in agent a flavor's name starts with, or "" for an
+// agent-neutral flavor (whose agent, if any, is a kit).
+func agentOf(flavorName string) string { return flavor.AgentOf(flavorName) }
 
 // changedSince says whether a file in the flavor folder dir changed after t,
 // the time its image was built. The settings file doesn't count: it's read

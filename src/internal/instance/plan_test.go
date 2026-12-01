@@ -630,3 +630,44 @@ func TestReadOnlyRefusesSymlinkOutOfProject(t *testing.T) {
 		t.Errorf("a symlink that stays in the project was refused: %s", shares(p))
 	}
 }
+
+func TestPlanKitStates(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	work := filepath.Join(home, "proj")
+	os.MkdirAll(work, 0o755)
+	f := flavor.Flavor{Name: "multi-sandbox", User: "agent", KitStates: []flavor.KitState{
+		{Kit: "claude", Guest: "/home/agent/.claude-data"},
+		{Kit: "codex", Guest: "/home/agent/.codex", PerSandbox: true},
+	}}
+	p, err := NewPlan(work, home, state, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []Share
+	for _, sh := range p.Shares {
+		if sh.Tag == "state" {
+			t.Errorf("an agent-neutral flavor has no flavor-wide state share: %+v", sh)
+		}
+		if strings.HasPrefix(sh.Tag, "kit") {
+			got = append(got, sh)
+		}
+	}
+	want := []Share{
+		{Tag: "kit0", Host: filepath.Join(state, "multi-sandbox", "kits", "claude"), Guest: "/home/agent/.claude-data"},
+		{Tag: "kit1", Host: filepath.Join(state, "multi-sandbox", "instances", p.Name, "kits", "codex"), Guest: "/home/agent/.codex"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("kit shares\n got  %+v\n want %+v", got, want)
+	}
+	for _, sh := range want {
+		if fi, err := os.Stat(sh.Host); err != nil || !fi.IsDir() {
+			t.Errorf("%s not created: %v", sh.Host, err)
+		}
+	}
+	// A claude kit in a claude flavor would mount its state over the flavor's.
+	c := flavor.Flavor{Name: "claude-x", User: "claude", StateDir: "/home/claude/.claude-data",
+		KitStates: []flavor.KitState{{Kit: "claude", Guest: "/home/claude/.claude-data"}}}
+	if _, err := NewPlan(work, home, state, c); err == nil || !strings.Contains(err.Error(), "overlap") {
+		t.Errorf("overlapping state: %v", err)
+	}
+}

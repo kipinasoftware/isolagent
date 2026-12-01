@@ -35,6 +35,10 @@ func agentCmd(f flavor.Flavor, cont bool, session string, shell bool) ([]string,
 		return nil, errors.New("use -c or -s, not both")
 	case shell:
 		return nil, nil
+	case len(f.Agent) == 0 && (cont || session != ""):
+		return nil, fmt.Errorf("flavor %s has no agent to resume (an agent-neutral flavor picks one with agent = \"<kit>\")", f.Name)
+	case session != "" && f.Resume == "":
+		return nil, fmt.Errorf("flavor %s's agent has no way to resume a session by id (resume in its kit's [agent])", f.Name)
 	case cont:
 		return append(append([]string(nil), f.Agent...), f.Continue...), nil
 	case session != "":
@@ -202,6 +206,19 @@ func target(fs *flag.FlagSet, env hostEnv, flavorName string) (instance.Entry, e
 	return resolveRunning(fs.Args(), flavors, cwd, env.home, entries)
 }
 
+// getFlavor is flavor.Get for a name the user typed: an agent-neutral name
+// is any valid one, so it must also have its folder, or a typo would pass
+// as a flavor nobody has.
+func getFlavor(name string, cfg *config.Config) (flavor.Flavor, error) {
+	f, err := flavor.Get(name, cfg)
+	if err == nil && flavor.AgentOf(name) == "" {
+		if fi, serr := os.Stat(f.Dir); serr != nil || !fi.IsDir() {
+			err = fmt.Errorf("no flavor %s: %s doesn't exist", name, f.Dir)
+		}
+	}
+	return f, err
+}
+
 // flavorsFor is the named flavor, or when name is empty every flavor in
 // flavors_dir and the project's own flavor, if the project in dirArgs
 // (default: here) names one.
@@ -215,7 +232,7 @@ func flavorsFor(name string, dirArgs []string, home string, cfg *config.Config) 
 	}
 	var out []flavor.Flavor
 	for _, n := range names {
-		f, err := flavor.Get(n, cfg)
+		f, err := getFlavor(n, cfg)
 		if err != nil {
 			return nil, err
 		}

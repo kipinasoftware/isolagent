@@ -2,6 +2,7 @@ package image
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -51,11 +52,21 @@ type Options struct {
 	pull func(ctx context.Context, ref string) (*Base, io.ReadCloser, error) // tests replace Pull
 }
 
-// Kit is a kit to build in: Dir holds its Dockerfile fragment (optional) and
-// the files its COPY reads; SHA256 is recorded in image.json.
+// Kit is a kit to build in: Dir holds its Dockerfile fragment (optional),
+// the files its COPY reads, and an optional start.sh; SHA256 is recorded in
+// image.json. State is its state folder in the user's home, created as the
+// user so the folder it's mounted on at start belongs to them.
 type Kit struct {
-	Name, Dir, SHA256 string
+	Name, Dir, SHA256, State string
 }
+
+// KitsStartDir holds the kits' start.sh scripts in the image, one folder per
+// kit, and KitsStart runs them in the kits' order before the image's
+// entrypoint.
+const (
+	KitsStartDir = "/etc/isolagent/kits"
+	KitsStart    = "/usr/local/lib/isolagent/kits-start"
+)
 
 // The builder VM's own steps, before and after the Dockerfile. The network
 // card starts down, and busybox's DHCP client loops forever on a down card,
@@ -89,6 +100,7 @@ find / -xdev -user "$old_uid" -exec chown -h "$uid" {} + &&
 find / -xdev -group "$old_gid" -exec chgrp -h "$gid" {} +`
 	agentdScript = `cat > /sbin/agentd && chmod 755 /sbin/agentd`
 	configScript = `mkdir -p "$(dirname "$1")" && cat > "$1" && chmod 644 "$1"`
+	execScript   = `mkdir -p "$(dirname "$1")" && cat > "$1" && chmod 755 "$1"`
 )
 
 // Build runs a Dockerfile in the builder VM behind guest, which has an empty
@@ -161,12 +173,29 @@ func Build(ctx context.Context, guest Guest, opts Options) error {
 	}
 	n := len(ins)
 	var kits []proto.KitRef
+	var started []string // kits with a start.sh
 	for i, k := range opts.Kits {
 		err := b.applyKit(k.Dir, kitIns[i], func(in Instruction) { n++; step(n, "["+k.Name+"] "+summary(in)) })
+		if err == nil && k.State != "" {
+			err = b.run(Instruction{Cmd: "RUN", Args: []string{"mkdir -p " + shellQuote(path.Join(homeOf(b.user), k.State))}})
+		}
+		if err == nil {
+			started, err = b.installStart(k, started)
+		}
 		if err != nil {
 			return fmt.Errorf("kit %s: %w", k.Name, err)
 		}
 		kits = append(kits, proto.KitRef{Name: k.Name, SHA256: k.SHA256})
+	}
+	if len(started) > 0 {
+		if err := b.inImage(execScript, strings.NewReader(kitsStartScript(started)), KitsStart); err != nil {
+			return fmt.Errorf("install the kits' start runner: %w", err)
+		}
+		// The runner goes in front, so the flavor's own entrypoint is unchanged.
+		b.entrypoint = append([]string{KitsStart}, b.entrypoint...)
+	}
+	if len(b.entrypoint) == 0 && len(b.cmd) == 0 {
+		b.cmd = []string{"zsh"} // what run --shell starts; an agent-neutral base may set neither
 	}
 
 	fmt.Fprintln(b.log, "==> Finishing the image")
@@ -235,6 +264,8 @@ func readFragment(path string) ([]Instruction, error) {
 // applyKit runs a kit's instructions as root, with COPY reading dir. The
 // user, workdir, build directory and ARGs are put back afterwards, so the
 // next kit and the finished image see the Dockerfile's; ENV is kept.
+// KIT_USER and KIT_HOME are the Dockerfile's user and their home, for a kit
+// that installs as them (USER ${KIT_USER}).
 func (b *builder) applyKit(dir string, ins []Instruction, step func(Instruction)) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -243,7 +274,9 @@ func (b *builder) applyKit(dir string, ins []Instruction, step func(Instruction)
 	defer root.Close()
 	user, workdir, buildDir, args := b.user, b.workdir, b.context, b.args
 	defer func() { b.user, b.workdir, b.context, b.args = user, workdir, buildDir, args }()
-	b.user, b.context, b.args = "root", root, map[string]string{}
+	kitUser, _, _ := strings.Cut(user, ":")
+	b.user, b.context = "root", root
+	b.args = map[string]string{"KIT_USER": cmp.Or(kitUser, "root"), "KIT_HOME": homeOf(user)}
 	for _, in := range ins {
 		step(in)
 		if err := b.apply(in); err != nil {
@@ -251,6 +284,47 @@ func (b *builder) applyKit(dir string, ins []Instruction, step func(Instruction)
 		}
 	}
 	return nil
+}
+
+// homeOf is user's home: /home/<user>, as in every flavor, or /root.
+func homeOf(user string) string {
+	u, _, _ := strings.Cut(user, ":")
+	if u == "" || u == "root" || u == "0" {
+		return "/root"
+	}
+	return "/home/" + u
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// installStart copies k's start.sh, if it has one, into the image and adds
+// k to started.
+func (b *builder) installStart(k Kit, started []string) ([]string, error) {
+	f, err := os.Open(filepath.Join(k.Dir, "start.sh"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return started, nil
+	}
+	if err != nil {
+		return started, err
+	}
+	defer f.Close()
+	if err := b.inImage(execScript, f, path.Join(KitsStartDir, k.Name, "start.sh")); err != nil {
+		return started, fmt.Errorf("install start.sh: %w", err)
+	}
+	return append(started, k.Name), nil
+}
+
+// kitsStartScript runs the named kits' start.sh in order, then the image's
+// entrypoint (its arguments). A failing start.sh is reported, not fatal: the
+// agent should still start.
+func kitsStartScript(kits []string) string {
+	return `#!/bin/sh
+# isolagent: the kits' start.sh, in the order the flavor lists them, then the image's entrypoint.
+for k in ` + strings.Join(kits, " ") + `; do
+    sh "` + KitsStartDir + `/$k/start.sh" || echo "isolagent: kit $k: start.sh exited with $?" >&2
+done
+exec "$@"
+`
 }
 
 // summary is one line describing an instruction for the build log.

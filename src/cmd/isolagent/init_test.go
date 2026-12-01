@@ -181,3 +181,35 @@ func TestInitSeparateConfig(t *testing.T) {
 		t.Errorf("data root %s, %v", root, err)
 	}
 }
+
+func TestInitHostKitsOneByOne(t *testing.T) {
+	home := t.TempDir()
+	devnull, _ := os.Open(os.DevNull)
+	defer devnull.Close()
+	if err := initHost(home, "~/flavors", "../../../examples", devnull); err != nil {
+		t.Fatal(err)
+	}
+	flavors := filepath.Join(home, "flavors")
+	for _, f := range []string{"kits/node/Dockerfile", "kits/claude/start.sh", "kits/codex/isolagent.toml", "multi-sandbox/isolagent.toml"} {
+		if _, err := os.Stat(filepath.Join(flavors, f)); err != nil {
+			t.Errorf("example %s: %v", f, err)
+		}
+	}
+	// A kit of your own, and an edited example kit: a later init adds only what's missing.
+	os.WriteFile(filepath.Join(flavors, "kits/node/Dockerfile"), []byte("MINE\n"), 0o644)
+	os.RemoveAll(filepath.Join(flavors, "kits/gh"))
+	os.MkdirAll(filepath.Join(flavors, "kits/mine"), 0o755)
+	os.Remove(config.Path(home)) // init refuses to overwrite the config, not the flavors
+	if err := initHost(home, "~/flavors", "../../../examples", devnull); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(flavors, "kits/node/Dockerfile")); string(b) != "MINE\n" {
+		t.Errorf("an existing kit was overwritten: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(flavors, "kits/gh/Dockerfile")); err != nil {
+		t.Errorf("a missing example kit wasn't added: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(flavors, "kits/mine")); err != nil {
+		t.Errorf("your own kit: %v", err)
+	}
+}

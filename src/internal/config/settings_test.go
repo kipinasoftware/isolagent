@@ -153,3 +153,46 @@ func TestSettingsBedrockModels(t *testing.T) {
 		t.Errorf("bad id: %v", err)
 	}
 }
+
+func TestAgentKey(t *testing.T) {
+	// In a flavor's file: the name of an agent kit.
+	s, err := ParseSettings("f", []byte("kits = [\"codex\"]\nagent = \"codex\"\n"))
+	if err != nil || s.AgentKit != "codex" || s.KitAgent != nil {
+		t.Errorf("agent = \"codex\": %+v, %v", s, err)
+	}
+	// In a kit's file: the [agent] table.
+	s, err = ParseSettings("k", []byte("state = \".codex\"\nstate_per_sandbox = true\n[agent]\ncommand = [\"codex\"]\ncontinue = [\"resume\", \"--last\"]\nresume = \"resume\"\n"))
+	if err != nil || s.AgentKit != "" || s.KitAgent == nil || s.KitAgent.Resume != "resume" || len(s.KitAgent.Continue) != 2 || s.State != ".codex" || !s.StatePerSandbox {
+		t.Errorf("[agent]: %+v %+v, %v", s, s.KitAgent, err)
+	}
+	for body, want := range map[string]string{
+		"agent = \"Codex!\"\n":                "name one of the flavor's kits",
+		"agent = 3\n":                         "an [agent] table",
+		"[agent]\nresume = \"r\"\n":           "command names the program",
+		"[agent]\ncommand = [\"c\"]\nx = 1\n": "unknown keys: agent.x",
+		"state = \"../outside\"\n":            "inside the home folder",
+		"state = \"/abs\"\n":                  "inside the home folder",
+		"state = \".\"\n":                     "inside the home folder",
+	} {
+		if _, err := ParseSettings("f", []byte(body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", body, err, want)
+		}
+	}
+}
+
+func TestLoadKitAgentAndState(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) { os.WriteFile(filepath.Join(dir, FlavorFile), []byte(body), 0o644) }
+	write("state = \".codex\"\n[agent]\ncommand = [\"codex\"]\n")
+	if s, err := LoadKit(dir); err != nil || s.KitAgent == nil || s.State != ".codex" {
+		t.Errorf("agent kit: %+v, %v", s, err)
+	}
+	write("agent = \"codex\"\n")
+	if _, err := LoadKit(dir); err == nil || !strings.Contains(err.Error(), "a kit's file has only") {
+		t.Errorf("agent = in a kit: %v", err)
+	}
+	write("state_per_sandbox = true\n")
+	if _, err := LoadKit(dir); err == nil || !strings.Contains(err.Error(), "needs a state folder") {
+		t.Errorf("state_per_sandbox alone: %v", err)
+	}
+}

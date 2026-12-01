@@ -138,6 +138,9 @@ func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfi
 			return err
 		}
 	}
+	if err := checkAgentKit(settingsFile, settings, man); err != nil {
+		return err
+	}
 	start := time.Now()
 	err = image.BuildImage(context.Background(), output, vm,
 		image.Options{Dockerfile: dockerfile, Agentd: agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout, Kits: kits})

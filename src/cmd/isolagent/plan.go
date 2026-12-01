@@ -29,6 +29,8 @@ func planFor(image string, args []string, pf *flavor.Flavor, home, configDir str
 		f = *pf
 	} else if f, err = flavor.ForImage(image, cfg); err != nil {
 		return nil, err
+	} else if f, err = withKits(f, image, cfg); err != nil {
+		return nil, err
 	}
 	dir := "."
 	if len(args) == 1 {
