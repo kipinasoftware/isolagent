@@ -2,7 +2,7 @@
 # model traffic passes the egress gate too (over Remote-SSH it goes from the host).
 # Copy this directory into your flavors_dir. Build: isolagent build cursor-desktop
 # Start: isolagent run --flavor cursor-desktop --shell -p 5901
-# then on the Mac: open vnc://127.0.0.1:5901 (the password is printed at start).
+# then connect a VNC viewer to 127.0.0.1:5901 (macOS: open vnc://127.0.0.1:5901) (the password is printed at start).
 # The steps: README, "The Cursor IDE in the sandbox".
 
 FROM debian:bookworm-slim
@@ -12,7 +12,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git zsh \
-        tigervnc-standalone-server tigervnc-tools openbox xclip fonts-dejavu-core \
+        tigervnc-standalone-server tigervnc-tools openbox xclip x11-utils fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # The Cursor IDE's Linux .deb, for this image's architecture; apt pulls in Electron's libraries.
@@ -22,7 +22,7 @@ RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') \
     && rm -rf /tmp/cursor.deb /var/lib/apt/lists/* \
     && command -v cursor
 
-# There's no browser in here: links (the login page) are printed on the terminal, to open on the Mac.
+# There's no browser in here: links (the login page) are shown in a window, copied and printed, to open on the host.
 COPY --chmod=755 xdg-open /usr/local/bin/xdg-open
 
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 DISPLAY=:1

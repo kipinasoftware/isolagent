@@ -28,6 +28,6 @@ rm -f "$HOME"/.config/Cursor/*-main.sock "$HOME/.config/Cursor/code.lock"
 # No keyring in here; one would add nothing anyway, as the agent runs as the same user and could read it.
 cursor --glass --password-store=basic --force-device-scale-factor=2 /work > "$HOME/.vnc/cursor.log" 2>&1 &
 
-echo "Cursor desktop: open vnc://127.0.0.1:5901 on the Mac, password $pw"
-echo "Links Cursor opens (the login page) are printed here and put on the clipboard, to paste in your Mac's browser."
+echo "Cursor desktop: connect a VNC viewer to 127.0.0.1:5901 (macOS: open vnc://127.0.0.1:5901), password $pw"
+echo "Links Cursor opens (the login page) are shown in a window, put on the clipboard and printed here, to open in your host's browser. Later: isolagent exec <name> -- tail -1 /home/cursor/.vnc/opened-urls"
 exec "$@"
