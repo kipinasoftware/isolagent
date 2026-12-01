@@ -19,6 +19,9 @@ RUN useradd -m -s /bin/zsh claude
 USER claude
 WORKDIR /home/claude
 
+# An empty ~/.zshrc: without one, zsh's first-run menu takes over the first `run --shell`.
+RUN echo '# isolagent: keeps zsh-newuser-install from running' > /home/claude/.zshrc
+
 # Claude Code (native installer, into ~/.local/bin). Build time has network
 # access; the sandbox later reaches only what isolagent.toml allows.
 RUN curl -fsSL https://claude.ai/install.sh | bash && "$HOME/.local/bin/claude" --version

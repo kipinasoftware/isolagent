@@ -20,6 +20,9 @@ RUN useradd -m -s /bin/zsh cursor
 USER cursor
 WORKDIR /home/cursor
 
+# An empty ~/.zshrc: without one, zsh's first-run menu takes over the first `run --shell`.
+RUN echo '# isolagent: keeps zsh-newuser-install from running' > /home/cursor/.zshrc
+
 # Cursor CLI (official installer, into ~/.local/bin). Build time has network
 # access; the sandbox later reaches only what isolagent.toml allows.
 RUN curl -fsSL https://cursor.com/install | bash && "$HOME/.local/bin/cursor-agent" --version
