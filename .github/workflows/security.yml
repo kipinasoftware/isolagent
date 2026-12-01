@@ -1,13 +1,20 @@
 name: security
 
-# Static analysis on every push and pull request. gosec fails on high-severity
+# Static analysis on every pull request and every push to main. gosec fails on high-severity
 # findings; G104 (unchecked Close/Remove errors) and G304 (file path from a
 # variable) are excluded because they're noise for a CLI that opens the user's
 # own files. Triaged false positives carry a '#nosec <rule> -- reason' comment.
 # govulncheck fails when the code calls a vulnerable function.
 on:
+  # Branches run on their pull request; a push runs only on main, so a PR isn't tested twice.
   push:
+    branches: [main]
   pull_request:
+
+# A newer push to the same pull request cancels the older run; main runs every commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
