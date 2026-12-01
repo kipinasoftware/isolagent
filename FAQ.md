@@ -46,7 +46,8 @@ Claude Code, opencode and the Cursor CLI (`cursor-agent`), chosen by the flavor 
 and Copilot are not separate flavors: they Remote-SSH into `cursor-sandbox`. The terminal, file
 edits and tool commands run in the VM; model requests go from the editor on the host straight to
 its vendor (see the README's "Editors over SSH"). Copilot running tools in the sandbox is not yet
-checked end to end.
+checked end to end. To gate the Cursor IDE's model traffic too, the `cursor-desktop` example runs the
+whole IDE in the VM and shows it over VNC (README, "The Cursor IDE in the sandbox").
 
 ## Setup
 

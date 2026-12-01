@@ -1,0 +1,8 @@
+#!/bin/sh
+# No browser in the sandbox. The link goes on the VNC clipboard (Screen Sharing hands it to the
+# Mac's), and on the terminal that started the sandbox, to open in the Mac's browser.
+printf %s "$*" | xclip -selection clipboard 2>/dev/null
+t=$(cat "$HOME/.vnc/tty" 2>/dev/null)
+msg="open this on your Mac (it's on the clipboard): $*"
+if [ -n "$t" ] && [ -w "$t" ]; then echo "$msg" > "$t"; else echo "$msg" >&2; fi
+echo "$*" >> "$HOME/.vnc/opened-urls"

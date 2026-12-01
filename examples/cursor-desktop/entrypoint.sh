@@ -1,0 +1,29 @@
+#!/bin/sh
+mkdir -p "$HOME/.cursor/desktop-config" "$HOME/.vnc"
+
+# A fresh VNC password each start: the port is on the Mac's 127.0.0.1, but any local
+# process could reach it. VNC passwords are 8 characters at most.
+pw=$(head -c 64 /dev/urandom | tr -dc 'a-zA-Z0-9' | head -c 8)
+echo "$pw" | vncpasswd -f > "$HOME/.vnc/passwd" && chmod 600 "$HOME/.vnc/passwd"
+
+# Display :1 is port 5901, on the guest's 127.0.0.1 only; run -p 5901 publishes it. It's twice
+# the size Cursor draws at (--force-device-scale-factor=2), so it stays sharp on a Retina display.
+Xvnc :1 -localhost -rfbauth "$HOME/.vnc/passwd" -geometry 2560x1600 -depth 24 \
+    > "$HOME/.vnc/xvnc.log" 2>&1 &
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X1 ] && break; sleep 0.5; done
+openbox > "$HOME/.vnc/openbox.log" 2>&1 &
+
+# xdg-open prints links here, to this session's terminal.
+tty > "$HOME/.vnc/tty" 2>/dev/null
+# Cursor's lock and IPC socket go to a local folder, not ~/.config/Cursor: that's the state folder,
+# shared from the Mac, where a socket file from an earlier start lingers and stops Cursor starting.
+export XDG_RUNTIME_DIR=/tmp/runtime-cursor
+mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+rm -f "$HOME"/.config/Cursor/*-main.sock "$HOME/.config/Cursor/code.lock"
+
+# No keyring in here; one would add nothing anyway, as the agent runs as the same user and could read it.
+cursor --password-store=basic --force-device-scale-factor=2 /work > "$HOME/.vnc/cursor.log" 2>&1 &
+
+echo "Cursor desktop: open vnc://127.0.0.1:5901 on the Mac, password $pw"
+echo "Links Cursor opens (the login page) are printed here and put on the clipboard, to paste in your Mac's browser."
+exec "$@"
