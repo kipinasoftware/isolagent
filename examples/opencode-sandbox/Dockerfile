@@ -26,6 +26,9 @@ RUN useradd -m -s /bin/zsh opencode
 USER opencode
 WORKDIR /home/opencode
 
+# An empty ~/.zshrc: without one, zsh's first-run menu takes over the first `run --shell`.
+RUN echo '# isolagent: keeps zsh-newuser-install from running' > /home/opencode/.zshrc
+
 # opencode 2 (official installer, into ~/.opencode/bin). opencode.ai/install
 # would give opencode 1, a separate line. Build time has network access; the
 # sandbox later reaches only what isolagent.toml allows.
