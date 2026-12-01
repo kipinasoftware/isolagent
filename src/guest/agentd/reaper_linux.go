@@ -34,6 +34,20 @@ func reapOrphans(parent int) (reaped int) {
 	return reaped
 }
 
+// liveProcs counts the processes in proc still running besides self:
+// zombies have exited, and kernel threads (kthreadd, pid 2, and its
+// children) aren't ours to wait for.
+func liveProcs(proc string, self int) (n int) {
+	stats, _ := filepath.Glob(filepath.Join(proc, "[0-9]*", "stat"))
+	for _, path := range stats {
+		pid, state, ppid, ok := procStat(path)
+		if ok && pid != self && pid != 2 && ppid != 2 && state != 'Z' {
+			n++
+		}
+	}
+	return n
+}
+
 // procStat reads a process's pid, state and parent from /proc/<pid>/stat:
 // "pid (comm) S ppid ...". comm can hold spaces and parentheses, so the
 // fields after it are found from the last ')'.

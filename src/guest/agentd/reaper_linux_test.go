@@ -54,3 +54,28 @@ func TestProcStat(t *testing.T) {
 		t.Errorf("got %d %c %d %v", pid, state, ppid, ok)
 	}
 }
+
+func TestLiveProcs(t *testing.T) {
+	proc := t.TempDir()
+	write := func(pid int, stat string) {
+		dir := proc + "/" + strconv.Itoa(pid)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/stat", []byte(stat), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(1, "1 (agentd) S 0 1 1")
+	write(2, "2 (kthreadd) S 0 0 0")
+	write(9, "9 (kworker/0:1) I 2 0 0")
+	write(40, "40 (sh) Z 1 40 40")
+	if n := liveProcs(proc, 1); n != 0 {
+		t.Errorf("only agentd, kernel threads and a zombie: %d live", n)
+	}
+	write(50, "50 (Cursor (main)) S 1 50 50")
+	write(51, "51 (zsh) S 50 50 50")
+	if n := liveProcs(proc, 1); n != 2 {
+		t.Errorf("Cursor and a shell: %d live, want 2", n)
+	}
+}
