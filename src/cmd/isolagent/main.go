@@ -155,7 +155,7 @@ func (d *dirList) Set(s string) error {
 // flavor's image, or, when neither --flavor nor --image is given and
 // projectFile says to look, the project's own flavor and its image.
 func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image string, projectFile bool) (flavor.Flavor, error) {
-	f, err := flavor.Get(flavorName, env.cfg)
+	f, err := getFlavor(flavorName, env.cfg)
 	if err != nil {
 		return f, err
 	}
@@ -187,6 +187,9 @@ func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image
 	o.image, o.dirArgs, o.managed = image, fs.Args(), true
 	if o.image == "" {
 		o.image = filepath.Join(imagesDir(), f.Name+".ext4")
+	}
+	if o.projectFlavor == nil { // a project's own flavor has no kits
+		return withKits(f, o.image, env.cfg)
 	}
 	return f, nil
 }

@@ -40,7 +40,7 @@ func TestBuildPathsRejects(t *testing.T) {
 	os.WriteFile(filepath.Join(flavor, "Dockerfile"), nil, 0o644)
 	// The image name comes from the directory, so one that can't be a flavor
 	// fails before the build.
-	badName := filepath.Join(t.TempDir(), "foo-bar")
+	badName := filepath.Join(t.TempDir(), "kits")
 	os.MkdirAll(badName, 0o755)
 	os.WriteFile(filepath.Join(badName, "Dockerfile"), nil, 0o644)
 	tests := []struct {
@@ -51,7 +51,7 @@ func TestBuildPathsRejects(t *testing.T) {
 		{"no Dockerfile", empty, nil, []string{"no Dockerfile in " + empty}},
 		{"missing inputs", flavor, []string{filepath.Join(root, "bin/agentd"), filepath.Join(root, ".out/initrd.cpio")},
 			[]string{"missing " + filepath.Join(root, "bin/agentd"), "missing " + filepath.Join(root, ".out/initrd.cpio"), "run make all"}},
-		{"not a flavor name", badName, nil, []string{`flavor "foo-bar": the name must start with an agent`}},
+		{"not a flavor name", badName, nil, []string{`flavor "kits": kits/ holds the kits`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -94,7 +94,8 @@ func TestFlavorDir(t *testing.T) {
 	for arg, want := range map[string]string{
 		"claude-missing": "no flavor claude-missing",
 		"not/a/dir":      "not a flavor name",
-		"other-thing":    "not a flavor name",
+		"other-thing":    "no flavor other-thing", // agent-neutral, but there's no such folder
+		"Other_thing":    "not a flavor name",
 	} {
 		if _, err := flavorDir(arg, cfg); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", arg, err, want)

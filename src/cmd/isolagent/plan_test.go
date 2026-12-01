@@ -37,7 +37,7 @@ func TestPlanFor(t *testing.T) {
 	}{
 		{"directory without image", "", []string{project}, "needs -image"},
 		{"two directories", "images/claude-sandbox.ext4", []string{project, project}, "one project directory"},
-		{"unknown flavor", "images/other.ext4", nil, "must start with an agent"},
+		{"not a flavor name", "images/kits.ext4", nil, "holds the kits"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -564,10 +564,11 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 	home, images := t.TempDir(), t.TempDir()
 	env := hostEnv{home: home, configDir: t.TempDir(), cfg: cfgFor(home)}
 	// Two flavors in flavors_dir (the home here): one built and current, one never built.
-	for _, n := range []string{"claude-sandbox", "opencode-sandbox", "notes"} {
+	for _, n := range []string{"claude-sandbox", "opencode-sandbox"} {
 		os.MkdirAll(filepath.Join(home, n), 0o755)
 		os.WriteFile(filepath.Join(home, n, "Dockerfile"), []byte("FROM debian\n"), 0o644)
 	}
+	os.MkdirAll(filepath.Join(home, "notes"), 0o755) // no Dockerfile: not a flavor
 	os.WriteFile(filepath.Join(images, "claude-sandbox.ext4"), nil, 0o644)
 	proj := filepath.Join(home, "proj")
 	os.MkdirAll(filepath.Join(proj, ".isolagent/claude-dev"), 0o755)

@@ -1,0 +1,10 @@
+# An agent kit: a flavor runs it with agent = "codex". Log in with `codex login --device-auth` in the
+# sandbox, or give it an API key: OPENAI_API_KEY in [inject] in config.toml, for api.openai.com.
+allow = ["api.openai.com", "auth.openai.com", "chatgpt.com"]
+state = ".codex"          # login and sessions
+state_per_sandbox = true  # one per project's sandbox, not one shared by the flavor
+
+[agent]
+command  = ["codex"]
+continue = ["resume", "--last"]
+resume   = "resume"

@@ -43,12 +43,35 @@ type Settings struct {
 	Kits []string `toml:"kits"`
 	// Env, in a kit's file only: NAME=value pairs the agent's sessions get.
 	Env []string `toml:"env"`
+	// State, in a kit's file only: a folder in the image user's home, like
+	// .config/glab, kept on the Mac across runs. StatePerSandbox gives each
+	// sandbox its own instead of one for the flavor (a SQLite file can't be
+	// shared by two VMs).
+	State           string `toml:"state"`
+	StatePerSandbox bool   `toml:"state_per_sandbox"`
+	// agent is a string in a flavor's file (AgentKit) and a table in a kit's
+	// (KitAgent): decoded by type in ParseSettings.
+	Agent toml.Primitive `toml:"agent"`
+	// AgentKit, in a flavor's file only: the agent kit run starts, one of
+	// its kits that has [agent].
+	AgentKit string `toml:"-"`
+	// KitAgent, in a kit's file only: how run starts the kit when a flavor
+	// picks it with agent.
+	KitAgent *KitAgent `toml:"-"`
 	// Bedrock holds only [bedrock.models]: which models, over config.toml's.
 	// The region and key stay in config.toml, so the file can't send the key
 	// anywhere new; an unknown key such as bedrock.region is an error.
 	Bedrock *SettingsBedrock `toml:"bedrock"`
 	// Raw is the file as read, which is what the user approves.
 	Raw []byte `toml:"-"`
+}
+
+// KitAgent is a kit's [agent] table: what run starts, and what it adds to
+// continue the newest session (run -c) or resume one (run -s <id>).
+type KitAgent struct {
+	Command  []string `toml:"command" json:"command"`
+	Continue []string `toml:"continue" json:"continue,omitempty"`
+	Resume   string   `toml:"resume" json:"resume,omitempty"`
 }
 
 // SettingsBedrock is a settings file's [bedrock] table.
@@ -109,10 +132,42 @@ func ParseSettings(path string, raw []byte) (*Settings, error) {
 	if s.Bedrock != nil {
 		badModel = errors.Join(badModel, s.Bedrock.Models.check())
 	}
-	if err := errors.Join(unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel, badCPUs, badMem, checkKitNames(s.Kits), checkEnv(s.Env)); err != nil {
+	badAgent := decodeAgent(md, s)
+	var badState error
+	if s.State != "" && (!filepath.IsLocal(s.State) || filepath.Clean(s.State) == ".") {
+		badState = fmt.Errorf("state %q: name a folder inside the home folder, like .config/tool", s.State)
+	}
+	if err := errors.Join(badAgent, badState, unknownKeys(md), checkTunnelPorts(s.TunnelPorts), badFlavor, badModel, badCPUs, badMem, checkKitNames(s.Kits), checkEnv(s.Env)); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
+}
+
+// decodeAgent fills AgentKit or KitAgent from the agent key, by its type.
+func decodeAgent(md toml.MetaData, s *Settings) error {
+	if !md.IsDefined("agent") {
+		return nil
+	}
+	switch md.Type("agent") {
+	case "String":
+		if err := md.PrimitiveDecode(s.Agent, &s.AgentKit); err != nil {
+			return fmt.Errorf("agent: %w", err)
+		}
+		if !kitName.MatchString(s.AgentKit) {
+			return fmt.Errorf("agent %q: name one of the flavor's kits", s.AgentKit)
+		}
+	case "Hash":
+		s.KitAgent = &KitAgent{}
+		if err := md.PrimitiveDecode(s.Agent, s.KitAgent); err != nil {
+			return fmt.Errorf("[agent]: %w", err)
+		}
+		if len(s.KitAgent.Command) == 0 || s.KitAgent.Command[0] == "" {
+			return errors.New("[agent]: command names the program run starts, e.g. command = [\"codex\"]")
+		}
+	default:
+		return errors.New("agent: in a flavor's file, the name of an agent kit; in a kit's file, an [agent] table")
+	}
+	return nil
 }
 
 // KitsDir is the folder of a flavor's kits: kits/ next to the flavor, in
@@ -149,15 +204,19 @@ func checkEnv(env []string) error {
 }
 
 // LoadKit reads the isolagent.toml of the kit in dir; no file is a kit with
-// no settings. Only allow, tunnel_ports, setup and env belong there.
+// no settings. Only allow, tunnel_ports, setup, env, state, state_per_sandbox
+// and [agent] belong there.
 func LoadKit(dir string) (*Settings, error) {
 	path := filepath.Join(dir, FlavorFile)
 	s, err := LoadSettings(path)
 	if err != nil || s == nil {
 		return &Settings{}, err
 	}
-	if len(s.Kits) > 0 || s.Flavor != "" || s.ModelAccess != "" || s.Bedrock != nil || len(s.ReadOnly) > 0 || s.CPUs != 0 || s.MemoryMiB != 0 {
-		return nil, fmt.Errorf("%s: a kit's file has only allow, tunnel_ports, setup and env", path)
+	if len(s.Kits) > 0 || s.Flavor != "" || s.ModelAccess != "" || s.Bedrock != nil || len(s.ReadOnly) > 0 || s.CPUs != 0 || s.MemoryMiB != 0 || s.AgentKit != "" {
+		return nil, fmt.Errorf("%s: a kit's file has only allow, tunnel_ports, setup, env, state, state_per_sandbox and [agent]", path)
+	}
+	if s.StatePerSandbox && s.State == "" {
+		return nil, fmt.Errorf("%s: state_per_sandbox needs a state folder", path)
 	}
 	return s, nil
 }

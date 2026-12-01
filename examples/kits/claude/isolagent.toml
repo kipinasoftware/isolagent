@@ -1,0 +1,9 @@
+# An agent kit: a flavor runs it with agent = "claude". A kit named claude also gets Claude Code's
+# model access ([vertex], [bedrock]) and your ~/.claude files, as a claude-* flavor does.
+allow = [".anthropic.com", ".claude.ai", ".claude.com"]
+state = ".claude-data"    # login and sessions, one per flavor
+
+[agent]
+command  = ["claude"]
+continue = ["--continue"]
+resume   = "--resume"

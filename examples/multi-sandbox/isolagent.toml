@@ -1,0 +1,15 @@
+# Flavor settings. Its kits bring their own allow rules, state folders and start steps; the hosts
+# here are only the flavor's own. Edits to allow apply to the next request; kits and agent need a
+# rebuild (isolagent build multi-sandbox).
+
+kits  = ["node", "gh", "claude", "codex"]   # installed in this order: codex needs node
+agent = "claude"                            # what `isolagent run` starts; codex is there too:
+                                            # run --shell, then `codex`, or agent = "codex"
+
+allow = [
+    # Add what your tools reach, e.g.:
+    # "pypi.org", "files.pythonhosted.org",
+]
+
+# cpus = 8
+# memory_mib = 8192

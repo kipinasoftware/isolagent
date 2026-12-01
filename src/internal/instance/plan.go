@@ -107,8 +107,10 @@ func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*
 		if why := guestPathTaken(p.Workdir, home); why != "" {
 			return nil, fmt.Errorf("--same-path: %s %s", p.Workdir, why)
 		}
-		if within(f.StateDir, p.Workdir) || within(p.Workdir, f.StateDir) {
-			return nil, fmt.Errorf("--same-path: %s overlaps %s, where the agent's state is mounted", p.Workdir, f.StateDir)
+		for _, dir := range stateDirs(f) {
+			if within(dir, p.Workdir) || within(p.Workdir, dir) {
+				return nil, fmt.Errorf("--same-path: %s overlaps %s, where the agent's state is mounted", p.Workdir, dir)
+			}
 		}
 		p.GuestWorkdir = p.Workdir
 	}
@@ -129,7 +131,29 @@ func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, err
 	}
-	p.Shares = append(p.Shares, Share{Tag: "state", Host: state, Guest: f.StateDir})
+	if f.StateDir != "" { // an agent-neutral flavor has none: its kits keep their own
+		p.Shares = append(p.Shares, Share{Tag: "state", Host: state, Guest: f.StateDir})
+	}
+	// Each kit's state is its own folder under the flavor's: kits/<kit>, or
+	// instances/<name>/kits/<kit> for one per sandbox.
+	dirs := stateDirs(f)
+	for i, a := range dirs {
+		for _, b := range dirs[i+1:] {
+			if within(a, b) || within(b, a) {
+				return nil, fmt.Errorf("flavor %s: the state folders %s and %s overlap (a kit's state, and the flavor's or another kit's)", f.Name, a, b)
+			}
+		}
+	}
+	for i, ks := range f.KitStates {
+		host := filepath.Join(state, "kits", ks.Kit)
+		if ks.PerSandbox {
+			host = filepath.Join(state, "instances", p.Name, "kits", ks.Kit)
+		}
+		if err := os.MkdirAll(host, 0o700); err != nil {
+			return nil, err
+		}
+		p.Shares = append(p.Shares, Share{Tag: fmt.Sprintf("kit%d", i), Host: host, Guest: ks.Guest})
+	}
 
 	if f.DB != nil {
 		name := p.Name
@@ -145,6 +169,17 @@ func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*
 		}
 	}
 	return p, nil
+}
+
+// stateDirs are the guest folders where f's state is mounted.
+func stateDirs(f flavor.Flavor) (dirs []string) {
+	if f.StateDir != "" {
+		dirs = append(dirs, f.StateDir)
+	}
+	for _, ks := range f.KitStates {
+		dirs = append(dirs, ks.Guest)
+	}
+	return dirs
 }
 
 // guestSystemDirs are the image's own folders, which a read-only share

@@ -50,8 +50,12 @@ func TestForImage(t *testing.T) {
 	if f, err := ForImage("/repo/images/claude-sandbox.ext4", cfg(nil)); err != nil || f.Name != "claude-sandbox" {
 		t.Errorf("got %+v, %v", f, err)
 	}
-	if _, err := ForImage("images/mystery.ext4", cfg(nil)); err == nil || !strings.Contains(err.Error(), `flavor "mystery": the name must start with an agent`) {
-		t.Errorf("unknown flavor: %v", err)
+	// A name without an agent is an agent-neutral flavor.
+	if f, err := ForImage("images/mystery.ext4", cfg(nil)); err != nil || f.User != "agent" || f.Agent != nil || f.StateDir != "" {
+		t.Errorf("agent-neutral: %+v, %v", f, err)
+	}
+	if _, err := ForImage("images/kits.ext4", cfg(nil)); err == nil || !strings.Contains(err.Error(), "holds the kits") {
+		t.Errorf("kits: %v", err)
 	}
 }
 
@@ -63,8 +67,9 @@ func TestGetByName(t *testing.T) {
 		{"claude-python", "claude", ""},
 		{"claude", "claude", ""},
 		{"opencode-go-1", "opencode", ""},
-		{"foo-bar", "", "must start with an agent (claude, cursor, opencode)"},
-		{"claudette", "", "must start with an agent"},
+		{"foo-bar", "agent", ""},   // agent-neutral: its agent, if any, is a kit
+		{"claudette", "agent", ""}, // claudette isn't claude
+		{"kits", "", "holds the kits"},
 		{"Claude-x", "", "lowercase"},
 		{"claude_x", "", "lowercase"},
 		{"claude-", "", "single dashes"},
@@ -264,5 +269,72 @@ func TestWithConfig(t *testing.T) {
 	}
 	if back := plain.WithConfig(withBedrock); !slices.Contains(back.Env, "AWS_REGION=eu-north-1") {
 		t.Errorf("bedrock again: %q", back.Env)
+	}
+}
+
+func TestNamesAgentNeutral(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"ai-all", "notes", "kits"} {
+		os.Mkdir(filepath.Join(dir, d), 0o755)
+		os.WriteFile(filepath.Join(dir, d, "Dockerfile"), []byte("FROM debian\n"), 0o644)
+	}
+	os.Remove(filepath.Join(dir, "notes", "Dockerfile")) // notes/ has none: not a flavor
+	c := cfg(nil)
+	c.FlavorsDir = dir
+	if got, err := Names(c); err != nil || !slices.Equal(got, []string{"ai-all"}) {
+		t.Errorf("Names = %q, %v", got, err)
+	}
+}
+
+func TestFromDirNeedsAnAgent(t *testing.T) {
+	if _, err := FromDir("/p/.isolagent/ai-all", cfg(nil)); err == nil || !strings.Contains(err.Error(), "must start with an agent") {
+		t.Errorf("project flavor without an agent: %v", err)
+	}
+}
+
+func TestWithKits(t *testing.T) {
+	c := cfg(nil)
+	c.Bedrock = &config.Bedrock{Region: "eu-west-1"}
+	f, _ := Get("ai-all", c)
+	codex := &config.KitAgent{Command: []string{"codex"}, Continue: []string{"resume", "--last"}, Resume: "resume"}
+	kits := []Kit{{Name: "node"}, {Name: "claude", State: ".claude-data"}, {Name: "codex", State: ".codex", StatePerSandbox: true, Agent: codex}}
+	g, err := f.WithKits(kits, "codex", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.Agent, []string{"codex"}) || !slices.Equal(g.Continue, []string{"resume", "--last"}) || g.Resume != "resume" {
+		t.Errorf("agent %q %q %q", g.Agent, g.Continue, g.Resume)
+	}
+	wantStates := []KitState{{"claude", "/home/agent/.claude-data", false}, {"codex", "/home/agent/.codex", true}}
+	if !slices.Equal(g.KitStates, wantStates) {
+		t.Errorf("states %+v", g.KitStates)
+	}
+	// The claude kit gets Claude Code's Bedrock env and host files, in the agent user's home.
+	if !slices.Contains(g.Env, "CLAUDE_CODE_USE_BEDROCK=1") {
+		t.Errorf("env %q", g.Env)
+	}
+	if !slices.ContainsFunc(g.HostFiles, func(h HostFile) bool { return h.Guest == "/home/agent/.host-claude/CLAUDE.md" }) {
+		t.Errorf("host files %+v", g.HostFiles)
+	}
+	// Model access chosen per sandbox keeps the kits' env.
+	if h := g.WithConfig(cfg(nil)); slices.Contains(h.Env, "CLAUDE_CODE_USE_BEDROCK=1") {
+		t.Errorf("WithConfig without Bedrock kept it: %q", h.Env)
+	}
+	if h := g.WithConfig(c); !slices.Contains(h.Env, "CLAUDE_CODE_USE_BEDROCK=1") {
+		t.Errorf("WithConfig with Bedrock lost it: %q", h.Env)
+	}
+	// No agent key: run starts what the image's CMD says.
+	if g, _ := f.WithKits(kits, "", c); g.Agent != nil {
+		t.Errorf("no agent key: %q", g.Agent)
+	}
+	for _, bad := range []string{"node", "gemini"} {
+		if _, err := f.WithKits(kits, bad, c); err == nil || !strings.Contains(err.Error(), "no agent kit") {
+			t.Errorf("agent %q: %v", bad, err)
+		}
+	}
+	// A claude kit in a claude flavor doesn't add Claude Code's env twice.
+	cf, _ := Get("claude-sandbox", c)
+	if g, _ := cf.WithKits(kits, "", c); len(slices.DeleteFunc(slices.Clone(g.Env), func(e string) bool { return e != "CLAUDE_CODE_USE_BEDROCK=1" })) != 1 {
+		t.Errorf("env twice: %q", g.Env)
 	}
 }

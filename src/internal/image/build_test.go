@@ -348,7 +348,7 @@ func kind(s session) string {
 	sc := s.script()
 	for _, k := range []struct{ name, script string }{
 		{"setup", setupScript}, {"setup", setupScriptNoNIC}, {"mounts", mountScript}, {"cleanup", cleanupScript},
-		{"align", alignScript}, {"agentd", agentdScript}, {"image.json", configScript},
+		{"align", alignScript}, {"agentd", agentdScript}, {"image.json", configScript}, {"exec", execScript},
 	} {
 		if sc == k.script {
 			return k.name
@@ -617,5 +617,108 @@ func TestBuildKitRejects(t *testing.T) {
 				t.Errorf("a bad fragment started the VM: %d sessions", len(g.sessions))
 			}
 		})
+	}
+}
+
+func TestBuildKitUserStateAndStart(t *testing.T) {
+	opts := buildOpts(t, `FROM debian:bookworm-slim
+RUN useradd -m agent
+USER agent
+WORKDIR /work
+`, io.Discard)
+	opts.Kits = []Kit{
+		{Name: "codex", SHA256: "h1", State: ".codex", Dir: kitDir(t, map[string]string{
+			"Dockerfile": "USER ${KIT_USER}\nENV CODEX_HOME=${KIT_HOME}/.codex\nRUN install codex\n",
+			"start.sh":   "echo codex start\n",
+		})},
+		{Name: "node", SHA256: "h2", Dir: kitDir(t, map[string]string{"Dockerfile": "RUN echo node\n"})},
+		{Name: "mcp", SHA256: "h3", Dir: kitDir(t, map[string]string{"start.sh": "echo mcp start\n"})},
+	}
+	g := &fakeGuest{}
+	if err := Build(context.Background(), g, opts); err != nil {
+		t.Fatal(err)
+	}
+	var runs []session
+	var execs []session
+	var cfg proto.ImageConfig
+	for _, s := range g.sessions {
+		switch k := kind(s); {
+		case strings.HasPrefix(k, "RUN "):
+			runs = append(runs, s)
+		case k == "exec":
+			execs = append(execs, s)
+		case k == "image.json":
+			json.Unmarshal([]byte(s.stdin), &cfg)
+		}
+	}
+	// KIT_USER and KIT_HOME are the Dockerfile's user; the kit installs as them.
+	var install, mkdir session
+	for _, r := range runs {
+		switch r.script() {
+		case "install codex":
+			install = r
+		case "mkdir -p '/home/agent/.codex'":
+			mkdir = r
+		}
+	}
+	if install.h.User != "agent" || !slices.Contains(install.h.Env, "CODEX_HOME=/home/agent/.codex") {
+		t.Errorf("codex install: user %q env %q", install.h.User, install.h.Env)
+	}
+	// The state folder is made as the user, so its mount point is theirs.
+	if mkdir.h.User != "agent" {
+		t.Errorf("state folder: %+v (%d runs)", mkdir.h, len(runs))
+	}
+	// start.sh scripts are installed, and a runner goes in front of the entrypoint.
+	var paths []string
+	for _, e := range execs {
+		paths = append(paths, e.helperArgs()...)
+	}
+	wantPaths := []string{KitsStartDir + "/codex/start.sh", KitsStartDir + "/mcp/start.sh", KitsStart}
+	if !slices.Equal(paths, wantPaths) {
+		t.Errorf("installed %q, want %q", paths, wantPaths)
+	}
+	if runner := execs[len(execs)-1].stdin; !strings.Contains(runner, "for k in codex mcp; do") || !strings.HasSuffix(runner, "exec \"$@\"\n") {
+		t.Errorf("runner:\n%s", runner)
+	}
+	// No ENTRYPOINT: the runner, then the base's CMD.
+	if !slices.Equal(cfg.Entrypoint, []string{KitsStart}) || !slices.Equal(cfg.Cmd, []string{"bash"}) {
+		t.Errorf("entrypoint %q cmd %q", cfg.Entrypoint, cfg.Cmd)
+	}
+}
+
+func TestBuildDefaultCmd(t *testing.T) {
+	// A base with neither ENTRYPOINT nor CMD, and a Dockerfile that sets
+	// neither: zsh, which run --shell starts.
+	opts := buildOpts(t, "FROM scratchy\n", io.Discard)
+	opts.pull = func(context.Context, string) (*Base, io.ReadCloser, error) {
+		return &Base{Digest: "sha256:abc"}, io.NopCloser(strings.NewReader("ROOTFS TAR")), nil
+	}
+	g := &fakeGuest{}
+	if err := Build(context.Background(), g, opts); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range g.sessions {
+		var cfg proto.ImageConfig
+		if kind(s) == "image.json" && (json.Unmarshal([]byte(s.stdin), &cfg) != nil || !slices.Equal(cfg.Cmd, []string{"zsh"})) {
+			t.Errorf("cmd %q", cfg.Cmd)
+		}
+	}
+}
+
+func TestBuildKitStartWrapsEntrypoint(t *testing.T) {
+	opts := buildOpts(t, "FROM debian:bookworm-slim\nENTRYPOINT [\"/usr/local/bin/entrypoint.sh\"]\nCMD [\"zsh\"]\n", io.Discard)
+	opts.Kits = []Kit{{Name: "mcp", Dir: kitDir(t, map[string]string{"start.sh": "true\n"})}}
+	g := &fakeGuest{}
+	if err := Build(context.Background(), g, opts); err != nil {
+		t.Fatal(err)
+	}
+	var cfg proto.ImageConfig
+	for _, s := range g.sessions {
+		if kind(s) == "image.json" {
+			json.Unmarshal([]byte(s.stdin), &cfg)
+		}
+	}
+	if !slices.Equal(cfg.Entrypoint, []string{KitsStart, "/usr/local/bin/entrypoint.sh"}) || !slices.Equal(cfg.Cmd, []string{"zsh"}) {
+		t.Errorf("entrypoint %q cmd %q", cfg.Entrypoint, cfg.Cmd)
 	}
 }

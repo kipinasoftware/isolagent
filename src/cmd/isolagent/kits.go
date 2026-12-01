@@ -26,6 +26,10 @@ type kitManifest struct {
 	TunnelPorts []int    `json:"tunnel_ports,omitempty"`
 	Setup       []string `json:"setup,omitempty"`
 	Env         []string `json:"env,omitempty"`
+	// State and StatePerSandbox: the kit's state folder in the user's home.
+	State           string           `json:"state,omitempty"`
+	StatePerSandbox bool             `json:"state_per_sandbox,omitempty"`
+	Agent           *config.KitAgent `json:"agent,omitempty"` // an agent kit's [agent]
 }
 
 func kitsFile(img string) string { return img + ".kits.json" }
@@ -52,8 +56,9 @@ func snapshotKits(kitsDir string, names []string, tmp string) ([]image.Kit, []ki
 		if _, err := egress.NewPolicy(s.Allow, filepath.Join(src, config.FlavorFile)); err != nil {
 			return nil, nil, fmt.Errorf("kit %s: %w", n, err)
 		}
-		kits = append(kits, image.Kit{Name: n, Dir: dst, SHA256: digest})
-		man = append(man, kitManifest{Name: n, SHA256: digest, Allow: s.Allow, TunnelPorts: s.TunnelPorts, Setup: s.Setup, Env: s.Env})
+		kits = append(kits, image.Kit{Name: n, Dir: dst, SHA256: digest, State: s.State})
+		man = append(man, kitManifest{Name: n, SHA256: digest, Allow: s.Allow, TunnelPorts: s.TunnelPorts, Setup: s.Setup, Env: s.Env,
+			State: s.State, StatePerSandbox: s.StatePerSandbox, Agent: s.KitAgent})
 	}
 	return kits, man, nil
 }
@@ -118,19 +123,66 @@ func staleKits(man []kitManifest, listed []string, kitsDir string) string {
 	return ""
 }
 
-// checkKitKeys refuses the keys a settings file can't have: env belongs in a
-// kit's file, and kits only in one of your flavors' (not in a project's file
-// or its own flavor, which the agent can write, and whose snapshot wouldn't
-// cover the kits' files).
+// checkKitKeys refuses the keys a settings file can't have: env, state,
+// state_per_sandbox and [agent] belong in a kit's file, and kits and agent
+// only in one of your flavors' (not in a project's file or its own flavor,
+// which the agent can write, and whose snapshot wouldn't cover the kits'
+// files).
 func checkKitKeys(file string, s *config.Settings, kitsOK bool) error {
 	switch {
 	case s == nil:
 	case len(s.Env) > 0:
 		return fmt.Errorf("%s: env belongs in a kit's %s", file, config.FlavorFile)
-	case len(s.Kits) > 0 && !kitsOK:
-		return fmt.Errorf("%s: kits belong in one of your flavors' %s, not in a project", file, config.FlavorFile)
+	case s.State != "" || s.StatePerSandbox:
+		return fmt.Errorf("%s: state belongs in a kit's %s", file, config.FlavorFile)
+	case s.KitAgent != nil:
+		return fmt.Errorf("%s: an [agent] table belongs in a kit's %s; a flavor picks an agent kit with agent = \"<kit>\"", file, config.FlavorFile)
+	case (len(s.Kits) > 0 || s.AgentKit != "") && !kitsOK:
+		return fmt.Errorf("%s: kits and agent belong in one of your flavors' %s, not in a project", file, config.FlavorFile)
+	case s.AgentKit != "" && !slices.Contains(s.Kits, s.AgentKit):
+		return fmt.Errorf("%s: agent = %q isn't one of its kits", file, s.AgentKit)
 	}
 	return nil
+}
+
+// checkAgentKit checks, at build time, that the flavor's agent key names a
+// kit with an [agent] table.
+func checkAgentKit(file string, s *config.Settings, man []kitManifest) error {
+	if s == nil || s.AgentKit == "" {
+		return nil
+	}
+	for _, k := range man {
+		if k.Name == s.AgentKit && k.Agent != nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: agent = %q, but that kit has no [agent] table in its %s", file, s.AgentKit, config.FlavorFile)
+}
+
+// withKits is f with the kits built into img (its <img>.kits.json), and the
+// agent kit its flavor file picks: their state folders, model env, host files
+// and the command run starts.
+func withKits(f flavor.Flavor, img string, cfg *config.Config) (flavor.Flavor, error) {
+	man, err := readKits(img)
+	if err != nil {
+		return f, err
+	}
+	s, err := config.LoadSettings(f.Settings)
+	if err != nil {
+		return f, err
+	}
+	agent := ""
+	if s != nil {
+		agent = s.AgentKit
+	}
+	if len(man) == 0 && agent == "" {
+		return f, nil
+	}
+	kits := make([]flavor.Kit, len(man))
+	for i, k := range man {
+		kits[i] = flavor.Kit{Name: k.Name, State: k.State, StatePerSandbox: k.StatePerSandbox, Agent: k.Agent}
+	}
+	return f.WithKits(kits, agent, cfg)
 }
 
 // kitRules, kitPorts, kitSetup and kitEnv gather what the image's kits add,

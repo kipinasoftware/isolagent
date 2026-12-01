@@ -101,7 +101,10 @@ rebuild after a change, kits are per flavor (not per project), and the shared-VM
 
 ## Phase 2: agent kits and agent-neutral flavors (#31)
 
-Sketch only; the details follow from phase 1's code.
+Implemented, with the rest of phase 1 (kit `state`, example kits in `isolagent init`). Differences
+from this sketch: `KIT_USER`/`KIT_HOME` are build args set for each kit (not only when kits start),
+and `KIT_HOME` is `/home/<user>`; the build creates each kit's state folder as the user; and a
+kit's state may not overlap the flavor's (a `claude` kit in a `claude-*` flavor).
 
 - Kit `isolagent.toml`: `state`, `state_per_sandbox`, `[agent] command/continue/resume`. `[agent]`
   rejected outside kits.

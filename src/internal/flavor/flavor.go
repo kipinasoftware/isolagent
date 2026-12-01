@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -37,6 +38,26 @@ type Flavor struct {
 	// coordinates writers through a shared memory map, which VMs don't
 	// share), so each sandbox gets its own under StateDir/instances/<name>/.
 	DB *DB
+	// KitStates are the state folders of the image's kits (WithKits).
+	KitStates []KitState
+	// knownKits are the image's kits named after a built-in agent other than
+	// the flavor's own: they get that agent's model env (WithConfig).
+	knownKits []string
+}
+
+// KitState is a kit's state folder: Guest, in the image user's home, is
+// kept on the Mac across runs, one per flavor or, with PerSandbox, one per
+// sandbox.
+type KitState struct {
+	Kit, Guest string
+	PerSandbox bool
+}
+
+// Kit is what a flavor takes from a kit built into its image.
+type Kit struct {
+	Name, State     string
+	StatePerSandbox bool
+	Agent           *config.KitAgent // nil: not an agent kit
 }
 
 // DB names an agent's database file and the env var that relocates it.
@@ -55,11 +76,29 @@ var agents = map[string]func(name, dir string, c *config.Config) Flavor{
 // validName keeps names safe in file names, instance names and socket paths.
 var validName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+// KitsFolder is the folder next to the flavors that holds their kits, so no
+// flavor can have its name.
+const KitsFolder = "kits"
+
 // CheckName says whether name can be a flavor: lowercase letters, digits
-// and single dashes, starting with a known agent.
+// and single dashes. A name that starts with a known agent (claude-python)
+// runs that agent; any other is an agent-neutral flavor, whose agent, if
+// any, is one of its kits.
 func CheckName(name string) error {
 	if !validName.MatchString(name) {
 		return fmt.Errorf("flavor %q: use lowercase letters, digits and single dashes", name)
+	}
+	if name == KitsFolder {
+		return fmt.Errorf("flavor %q: %s/ holds the kits, so no flavor can have that name", name, KitsFolder)
+	}
+	return nil
+}
+
+// checkAgentName is CheckName for a flavor that must name its agent: a
+// project's own, which can't have kits.
+func checkAgentName(name string) error {
+	if err := CheckName(name); err != nil {
+		return err
 	}
 	if agent, _, _ := strings.Cut(name, "-"); agents[agent] == nil {
 		return fmt.Errorf("flavor %q: the name must start with an agent (%s)", name, strings.Join(slices.Sorted(maps.Keys(agents)), ", "))
@@ -69,21 +108,27 @@ func CheckName(name string) error {
 
 // Get resolves the named flavor against the config. The part of the name
 // before the first - is the agent: claude, claude-sandbox and claude-python
-// all run Claude Code, each with its own image and agent state.
+// all run Claude Code, each with its own image and agent state. Without a
+// known agent there, the flavor is agent-neutral (neutral).
 func Get(name string, c *config.Config) (Flavor, error) {
 	if err := CheckName(name); err != nil {
 		return Flavor{}, err
 	}
 	agent, _, _ := strings.Cut(name, "-")
-	return agents[agent](name, filepath.Join(c.FlavorsDir, name), c), nil
+	mk := agents[agent]
+	if mk == nil {
+		mk = neutral
+	}
+	return mk(name, filepath.Join(c.FlavorsDir, name), c), nil
 }
 
 // FromDir resolves a flavor kept in a project's repository (flavor in its
-// .isolagent.toml). As in flavors_dir, the directory's name picks the agent.
+// .isolagent.toml). As in flavors_dir, the directory's name picks the agent,
+// which it must name: a project's flavor can't have kits.
 // Its agent state is <agent>-sandbox's, so one login serves every project.
 func FromDir(dir string, c *config.Config) (Flavor, error) {
 	name := filepath.Base(dir)
-	if err := CheckName(name); err != nil {
+	if err := checkAgentName(name); err != nil {
 		return Flavor{}, err
 	}
 	agent, _, _ := strings.Cut(name, "-")
@@ -96,9 +141,65 @@ func FromDir(dir string, c *config.Config) (Flavor, error) {
 // taken from c: for a sandbox whose model access differs from the one f was
 // resolved with (config.Config.WithModelAccess).
 func (f Flavor) WithConfig(c *config.Config) Flavor {
-	agent, _, _ := strings.Cut(f.Name, "-")
-	f.Env = agents[agent](f.Name, f.Dir, c).Env
+	f.Env = nil
+	if mk := agents[f.agent()]; mk != nil {
+		f.Env = mk(f.Name, f.Dir, c).Env
+	}
+	for _, k := range f.knownKits {
+		f.Env = append(f.Env, agents[k](f.Name, f.Dir, c).Env...)
+	}
 	return f
+}
+
+// agent is the built-in agent the flavor's name starts with, or "".
+func (f Flavor) agent() string { return AgentOf(f.Name) }
+
+// AgentOf is the built-in agent a flavor name starts with (claude,
+// opencode, cursor), or "" for an agent-neutral flavor.
+func AgentOf(name string) string {
+	a, _, _ := strings.Cut(name, "-")
+	if agents[a] == nil {
+		return ""
+	}
+	return a
+}
+
+// WithKits is f with the kits built into its image, in their order: each
+// kit's state folder; for a kit named after a built-in agent (claude,
+// opencode), that agent's model env and host files, in the image user's
+// home; and when agent (the flavor's agent key) names a kit, that kit's
+// [agent] as what run starts.
+func (f Flavor) WithKits(kits []Kit, agent string, c *config.Config) (Flavor, error) {
+	home := path.Join("/home", f.User)
+	f.KitStates, f.knownKits = nil, nil
+	var picked *Kit
+	for i, k := range kits {
+		if k.State != "" {
+			f.KitStates = append(f.KitStates, KitState{Kit: k.Name, Guest: path.Join(home, k.State), PerSandbox: k.StatePerSandbox})
+		}
+		if k.Name == agent {
+			picked = &kits[i]
+		}
+		mk := agents[k.Name]
+		if mk == nil || k.Name == f.agent() {
+			continue
+		}
+		f.knownKits = append(f.knownKits, k.Name)
+		builtin := mk(f.Name, f.Dir, c)
+		for _, hf := range builtin.HostFiles {
+			guest := home + strings.TrimPrefix(hf.Guest, "/home/"+builtin.User)
+			if !slices.ContainsFunc(f.HostFiles, func(h HostFile) bool { return h.Guest == guest }) {
+				f.HostFiles = append(f.HostFiles, HostFile{hf.Host, guest})
+			}
+		}
+	}
+	if agent != "" {
+		if picked == nil || picked.Agent == nil {
+			return f, fmt.Errorf("flavor %s: agent = %q, but its image has no agent kit of that name: list it in kits (with an [agent] table in its isolagent.toml) and rebuild", f.Name, agent)
+		}
+		f.Agent, f.Continue, f.Resume = picked.Agent.Command, picked.Agent.Continue, picked.Agent.Resume
+	}
+	return f.WithConfig(c), nil
 }
 
 // Names lists the flavors in flavors_dir: the directories whose names Get
@@ -110,13 +211,19 @@ func Names(c *config.Config) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if _, err := Get(e.Name(), c); err != nil {
+		f, err := Get(e.Name(), c)
+		if err != nil {
 			continue
 		}
-		// Stat, not e.IsDir: a flavor may be a symlink to a directory.
-		if fi, err := os.Stat(filepath.Join(c.FlavorsDir, e.Name())); err == nil && fi.IsDir() {
-			names = append(names, e.Name())
+		// Stat, not e.IsDir: a flavor may be a symlink to a directory. An
+		// agent-neutral one needs a Dockerfile, so notes/ isn't a flavor.
+		if fi, err := os.Stat(f.Dir); err != nil || !fi.IsDir() {
+			continue
 		}
+		if _, err := os.Stat(filepath.Join(f.Dir, "Dockerfile")); err != nil && f.agent() == "" {
+			continue
+		}
+		names = append(names, e.Name())
 	}
 	return names, nil
 }
@@ -245,6 +352,20 @@ func opencode(name, dir string, c *config.Config) Flavor {
 		f.Env = append(bedrockEnv(b), "OPENCODE_CONFIG_CONTENT="+opencodeBedrock(b))
 	}
 	return f
+}
+
+// neutral is an agent-neutral flavor: the image's user is agent, and there's
+// no agent of its own and no flavor-wide state folder. Its agent, if any, is
+// one of its kits, and each kit keeps its own state (WithKits).
+func neutral(name, dir string, c *config.Config) Flavor {
+	return Flavor{
+		Name:      name,
+		Dir:       dir,
+		Settings:  filepath.Join(dir, config.FlavorFile),
+		User:      "agent",
+		AWSConfig: "/home/agent/.aws/config",
+		HostFiles: []HostFile{{c.P10kFile, "/home/agent/.p10k.zsh"}},
+	}
 }
 
 // cursor runs the Cursor CLI. It has no Vertex or Bedrock mode: models go

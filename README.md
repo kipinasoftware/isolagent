@@ -1163,10 +1163,15 @@ A kit is one tool plus the hosts it needs, written once and listed by any of you
   kits/
     node/
       Dockerfile        # a fragment: RUN, COPY, ENV, ARG, WORKDIR, USER; no FROM, ENTRYPOINT or CMD
-      isolagent.toml    # allow, tunnel_ports, setup, env
+      isolagent.toml    # allow, tunnel_ports, setup, env, state, state_per_sandbox, [agent]
+      start.sh          # optional: runs at every start, before the agent
   claude-sandbox/
     isolagent.toml      # kits = ["node", "gh"]
 ```
+
+`isolagent init` copies the example kits (`node`, `gh`, `claude`, `codex`) into `kits/` one by one, so
+your own kits are never overwritten and new examples still arrive. The `multi-sandbox` example
+combines all four.
 
 ```toml
 # kits/node/isolagent.toml
@@ -1195,6 +1200,64 @@ env          = ["NODE_OPTIONS=--max-old-space-size=4096"]
 - **One VM, one user:** a kit's hosts are open to every program in the sandbox, not only its tool.
 - Changing a kit means rebuilding each flavor that lists it. A kit can't be added to a running
   sandbox.
+- **`KIT_USER` and `KIT_HOME`** are the flavor's user and home (`/home/<user>`), for a kit that
+  installs as them: `USER ${KIT_USER}`, then `RUN curl … | bash`. The builder sets `USER` back
+  afterwards.
+- **State:** `state = ".config/glab"` keeps that folder in the user's home on the host across runs,
+  in `state/<flavor>/kits/<kit>/`. The build creates it as the user, so the folder it's mounted on
+  is theirs. `state_per_sandbox = true` gives each project's sandbox its own, in
+  `state/<flavor>/instances/<name>/kits/<kit>/`: for a tool that keeps a SQLite database, which two
+  VMs can't share. A kit's state can't overlap the flavor's own (a `claude` kit in a `claude-*`
+  flavor would mount over `~/.claude-data`).
+- **`start.sh`** runs at every start, before the agent, for each kit that has one, in the listed
+  order, as the user, e.g. to register an MCP server or copy config into place. The build puts a
+  small runner in front of the flavor's `ENTRYPOINT`, so entrypoints don't change. A failing
+  `start.sh` is reported and the agent starts anyway. `exec` into a running sandbox skips it, as it
+  skips the entrypoint.
+
+#### Agent kits and agent-neutral flavors
+
+An agent kit is a kit `run` can start, with an `[agent]` table:
+
+```toml
+# kits/codex/isolagent.toml
+allow = ["api.openai.com", "auth.openai.com", "chatgpt.com"]
+state = ".codex"
+state_per_sandbox = true
+
+[agent]
+command  = ["codex"]             # what run starts
+continue = ["resume", "--last"]  # added for run -c
+resume   = "resume"              # put before the id for run -s <id>
+```
+
+A flavor picks one with `agent = "<kit>"`, which must be one of its kits. The other agent kits are
+installed beside it, for `run --shell` or `exec`. Changing `agent` takes effect at the next start,
+without a rebuild.
+
+A flavor whose name doesn't start with an agent (`claude-`, `opencode-`, `cursor-`) is
+**agent-neutral**: every tool and agent comes from its kits.
+
+```
+~/isolagent-flavors/multi-sandbox/
+  Dockerfile        # a plain base: an OS, git, zsh, and the user agent (home /home/agent)
+  isolagent.toml    # kits = ["node", "gh", "claude", "codex"]
+                    # agent = "claude"
+```
+
+- **Its user is `agent`.** There's no flavor-wide state folder: each kit keeps its own (`state`).
+- **Without `agent`, `run` starts a shell** (the image's `CMD`, `zsh` when it sets none), and `-c`
+  or `-s` is an error.
+- **A kit named `claude` or `opencode`** gets that agent's model access (`[vertex]`, `[bedrock]`,
+  `model_access`) and your `~/.claude` files, in the agent user's home, as a `claude-*` or
+  `opencode-*` flavor does. The example `claude` kit's `start.sh` copies them where Claude Code reads
+  them. opencode's per-sandbox database (`OPENCODE_DB`) is set only for `opencode-*` flavors; an
+  `opencode` kit uses `state_per_sandbox` instead.
+- **A folder in `flavors_dir` is an agent-neutral flavor only if it has a `Dockerfile`**, so
+  `notes/` isn't one. `kits` can't be a flavor's name.
+- **Logins are per kit**, in its state folder. Agent kits in one flavor share one VM and one user,
+  so each can read the others' logins: leave out a kit that shouldn't be next to the others.
+- **A project's own flavor must still start with an agent:** it can't have kits.
 
 ## Files on the host
 
