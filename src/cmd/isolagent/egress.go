@@ -53,7 +53,7 @@ func (g *gateway) allowed() []string {
 // startGateway opens the egress gate (kitRules, then the allow list of the
 // flavor's settings file, re-read when it changes; the sandbox's log), tunnels to tunnelPorts on the Mac, and, when md
 // isn't nil, the credential endpoint.
-func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.Metadata, tunnelPorts []int, kitRules []string) (*gateway, error) {
+func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.Metadata, tunnelPorts []int, kitRules []string, openURLs []string) (*gateway, error) {
 	rules := p.Flavor.Settings
 	if _, err := os.Stat(rules); errors.Is(err, fs.ErrNotExist) {
 		log.Printf("flavor %s has no %s: all outbound traffic is denied until it has allow rules", p.Flavor.Name, config.FlavorFile)
@@ -85,8 +85,17 @@ func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.M
 		proto.HeaderProxyPlain: func(c net.Conn, _ string) { g.proxy.ServePlain(c) },
 		proto.HeaderTunnel:     g.proxy.ServeTunnel,
 	}
-	opener := &openurl.Opener{Policy: g.live, Open: openurl.HostOpen, Note: func(link, verdict, reason string) {
-		g.proxy.Note(link, "open-url "+verdict+": "+reason)
+	hosts, err := egress.NewPolicy(openURLs, rules)
+	if err != nil {
+		ln.Close()
+		f.Close()
+		return nil, fmt.Errorf("open_urls: %w", err)
+	}
+	opener := &openurl.Opener{Policy: g.live, Hosts: hosts, Open: openurl.HostOpen, Note: func(link, verdict, reason string) {
+		if reason != "" {
+			verdict += ": " + reason
+		}
+		g.proxy.Note(link, "open-url "+verdict)
 	}}
 	routes[proto.HeaderOpenURL] = opener.ServeConn
 	if md != nil {

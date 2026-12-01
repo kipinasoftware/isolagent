@@ -20,7 +20,7 @@ func policy(t *testing.T, rules ...string) *egress.Policy {
 }
 
 func TestCheck(t *testing.T) {
-	o := &Opener{Policy: policy(t, ".cursor.com", "example.org")}
+	o := &Opener{Hosts: policy(t, ".cursor.com", "example.org"), Policy: policy(t, ".cursor.com", "example.org", "github.com")}
 	long := "https://cursor.com/" + strings.Repeat("a", MaxURL)
 	for _, tc := range []struct {
 		link string
@@ -56,10 +56,10 @@ func TestHandleLimits(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	var opened, notes []string
 	o := &Opener{
-		Policy: policy(t, "cursor.com"),
-		Open:   func(l string) error { opened = append(opened, l); return nil },
-		Note:   func(l, v, r string) { notes = append(notes, v) },
-		Now:    func() time.Time { return now },
+		Hosts: policy(t, "cursor.com"), Policy: policy(t, "cursor.com"),
+		Open: func(l string) error { opened = append(opened, l); return nil },
+		Note: func(l, v, r string) { notes = append(notes, v) },
+		Now:  func() time.Time { return now },
 	}
 	a, b := "https://cursor.com/a", "https://cursor.com/b"
 	if got := o.handle(a); got != "ok" {
@@ -85,7 +85,7 @@ func TestHandleLimits(t *testing.T) {
 }
 
 func TestOpenFailure(t *testing.T) {
-	o := &Opener{Policy: policy(t, "cursor.com"), Open: func(string) error { return errors.New("no desktop session") }}
+	o := &Opener{Hosts: policy(t, "cursor.com"), Policy: policy(t, "cursor.com"), Open: func(string) error { return errors.New("no desktop session") }}
 	if got := o.handle("https://cursor.com/"); !strings.Contains(got, "no desktop session") {
 		t.Fatalf("got %q", got)
 	}
@@ -93,7 +93,7 @@ func TestOpenFailure(t *testing.T) {
 
 func TestServeConn(t *testing.T) {
 	var opened string
-	o := &Opener{Policy: policy(t, "cursor.com"), Open: func(l string) error { opened = l; return nil }}
+	o := &Opener{Hosts: policy(t, "cursor.com"), Policy: policy(t, "cursor.com"), Open: func(l string) error { opened = l; return nil }}
 	guest, host := net.Pipe()
 	go o.ServeConn(host, "")
 	guest.SetDeadline(time.Now().Add(5 * time.Second))
@@ -104,5 +104,38 @@ func TestServeConn(t *testing.T) {
 	n, _ := guest.Read(buf)
 	if got := strings.TrimSpace(string(buf[:n])); got != "ok" || opened != "https://cursor.com/login" {
 		t.Fatalf("reply %q, opened %q", got, opened)
+	}
+}
+
+// The egress allow list alone doesn't open a link: github.com may be allowed for the sandbox's
+// own traffic, but a link there would open in the user's logged-in browser.
+func TestHostsNeedOpenURLs(t *testing.T) {
+	egressOnly := policy(t, "github.com", "cursor.com")
+	for name, hosts := range map[string]*egress.Policy{"no open_urls": nil, "empty open_urls": policy(t), "other host": policy(t, "cursor.com")} {
+		o := &Opener{Hosts: hosts, Policy: egressOnly}
+		if _, err := o.Check("https://github.com/settings/profile"); err == nil || !strings.Contains(err.Error(), "open_urls") {
+			t.Errorf("%s: github.com link: %v", name, err)
+		}
+	}
+	// and an open_urls host the egress policy denies stays closed
+	o := &Opener{Hosts: policy(t, "cursor.com"), Policy: policy(t, "example.org")}
+	if _, err := o.Check("https://cursor.com/"); err == nil || !strings.Contains(err.Error(), "allow list") {
+		t.Errorf("host open_urls lists but egress denies: %v", err)
+	}
+}
+
+func TestNoteRedacts(t *testing.T) {
+	var logged []string
+	o := &Opener{Hosts: policy(t, "cursor.com"), Policy: policy(t, "cursor.com"), Open: func(string) error { return nil }, Note: func(l, v, r string) { logged = append(logged, l) }}
+	o.handle("https://user:secret@cursor.com/x")               // gitleaks:allow (fake test values)
+	o.handle("https://user:secret@cursor.com:99999999999/%zz") // gitleaks:allow (fake test values)
+	o.handle("https://cursor.com/" + strings.Repeat("a", 1000) + "?token=1")
+	for _, l := range logged {
+		if strings.Contains(l, "secret") || len(l) > 400 {
+			t.Errorf("logged %.80q", l)
+		}
+	}
+	if len(logged) != 3 {
+		t.Fatalf("logged %v", logged)
 	}
 }

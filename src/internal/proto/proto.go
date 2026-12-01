@@ -78,6 +78,11 @@ type Hello struct {
 	Features []string `json:"features,omitempty"`
 }
 
+// FeatureOpenURL: agentd has the open-url mode and listens at OpenURLAddr. An
+// agentd from an image built before it would take "agentd open-url" for a
+// start of the agent, so the host installs OpenURLCommand only when it has this.
+const FeatureOpenURL = "open-url"
+
 // FeatureStderr: sessions can ask for stderr apart from stdout
 // (SessionHeader.SeparateStderr).
 const FeatureStderr = "stderr"

@@ -38,6 +38,10 @@ type Settings struct {
 	// project's file can't set them, since the agent writes it.
 	CPUs      uint   `toml:"cpus"`
 	MemoryMiB uint64 `toml:"memory_mib"`
+	// OpenURLs, in a flavor's file only: hosts (egress rule syntax, without !) whose https links
+	// a program in the sandbox may open in the host's browser. A link opens in the browser
+	// the user is logged in to, so a project's file, which the agent writes, can't set it.
+	OpenURLs []string `toml:"open_urls"`
 	// Kits, in a flavor's file only: kits/<name>/ folders next to the
 	// flavor, built into its image after its own Dockerfile.
 	Kits []string `toml:"kits"`
@@ -156,7 +160,7 @@ func LoadKit(dir string) (*Settings, error) {
 	if err != nil || s == nil {
 		return &Settings{}, err
 	}
-	if len(s.Kits) > 0 || s.Flavor != "" || s.ModelAccess != "" || s.Bedrock != nil || len(s.ReadOnly) > 0 || s.CPUs != 0 || s.MemoryMiB != 0 {
+	if len(s.Kits) > 0 || s.Flavor != "" || s.ModelAccess != "" || s.Bedrock != nil || len(s.ReadOnly) > 0 || s.CPUs != 0 || s.MemoryMiB != 0 || len(s.OpenURLs) > 0 {
 		return nil, fmt.Errorf("%s: a kit's file has only allow, tunnel_ports, setup and env", path)
 	}
 	return s, nil

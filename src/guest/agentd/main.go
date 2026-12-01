@@ -84,7 +84,7 @@ func main() {
 		fatal(err)
 	}
 	enc := json.NewEncoder(conn)
-	if err := enc.Encode(proto.Hello{Uptime: uptime(), Kernel: kernelRelease(), Features: []string{proto.FeatureStderr}}); err != nil {
+	if err := enc.Encode(proto.Hello{Uptime: uptime(), Kernel: kernelRelease(), Features: []string{proto.FeatureStderr, proto.FeatureOpenURL}}); err != nil {
 		fatal(err)
 	}
 

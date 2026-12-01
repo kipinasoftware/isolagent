@@ -29,9 +29,13 @@ const (
 	RepeatWindow = 10 * time.Second
 )
 
-// Opener answers the guest's open-URL requests.
+// Opener answers the guest's open-URL requests. A link opens only when its host
+// is in Hosts (the flavor's open_urls) and also allowed by Policy: a link opens
+// in the browser the user is logged in to, so the egress allow list alone,
+// which has hosts like github.com in nearly every flavor, isn't enough.
 type Opener struct {
-	Policy egress.Checker                     // the sandbox's egress policy: hosts it allows may be opened
+	Hosts  *egress.Policy                     // open_urls: the hosts whose links may open; none, none opens
+	Policy egress.Checker                     // the sandbox's egress policy: the host must be allowed there too
 	Open   func(link string) error            // opens link in the host's browser; HostOpen
 	Note   func(link, verdict, reason string) // records each request (the egress log)
 	Now    func() time.Time                   // time.Now, for tests
@@ -83,8 +87,12 @@ func (o *Opener) Check(link string) (*url.URL, error) {
 	if p := u.Port(); p != "" && p != "443" {
 		return nil, fmt.Errorf("port %s: only the https port is allowed", p)
 	}
-	if d := o.Policy.Check(strings.ToLower(u.Hostname()), port, true); !d.Allow {
-		return nil, fmt.Errorf("host %s is not on the sandbox's allow list", u.Hostname())
+	host := strings.ToLower(u.Hostname())
+	if o.Hosts == nil || !o.Hosts.Check(host, port, true).Allow {
+		return nil, fmt.Errorf("links to %s are not opened: the flavor's open_urls doesn't list it", host)
+	}
+	if d := o.Policy.Check(host, port, true); !d.Allow {
+		return nil, fmt.Errorf("host %s is not on the sandbox's allow list", host)
 	}
 	return u, nil
 }
@@ -125,8 +133,23 @@ func (o *Opener) now() time.Time {
 
 func (o *Opener) note(link, verdict, reason string) {
 	if o.Note != nil {
-		o.Note(link, verdict, reason)
+		o.Note(logForm(link), verdict, reason)
 	}
+}
+
+// logForm is link as it goes in the log: without a password, and not longer
+// than the log wants. A link that doesn't parse might hide one, so only its
+// length is logged.
+func logForm(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return fmt.Sprintf("(not a URL, %d bytes)", len(link))
+	}
+	s := u.Redacted()
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
 }
 
 // ServeConn reads one link (a line) from the guest and answers with one line.

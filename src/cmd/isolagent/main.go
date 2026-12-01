@@ -392,7 +392,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		if o.up != nil && o.up.noProjectFile {
 			project = nil
 		}
-		if err := noVMSize(filepath.Join(plan.Workdir, config.ProjectFile), project); err != nil {
+		if err := errors.Join(noVMSize(filepath.Join(plan.Workdir, config.ProjectFile), project), noOpenURLs(filepath.Join(plan.Workdir, config.ProjectFile), project)); err != nil {
 			return fail(err)
 		}
 		if err := checkKitKeys(filepath.Join(plan.Workdir, config.ProjectFile), project, false); err != nil {
@@ -684,7 +684,12 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 			tunnelPorts = append(tunnelPorts, s.TunnelPorts...)
 		}
 	}
-	gw, err := startGateway(m, plan, env.configDir, md, tunnelPorts, kitRules(kits))
+	var openURLs []string
+	if flavorSettings != nil {
+		openURLs = flavorSettings.OpenURLs
+	}
+	openURL := slices.Contains(m.Hello().Features, proto.FeatureOpenURL)
+	gw, err := startGateway(m, plan, env.configDir, md, tunnelPorts, kitRules(kits), openURLs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -708,8 +713,11 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 	if err := instance.Setup(m, plan, pr); err != nil {
 		return nil, gw, err
 	}
-	if err := instance.PushOpenURL(m, pr); err != nil {
-		return nil, gw, err
+	// Only an agentd that has the open-url mode: an older one in the image would start as the agent.
+	if openURL {
+		if err := instance.PushOpenURL(m, pr); err != nil {
+			return nil, gw, err
+		}
 	}
 	if awsConfig != "" {
 		if err := instance.PushExecutable(m, creds.AWSHelperPath, strings.NewReader(creds.AWSHelper(proto.CredsAddr)), pr); err != nil {
@@ -778,6 +786,9 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 	}
 	// Kits' env first: the guest keeps the last of a name, so isolagent's own and the flavor's win.
 	agentEnvs := append(kitEnv(kits), agentEnv(env.cfg, plan.Flavor, c, !inj.Empty())...)
+	if openURL {
+		agentEnvs = append(agentEnvs, "BROWSER="+proto.OpenURLCommand)
+	}
 	agentEnvs = append(agentEnvs, timezoneEnv()...)
 	agentEnvs = append(agentEnvs, plan.Env...) // this sandbox's own database, if the agent has one
 	// Rootless Docker, in images that have it; the agent works without it.
@@ -855,7 +866,7 @@ func credentialEndpoint(cfg *config.Config) (*creds.Metadata, string, error) {
 // (which holds the Vertex settings, if any). With trustCA, tools that keep
 // their own CA list are pointed at one that includes isolagent's CA.
 func agentEnv(cfg *config.Config, f flavor.Flavor, c creds.Result, trustCA bool) []string {
-	env := append(proto.ProxyEnv(), "BROWSER="+proto.OpenURLCommand)
+	env := proto.ProxyEnv()
 	if trustCA {
 		env = append(env, "NODE_EXTRA_CA_CERTS="+instance.CAPath, "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt")
 	}
