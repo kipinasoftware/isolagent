@@ -709,7 +709,9 @@ Cursor 3.32 and macOS Screen Sharing.
 
 1. **Build:** `isolagent build cursor-desktop` (a few minutes).
 2. **Start** in the project: `isolagent run --flavor cursor-desktop --shell -p 5901`. It prints a
-   VNC password, new at every start. The sandbox lives as long as that terminal session does.
+   VNC password, new at every start; if you can't find it, `isolagent ps` gives the sandbox's name
+   and `isolagent exec <name> -- cat /home/cursor/.vnc/password` prints it. The sandbox lives as
+   long as that terminal session does.
 3. **Connect:** `open vnc://127.0.0.1:5901` and type the password. Screen Sharing is built into
    macOS; nothing to install.
 4. **Log in:** the sandbox has no browser, so the login link Cursor opens is printed on that

@@ -5,6 +5,9 @@ mkdir -p "$HOME/.cursor/desktop-config" "$HOME/.vnc"
 # process could reach it. VNC passwords are 8 characters at most.
 pw=$(head -c 64 /dev/urandom | tr -dc 'a-zA-Z0-9' | head -c 8)
 echo "$pw" | vncpasswd -f > "$HOME/.vnc/passwd" && chmod 600 "$HOME/.vnc/passwd"
+# Also in plain text, for when the line below has scrolled away or been drawn over:
+# isolagent exec <name> -- cat /home/cursor/.vnc/password
+(umask 077; echo "$pw" > "$HOME/.vnc/password")
 
 # Display :1 is port 5901, on the guest's 127.0.0.1 only; run -p 5901 publishes it. It's twice
 # the size Cursor draws at (--force-device-scale-factor=2), so it stays sharp on a Retina display.
