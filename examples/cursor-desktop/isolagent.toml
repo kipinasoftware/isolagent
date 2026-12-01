@@ -1,0 +1,16 @@
+# Flavor settings: what every sandbox of this flavor gets, on any host. Every key is optional;
+# an unknown key is an error. The allow list is the egress policy: everything else is denied
+# and logged. Everything the Cursor IDE sends passes the gate, so this is what it needs; its
+# Chromium also tries redirector.gvt1.com and status.x.ai, which it works without.
+
+allow = [
+    ".cursor.sh",       # Cursor's API, login polling, the agent
+    ".cursor.com",      # downloads, telemetry
+    ".cursorapi.com",   # extension marketplace
+    ".github.com",
+    ".githubusercontent.com",
+]
+
+# The IDE needs more than the agent CLI: this flavor's VM size, in place of config.toml's.
+cpus = 4
+memory_mib = 6144

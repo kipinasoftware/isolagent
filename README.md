@@ -247,6 +247,7 @@ later sandbox of that flavor.
 | `opencode-sandbox` | opencode's own login / `/connect` | Vertex and Bedrock apply the same way |
 | `cursor-sandbox` (CLI) | `cursor-agent login`, or `$CURSOR_API_KEY` on the host | Models go through Cursor's backend; Vertex and Bedrock do not apply. After `api2.cursor.sh` the session token lives in the guest |
 | `cursor-sandbox` (Cursor IDE, VS Code, Copilot) | the editor's login on the **host** | Same image. Extra steps: [Editors over SSH](#editors-over-ssh-cursor-vs-code-copilot) (`authorized_keys`, uncomment download hosts, `isolagent run -p 2222`). Terminal, file edits and tools run in the VM; model traffic stays on the host. Copilot in VS Code is not yet checked end to end |
+| `cursor-desktop` (Cursor IDE in the VM) | the IDE's login, opened in the host's browser | `--shell -p 5901`, then `open vnc://127.0.0.1:5901`: [The Cursor IDE in the sandbox](#the-cursor-ide-in-the-sandbox). All its traffic, model requests included, passes the gate |
 
 In a second terminal, in the same project folder:
 
@@ -716,6 +717,46 @@ be re-expressed in the editor's own settings.
 
 Not yet checked: sessions of many hours through the port forwarder, and VS Code's own agent
 (Copilot) running tools in the sandbox.
+
+### The Cursor IDE in the sandbox
+
+The `cursor-desktop` example runs the whole Cursor IDE in the VM and shows it over VNC, so its model
+traffic and the file context it sends pass the egress gate too: what Remote-SSH can't cover. The
+price is a remote screen: software rendering and some lag. Checked on macOS on 2026-12-01 with
+Cursor 3.32 and macOS Screen Sharing, and on Linux x86_64 (Omarchy, TigerVNC) the same day.
+
+1. **Build:** `isolagent build cursor-desktop` (a few minutes).
+2. **Start** in the project: `isolagent run --flavor cursor-desktop --shell -p 5901`. It prints a
+   VNC password, new at every start; if you can't find it, `isolagent ps` gives the sandbox's name
+   and `isolagent exec <name> -- cat /home/cursor/.vnc/password` prints it. The sandbox lives as
+   long as that terminal session does.
+3. **Connect:** on macOS `open vnc://127.0.0.1:5901` (Screen Sharing is built into macOS; nothing
+   to install); on Linux a VNC viewer, e.g. TigerVNC's `vncviewer 127.0.0.1:5901`. Type the password.
+4. **Log in:** the sandbox has no browser, so the login link Cursor opens is shown in a window on
+   the VNC screen, put on the clipboard and printed on that terminal: open it in your host's
+   browser and log in there, and Cursor picks the login up. Clicking Log In again makes a new link
+   and only the newest works; `isolagent exec <name> -- tail -1 /home/cursor/.vnc/opened-urls`
+   prints it. It's kept in the flavor's state folder, so later starts and other projects
+   are already logged in.
+
+How it fits together:
+
+- TigerVNC's `Xvnc` serves the display on the guest's `127.0.0.1:5901`, and `-p` publishes it on the
+  host's `127.0.0.1` only. The screen is 2560×1600 and Cursor draws at twice the scale, so it stays
+  sharp on a Retina display; change both in `entrypoint.sh` for another size.
+- Cursor's settings, extensions and login go to the state folder (`~/.config/Cursor` points there),
+  with secrets stored without a keyring (`--password-store=basic`). A keyring in the VM would
+  protect nothing from the agent, which runs as the same user; on the host, the state folder holds
+  the login as the Cursor CLI flavor's does.
+- The clipboard is shared with the Mac over VNC, in both directions, when Screen Sharing's shared
+  clipboard is on (Edit menu). The login link reaching the Mac's clipboard is checked only inside
+  the sandbox so far.
+- Cursor opens in its Agents window (`cursor --glass` in `entrypoint.sh`); the **IDE** button
+  switches to the editor. Drop `--glass` to start in the editor instead.
+- Cursor's own Chromium sandbox stays on.
+
+Limits: the state folder is per flavor, so two `cursor-desktop` sandboxes running at once share one
+Cursor profile; run one at a time. Cursor is updated by rebuilding the image, which installs the newest `.deb`.
 
 ## Docker inside the sandbox
 

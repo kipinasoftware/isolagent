@@ -1,0 +1,18 @@
+#!/bin/sh
+# No browser in the sandbox. The link is shown in a window on the VNC screen, put on the VNC clipboard
+# (a viewer that syncs clipboards hands it to the host's), printed on the terminal that started the
+# sandbox, and kept in ~/.vnc/opened-urls. Open it in the host's browser.
+url="$*"
+printf %s "$url" | xclip -selection clipboard 2>/dev/null
+echo "$url" >> "$HOME/.vnc/opened-urls"
+t=$(cat "$HOME/.vnc/tty" 2>/dev/null)
+msg="open this in your host's browser (it's on the clipboard): $url"
+if [ -n "$t" ] && [ -w "$t" ]; then echo "$msg" > "$t"; else echo "$msg" >&2; fi
+# The window: the click on Log In otherwise looks like nothing happened. Only the newest link works.
+pkill -x xmessage 2>/dev/null
+xmessage -center -buttons Close -default Close -fn '-*-*-medium-r-*-*-20-*-*-*-*-*-*-*' \
+    "Open this link in your host's browser to log in (it is on the clipboard):
+
+$url
+
+Or from the host: isolagent exec <name> -- tail -1 /home/cursor/.vnc/opened-urls" >/dev/null 2>&1 &
