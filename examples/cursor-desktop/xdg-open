@@ -1,8 +1,15 @@
 #!/bin/sh
-# No browser in the sandbox. The link is shown in a window on the VNC screen, put on the VNC clipboard
+# No browser in the sandbox. isolagent opens the link in the host's; failing that, it is shown in a window on the VNC screen, put on the VNC clipboard
 # (a viewer that syncs clipboards hands it to the host's), printed on the terminal that started the
 # sandbox, and kept in ~/.vnc/opened-urls. Open it in the host's browser.
 url="$*"
+# isolagent opens the link in the host's browser when it can (https, a host the allow list has);
+# that command doesn't exist in older isolagent versions, and the host can refuse, so the rest
+# stays as the fallback.
+if [ -x /usr/local/bin/isolagent-open ] && /usr/local/bin/isolagent-open "$url" 2>/dev/null; then
+    echo "$url" >> "$HOME/.vnc/opened-urls"
+    exit 0
+fi
 printf %s "$url" | xclip -selection clipboard 2>/dev/null
 echo "$url" >> "$HOME/.vnc/opened-urls"
 t=$(cat "$HOME/.vnc/tty" 2>/dev/null)

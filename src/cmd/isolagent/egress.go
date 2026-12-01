@@ -15,6 +15,7 @@ import (
 	"github.com/kipinasoftware/isolagent/internal/creds"
 	"github.com/kipinasoftware/isolagent/internal/egress"
 	"github.com/kipinasoftware/isolagent/internal/instance"
+	"github.com/kipinasoftware/isolagent/internal/openurl"
 	"github.com/kipinasoftware/isolagent/internal/proto"
 	"github.com/kipinasoftware/isolagent/internal/vm"
 )
@@ -84,6 +85,10 @@ func startGateway(m *vm.Machine, p *instance.Plan, configDir string, md *creds.M
 		proto.HeaderProxyPlain: func(c net.Conn, _ string) { g.proxy.ServePlain(c) },
 		proto.HeaderTunnel:     g.proxy.ServeTunnel,
 	}
+	opener := &openurl.Opener{Policy: g.live, Open: openurl.HostOpen, Note: func(link, verdict, reason string) {
+		g.proxy.Note(link, "open-url "+verdict+": "+reason)
+	}}
+	routes[proto.HeaderOpenURL] = opener.ServeConn
 	if md != nil {
 		routes[proto.HeaderCreds] = func(c net.Conn, _ string) { md.ServeConn(c) }
 	}

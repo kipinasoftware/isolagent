@@ -708,6 +708,9 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 	if err := instance.Setup(m, plan, pr); err != nil {
 		return nil, gw, err
 	}
+	if err := instance.PushOpenURL(m, pr); err != nil {
+		return nil, gw, err
+	}
 	if awsConfig != "" {
 		if err := instance.PushExecutable(m, creds.AWSHelperPath, strings.NewReader(creds.AWSHelper(proto.CredsAddr)), pr); err != nil {
 			return nil, gw, err
@@ -852,7 +855,7 @@ func credentialEndpoint(cfg *config.Config) (*creds.Metadata, string, error) {
 // (which holds the Vertex settings, if any). With trustCA, tools that keep
 // their own CA list are pointed at one that includes isolagent's CA.
 func agentEnv(cfg *config.Config, f flavor.Flavor, c creds.Result, trustCA bool) []string {
-	env := proto.ProxyEnv()
+	env := append(proto.ProxyEnv(), "BROWSER="+proto.OpenURLCommand)
 	if trustCA {
 		env = append(env, "NODE_EXTRA_CA_CERTS="+instance.CAPath, "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt")
 	}

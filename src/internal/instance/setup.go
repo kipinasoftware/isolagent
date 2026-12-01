@@ -125,3 +125,18 @@ func TrustCA(g Guest, pemData []byte, log io.Writer) error {
 	}
 	return nil
 }
+
+// openURLScript installs the command that sends a link to the host
+// (proto.OpenURLCommand: agentd's open-url mode), and an xdg-open that does
+// the same unless the image has its own.
+const openURLScript = `mkdir -p /usr/local/bin &&
+printf '#!/bin/sh\nexec /sbin/agentd open-url "$@"\n' > "$1" && chown 0:0 "$1" && chmod 755 "$1" &&
+{ command -v xdg-open >/dev/null 2>&1 || ln -s "$1" /usr/local/bin/xdg-open; }`
+
+// PushOpenURL installs the link-opening commands in the guest.
+func PushOpenURL(g Guest, log io.Writer) error {
+	if err := asRoot(g, log, openURLScript, nil, proto.OpenURLCommand); err != nil {
+		return fmt.Errorf("open-url command: %w", err)
+	}
+	return nil
+}

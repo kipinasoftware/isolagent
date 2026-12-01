@@ -54,6 +54,19 @@ const HeaderTunnel = "tunnel"
 // CredsAddr is where agentd listens for the credential endpoint in the guest.
 const CredsAddr = "127.0.0.1:8181"
 
+// HeaderOpenURL marks a GuestPort connection asking the host to open a link in
+// its browser: the guest sends the URL as one line and gets "ok..." or
+// "error: <why>" back. Programs reach it at OpenURLAddr, usually through
+// OpenURLCommand (BROWSER, xdg-open).
+const HeaderOpenURL = "open-url"
+
+// OpenURLAddr is where agentd listens for open-URL requests in the guest.
+const OpenURLAddr = "127.0.0.1:8182"
+
+// OpenURLCommand is the program in the guest that sends a link to the host
+// (agentd's open-url mode); BROWSER points at it.
+const OpenURLCommand = "/usr/local/bin/isolagent-open"
+
 // Hello is the first message the guest sends after connecting.
 type Hello struct {
 	// Uptime is the guest's /proc/uptime at the moment agentd connected,

@@ -26,6 +26,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "open-url" { // not the agent: the command that asks the host to open a link
+		os.Exit(openURL(os.Args[2:], os.Stderr))
+	}
 	// UTC, like the host's supervisor.log, so the two logs line up.
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds | log.LUTC | log.Lmsgprefix)
 	log.SetPrefix("agentd: ")
@@ -67,6 +70,13 @@ func main() {
 		log.Printf("creds listener: %v", err)
 	} else {
 		go serveForward(cl, proto.HeaderCreds, dialGuestPort)
+	}
+
+	// Links for the host's browser (BROWSER, xdg-open); the host decides which it opens.
+	if ul, err := net.Listen("tcp", proto.OpenURLAddr); err != nil {
+		log.Printf("open-url listener: %v", err)
+	} else {
+		go serveForward(ul, proto.HeaderOpenURL, dialGuestPort)
 	}
 
 	conn, err := dialHost()
