@@ -2,7 +2,7 @@
 # model traffic passes the egress gate too (over Remote-SSH it goes from the host).
 # Copy this directory into your flavors_dir. Build: isolagent build cursor-desktop
 # Start: isolagent run --flavor cursor-desktop -p 5901   (the Cursor CLI in the terminal; --shell for zsh)
-# then connect a VNC viewer to 127.0.0.1:5901 (macOS: open vnc://127.0.0.1:5901) (the password is printed at start).
+# then macOS: open vnc://127.0.0.1:5901, Linux: vncviewer 127.0.0.1:5901 (the password is printed at start).
 # The steps: doc/ports-and-editors.md, "The Cursor IDE in the sandbox".
 
 FROM debian:bookworm-slim
