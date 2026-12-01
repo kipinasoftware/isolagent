@@ -1,7 +1,7 @@
 # The Cursor IDE inside the sandbox, shown over VNC: the whole editor runs in the VM, so its
 # model traffic passes the egress gate too (over Remote-SSH it goes from the host).
 # Copy this directory into your flavors_dir. Build: isolagent build cursor-desktop
-# Start: isolagent run --flavor cursor-desktop --shell -p 5901
+# Start: isolagent run --flavor cursor-desktop -p 5901   (the Cursor CLI in the terminal; --shell for zsh)
 # then connect a VNC viewer to 127.0.0.1:5901 (macOS: open vnc://127.0.0.1:5901) (the password is printed at start).
 # The steps: doc/ports-and-editors.md, "The Cursor IDE in the sandbox".
 
@@ -33,15 +33,22 @@ WORKDIR /home/cursor
 # An empty ~/.zshrc: without one, zsh's first-run menu clears the screen, VNC password and all.
 RUN echo '# isolagent: keeps zsh-newuser-install from running' > /home/cursor/.zshrc
 
+# The Cursor CLI too, as in cursor-sandbox: run without --shell starts it (cursor-agent) in the
+# terminal, next to the IDE on the VNC screen.
+RUN curl -fsSL https://cursor.com/install | bash && "$HOME/.local/bin/cursor-agent" --version
+ENV PATH="/home/cursor/.local/bin:${PATH}"
+
 RUN git config --global 'credential.https://github.com.helper' \
         '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
     && git config --global 'url.https://github.com/.insteadOf' 'git@github.com:' \
     && git config --global init.defaultBranch main
 
 # Cursor's settings, login and extensions go to the state folder (shared in at start), so
-# they survive restarts: ~/.config/Cursor and ~/.cursor point there.
+# they survive restarts: ~/.config/Cursor (the IDE) and ~/.config/cursor (the CLI's login)
+# point there, at subfolders the entrypoint creates.
 RUN mkdir -p /home/cursor/.cursor /home/cursor/.config \
-    && ln -s /home/cursor/.cursor/desktop-config /home/cursor/.config/Cursor
+    && ln -s /home/cursor/.cursor/desktop-config /home/cursor/.config/Cursor \
+    && ln -s /home/cursor/.cursor/config /home/cursor/.config/cursor
 
 # Cursor's window fills the screen, without a title bar; its dialogs keep theirs.
 COPY --chown=cursor:cursor openbox-rc.xml /home/cursor/.config/openbox/rc.xml
