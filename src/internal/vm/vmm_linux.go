@@ -76,8 +76,39 @@ func (f finder) cloudHypervisor() (string, error) {
 	return f.find(envCloudHypervisor, []string{"cloud-hypervisor", "cloud-hypervisor-static"}, fallbacks)
 }
 
+// virtiofsd in ~/.local/bin is the one scripts/install-virtiofsd.sh downloads
+// when the distribution's is too old for read-only shares (Ubuntu 24.04's 1.10),
+// so it comes before the distribution's own paths.
 func (f finder) virtiofsd() (string, error) {
-	return f.find(envVirtiofsd, []string{"virtiofsd"}, []string{"/usr/lib/virtiofsd", "/usr/libexec/virtiofsd"})
+	fallbacks := []string{"/usr/lib/virtiofsd", "/usr/libexec/virtiofsd"}
+	if f.home != "" {
+		fallbacks = append([]string{f.home + "/.local/bin/virtiofsd"}, fallbacks...)
+	}
+	return f.find(envVirtiofsd, []string{"virtiofsd"}, fallbacks)
+}
+
+// virtiofsdReadOnlyErr says why the virtiofsd at path, whose --help printed
+// help, can't serve a read-only share, or returns nil. --readonly is new in
+// virtiofsd 1.11, and 1.10 (Ubuntu 24.04's) stops with a usage error on it.
+// The share is refused rather than served without the flag: the guest mounts
+// it ro too, but the host's refusal is what holds if the guest is compromised.
+func virtiofsdReadOnlyErr(path, help string) error {
+	if strings.Contains(help, "--readonly") {
+		return nil
+	}
+	return fmt.Errorf("read-only shares need virtiofsd 1.11 or later, and %s is older (it has no --readonly)\n"+
+		"hint: run scripts/install-virtiofsd.sh from isolagent's directory: it downloads virtiofsd's static release "+
+		"into ~/.local/bin, which isolagent prefers; or set %s to a newer virtiofsd", path, envVirtiofsd)
+}
+
+// checkVirtiofsdReadOnly runs virtiofsd --help to see if it supports read-only
+// shares; see virtiofsdReadOnlyErr.
+func checkVirtiofsdReadOnly(path string) error {
+	out, err := exec.Command(path, "--help").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s --help: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return virtiofsdReadOnlyErr(path, string(out))
 }
 
 // virtiofsdArgs shares sh.Path over the vhost-user socket sock. virtiofsd runs
