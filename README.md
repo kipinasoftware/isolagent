@@ -193,6 +193,14 @@ What differs from Linux and macOS:
   git gets `safe.directory=*` and your `core.autocrlf`. A worktree's `.git` file, which Git for
   Windows writes with a `C:/…` path, is shown in the sandbox with the Linux one; the file on disk
   is left as it is.
+- **Symlinks made in the sandbox.** They resolve inside the sandbox, as everywhere: `/c/Windows`
+  or `../..` there never reaches past the shared folder. On disk most become WSL-style links,
+  which Windows programs don't open, but a relative link to a folder inside the share becomes a
+  real NTFS symlink, which they follow, and moving it can leave it pointing out of the project. A
+  sandbox can also make a link loop, which `dir /S` follows until the path is too long and
+  Windows PowerShell 5.1's `Get-ChildItem -Recurse` follows without end. Be wary of running
+  recursive Windows tools on a shared folder the sandbox has written to, as you would of
+  following its symlinks on Linux or macOS.
 - **Images are VHDX files** (`%AppData%\isolagent\images\<flavor>.vhdx`), each run on a
   differencing disk of its own, deleted when it stops.
 - **Keys come from the Credential Manager** instead of a keychain: see
