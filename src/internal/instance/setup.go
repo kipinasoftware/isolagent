@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,33 @@ import (
 // Guest runs one non-interactive session in the sandbox VM. *vm.Machine satisfies it.
 type Guest interface {
 	Run(h proto.SessionHeader, stdin io.Reader, out io.Writer) (int, error)
+}
+
+// plan9Shares says how shares are mounted: virtio-fs with mountScript (macOS,
+// Linux) or Plan 9 with agentd's mount9p op (Windows). A var for the tests.
+var plan9Shares = vm.Plan9Shares
+
+// controller is a Guest whose agentd also takes control requests, as
+// *vm.Machine does: Plan 9 shares need one, since mount(8) can't mount them.
+type controller interface {
+	Hello() proto.Hello
+	Call(op string, argv ...string) (proto.Response, error)
+}
+
+// mount mounts the share tag at guest, mode rw or ro, as root.
+func mount(g Guest, log io.Writer, tag, guest, mode string) error {
+	if !plan9Shares {
+		return asRoot(g, log, mountScript, nil, tag, guest, mode)
+	}
+	c, ok := g.(controller)
+	if !ok {
+		return fmt.Errorf("this guest can't mount Plan 9 shares")
+	}
+	if !slices.Contains(c.Hello().Features, proto.FeaturePlan9) {
+		return fmt.Errorf("the image's agentd can't mount Plan 9 shares: rebuild it with this isolagent")
+	}
+	_, err := c.Call("mount9p", tag, guest, mode)
+	return err
 }
 
 const (
@@ -61,7 +89,7 @@ func Setup(g Guest, p *Plan, log io.Writer) error {
 		if sh.ReadOnly {
 			mode = "ro"
 		}
-		if err := asRoot(g, log, mountScript, nil, sh.Tag, sh.Guest, mode); err != nil {
+		if err := mount(g, log, sh.Tag, sh.Guest, mode); err != nil {
 			return fmt.Errorf("mount %s at %s: %w", sh.Tag, sh.Guest, err)
 		}
 	}

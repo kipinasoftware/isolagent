@@ -8,3 +8,6 @@ const consoleDev = "ttyS0"
 
 // rootDev is the disk (Config.Disk) in the guest: the first virtio block device.
 const rootDev = "/dev/vda"
+
+// sharesArePlan9: shares are virtio-fs, mounted with mount(8).
+const sharesArePlan9 = false

@@ -86,3 +86,8 @@ func checkShares(shares []Share) error {
 // DiskDev is Config.Disk's device in the guest: /dev/vda (virtio) on macOS
 // and Linux, /dev/sda (Hyper-V's synthetic SCSI) on Windows.
 const DiskDev = rootDev
+
+// Plan9Shares says how the guest mounts Config.Shares: false for virtio-fs
+// (macOS, Linux), mounted with mount -t virtiofs <tag>; true for Plan 9
+// (Windows), mounted with agentd's "mount9p" op (see Machine.Call).
+const Plan9Shares = sharesArePlan9
