@@ -35,6 +35,8 @@ func TestFinderFind(t *testing.T) {
 		{"PATH before fallbacks", nil, onPath, []string{"/usr/lib/virtiofsd"}, finder.virtiofsd, "/usr/bin/virtiofsd", ""},
 		{"fallback when not on PATH", nil, nil, []string{"/usr/lib/virtiofsd"}, finder.virtiofsd, "/usr/lib/virtiofsd", ""},
 		{"second fallback", nil, nil, []string{"/usr/libexec/virtiofsd"}, finder.virtiofsd, "/usr/libexec/virtiofsd", ""},
+		{"virtiofsd in ~/.local/bin before the distribution's", nil, nil, []string{"/home/u/.local/bin/virtiofsd", "/usr/libexec/virtiofsd"}, finder.virtiofsd, "/home/u/.local/bin/virtiofsd", ""},
+		{"virtiofsd on PATH before ~/.local/bin", nil, onPath, []string{"/home/u/.local/bin/virtiofsd"}, finder.virtiofsd, "/usr/bin/virtiofsd", ""},
 		{"cloud-hypervisor in ~/.local/bin off PATH", nil, nil, []string{"/home/u/.local/bin/cloud-hypervisor"}, finder.cloudHypervisor, "/home/u/.local/bin/cloud-hypervisor", ""},
 		{"nothing: says what to do", nil, nil, nil, finder.virtiofsd, "", "install it or set " + envVirtiofsd},
 		{"nothing, cloud hypervisor", nil, nil, nil, finder.cloudHypervisor, "", "cloud-hypervisor not found"},
@@ -218,7 +220,18 @@ func argAfter(args []string, flag string) string {
 	return args[i+1]
 }
 
+// fakeVirtiofsdHelp is the part of virtiofsd --help that isolagent looks at.
+const fakeVirtiofsdHelp = "Usage: virtiofsd [OPTIONS]\n      --shared-dir <SHARED_DIR>\n      --readonly\n"
+
 func fakeVirtiofsd() {
+	if slices.Contains(os.Args[1:], "--help") {
+		help := fakeVirtiofsdHelp
+		if os.Getenv("VM_FAKE_FSD_OLD") != "" { // 1.10: no --readonly
+			help = strings.Replace(help, "      --readonly\n", "", 1)
+		}
+		fmt.Print(help)
+		os.Exit(0)
+	}
 	if msg := os.Getenv("VM_FAKE_FSD_DIE"); msg != "" {
 		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(1)
@@ -468,6 +481,50 @@ func TestStartReportsVirtiofsdFailure(t *testing.T) {
 	if left := leftovers(t); len(left) != 0 {
 		t.Errorf("leftovers: %v", left)
 	}
+}
+
+func TestVirtiofsdReadOnlyErr(t *testing.T) {
+	if err := virtiofsdReadOnlyErr("/v", fakeVirtiofsdHelp, ""); err != nil {
+		t.Errorf("1.11+: err = %v", err)
+	}
+	old := strings.Replace(fakeVirtiofsdHelp, "--readonly", "--thread-pool-size", 1)
+	err := virtiofsdReadOnlyErr("/usr/libexec/virtiofsd", old, "/usr/lib/isolagent/scripts/install-virtiofsd.sh")
+	if err == nil || !strings.Contains(err.Error(), "virtiofsd 1.11 or later") || !strings.Contains(err.Error(), "/usr/libexec/virtiofsd") ||
+		!strings.Contains(err.Error(), "run /usr/lib/isolagent/scripts/install-virtiofsd.sh:") {
+		t.Errorf("1.10, script found: err = %v", err)
+	}
+	err = virtiofsdReadOnlyErr("/usr/libexec/virtiofsd", old, "")
+	if err == nil || !strings.Contains(err.Error(), "run isolagent's scripts/install-virtiofsd.sh:") {
+		t.Errorf("1.10, no script: err = %v", err)
+	}
+}
+
+// A read-only share on a virtiofsd without --readonly is refused before
+// anything starts, with what to do, instead of virtiofsd's usage error; a
+// read-write share on the same virtiofsd still works.
+func TestStartReadOnlyShareNeedsNewVirtiofsd(t *testing.T) {
+	fakeVMM(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("VM_FAKE_FSD_OLD", "1")
+	share := filepath.Join(tmp, "work")
+	if err := os.Mkdir(share, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Kernel: "k", Initrd: "i", CPUs: 1, MemoryMiB: 64, ConsoleLog: filepath.Join(tmp, "c.log"),
+		Shares: []Share{{Tag: "work", Path: share}, {Tag: "ro0", Path: share, ReadOnly: true}}}
+	if _, err := Start(cfg); err == nil || !strings.Contains(err.Error(), "read-only shares need virtiofsd 1.11") {
+		t.Fatalf("err = %v", err)
+	}
+	if left := leftovers(t); len(left) != 0 {
+		t.Errorf("leftovers: %v", left)
+	}
+	cfg.Shares = cfg.Shares[:1]
+	m, err := Start(cfg)
+	if err != nil {
+		t.Fatalf("read-write share: %v", err)
+	}
+	m.close()
 }
 
 // warnings collects what Machines report while they run.

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -72,6 +73,11 @@ func Start(cfg Config) (*Machine, error) {
 	if len(cfg.Shares) > 0 {
 		if fsdPath, err = hostFinder.virtiofsd(); err != nil {
 			return nil, err
+		}
+		if slices.ContainsFunc(cfg.Shares, func(sh Share) bool { return sh.ReadOnly }) {
+			if err := checkVirtiofsdReadOnly(fsdPath); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// Unix socket paths are limited to 108 bytes, so the directory is in /tmp

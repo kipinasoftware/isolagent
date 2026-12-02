@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -76,8 +77,62 @@ func (f finder) cloudHypervisor() (string, error) {
 	return f.find(envCloudHypervisor, []string{"cloud-hypervisor", "cloud-hypervisor-static"}, fallbacks)
 }
 
+// virtiofsd in ~/.local/bin is the one scripts/install-virtiofsd.sh downloads
+// when the distribution's is too old for read-only shares (Ubuntu 24.04's 1.10),
+// so it comes before the distribution's own paths.
 func (f finder) virtiofsd() (string, error) {
-	return f.find(envVirtiofsd, []string{"virtiofsd"}, []string{"/usr/lib/virtiofsd", "/usr/libexec/virtiofsd"})
+	fallbacks := []string{"/usr/lib/virtiofsd", "/usr/libexec/virtiofsd"}
+	if f.home != "" {
+		fallbacks = append([]string{f.home + "/.local/bin/virtiofsd"}, fallbacks...)
+	}
+	return f.find(envVirtiofsd, []string{"virtiofsd"}, fallbacks)
+}
+
+// virtiofsdReadOnlyErr says why the virtiofsd at path, whose --help printed
+// help, can't serve a read-only share, or returns nil. --readonly is new in
+// virtiofsd 1.11, and 1.10 (Ubuntu 24.04's) stops with a usage error on it.
+// The share is refused rather than served without the flag: the guest mounts
+// it ro too, but the host's refusal is what holds if the guest is compromised.
+// script is the install script to point at, or "" if it wasn't found.
+func virtiofsdReadOnlyErr(path, help, script string) error {
+	if strings.Contains(help, "--readonly") {
+		return nil
+	}
+	run := "isolagent's scripts/install-virtiofsd.sh"
+	if script != "" {
+		run = script
+	}
+	return fmt.Errorf("read-only shares need virtiofsd 1.11 or later, and %s is older (it has no --readonly)\n"+
+		"hint: run %s: it installs virtiofsd's static release where isolagent finds it first; "+
+		"or set %s to a newer virtiofsd", path, run, envVirtiofsd)
+}
+
+// checkVirtiofsdReadOnly runs virtiofsd --help to see if it supports read-only
+// shares; see virtiofsdReadOnlyErr.
+func checkVirtiofsdReadOnly(path string) error {
+	out, err := exec.Command(path, "--help").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s --help: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return virtiofsdReadOnlyErr(path, string(out), installScript())
+}
+
+// installScript is scripts/install-virtiofsd.sh in isolagent's directory, the
+// parent of the one holding the (symlink-resolved) binary: the repository, the
+// release tarball, or /usr/lib/isolagent for the .deb. "" if it isn't there.
+func installScript() string {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(filepath.Dir(exe)), "scripts", "install-virtiofsd.sh")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 // virtiofsdArgs shares sh.Path over the vhost-user socket sock. virtiofsd runs
