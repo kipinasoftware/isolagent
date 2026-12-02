@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -73,7 +74,7 @@ func TestPlanProjectDir(t *testing.T) {
 	if want := fmt.Sprintf("work:%s->/work state:%s->/home/claude/.claude-data", project, state); shares(p) != want {
 		t.Errorf("shares:\n got  %s\n want %s", shares(p), want)
 	}
-	if fi, err := os.Stat(state); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(state); err != nil || !fi.IsDir() || (unixModes && fi.Mode().Perm() != 0o700) {
 		t.Errorf("state folder: %v, %v", fi, err)
 	}
 	want := []File{
@@ -122,7 +123,7 @@ func TestPlanWorktree(t *testing.T) {
 
 			p := f.plan(t, wt)
 			mainGit := filepath.Join(main, ".git")
-			if len(p.Shares) != 3 || p.Shares[1] != (Share{Tag: "gitmain", Host: mainGit, Guest: mainGit}) {
+			if len(p.Shares) != 3 || p.Shares[1] != (Share{Tag: "gitmain", Host: mainGit, Guest: guestOf(t, mainGit)}) {
 				t.Errorf("shares: %s", shares(p))
 			}
 			if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "git worktree") {
@@ -135,12 +136,13 @@ func TestPlanWorktree(t *testing.T) {
 func TestPlanBrokenWorktree(t *testing.T) {
 	f := newFixture(t)
 	wt := filepath.Join(f.home, "wt")
-	write(t, filepath.Join(wt, ".git"), "gitdir: /nowhere/.git/worktrees/feat\n")
+	nowhere := filepath.Join(f.home, "nowhere")
+	write(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(nowhere, ".git/worktrees/feat")+"\n")
 	p := f.plan(t, wt)
 	if len(p.Shares) != 2 {
 		t.Errorf("shares: %s; want no gitmain", shares(p))
 	}
-	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "warning") || !strings.Contains(p.Notes[0], "/nowhere") {
+	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "warning") || !strings.Contains(p.Notes[0], nowhere) {
 		t.Errorf("notes %q", p.Notes)
 	}
 }
@@ -168,7 +170,7 @@ func TestPlanRealGitWorktree(t *testing.T) {
 
 	p := f.plan(t, filepath.Join(f.home, "feature"))
 	mainGit, _ := filepath.EvalSymlinks(filepath.Join(main, ".git")) // git writes the real path (macOS temp dirs are behind a symlink)
-	if len(p.Shares) != 3 || p.Shares[1].Tag != "gitmain" || p.Shares[1].Host != mainGit || p.Shares[1].Guest != mainGit {
+	if len(p.Shares) != 3 || p.Shares[1].Tag != "gitmain" || p.Shares[1].Host != mainGit || p.Shares[1].Guest != guestOf(t, mainGit) {
 		t.Errorf("shares: %s; want gitmain %s", shares(p), mainGit)
 	}
 }
@@ -198,7 +200,7 @@ func TestPlanInstanceDB(t *testing.T) {
 	if want := []string{"OPENCODE_DB=/home/opencode/.local/share/opencode/instances/opencode-sandbox-my-project/opencode.db"}; fmt.Sprint(p.Env) != fmt.Sprint(want) {
 		t.Errorf("env %q, want %q", p.Env, want)
 	}
-	if fi, err := os.Stat(filepath.Dir(db)); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(filepath.Dir(db)); err != nil || !fi.IsDir() || (unixModes && fi.Mode().Perm() != 0o700) {
 		t.Errorf("instance folder: %v, %v", fi, err)
 	}
 	if _, err := os.Stat(db); !os.IsNotExist(err) {
@@ -219,7 +221,7 @@ func TestPlanInstanceDB(t *testing.T) {
 			t.Errorf("%s: %q, %v; want %q", file, got, err, want)
 		}
 	}
-	if fi, _ := os.Stat(db); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(db); unixModes && fi.Mode().Perm() != 0o600 {
 		t.Errorf("database mode %v", fi.Mode())
 	}
 	write(t, filepath.Join(state, "opencode.db"), "changed later")
@@ -270,11 +272,11 @@ func TestPlanReadOnly(t *testing.T) {
 	for i, want := range []string{data, other} {
 		sh := added[i]
 		real, _ := filepath.EvalSymlinks(want) // a temp dir can sit behind a symlink (macOS /var)
-		if sh.Tag != fmt.Sprintf("ro%d", i) || sh.Guest != want || sh.Host != real || !sh.ReadOnly {
+		if sh.Tag != fmt.Sprintf("ro%d", i) || sh.Guest != guestOf(t, want) || sh.Host != real || !sh.ReadOnly {
 			t.Errorf("share %d: %+v, want %s read-only from %s", i, sh, want, real)
 		}
 	}
-	if want := "ISOLAGENT_READ_ONLY=" + data + ":" + other; !slices.Contains(p.Env, want) {
+	if want := "ISOLAGENT_READ_ONLY=" + guestOf(t, data) + ":" + guestOf(t, other); !slices.Contains(p.Env, want) {
 		t.Errorf("env %q, want %s", p.Env, want)
 	}
 	p.AddReadOnly(nil, f.home) // a second call (the project's after the flavor's) keeps one entry
@@ -284,13 +286,16 @@ func TestPlanReadOnly(t *testing.T) {
 	wantNotes := []string{
 		"shared read-only",
 		"shared read-only",
-		"overlaps " + data,  // the same dir again
-		"overlaps " + data,  // a parent of one already shared
-		"too much to share", // the home dir
-		"too much to share", // /
+		"overlaps " + guestOf(t, data), // the same dir again
+		"overlaps " + guestOf(t, data), // a parent of one already shared
+		"too much to share",            // the home dir
+		"too much to share",            // /
 		"would hide the image's /usr",
 		"not on this machine", // doesn't exist
 		"not a directory",
+	}
+	if runtime.GOOS == "windows" {
+		wantNotes[6] = "not an absolute path with a drive letter" // /usr/share
 	}
 	if len(p.Notes) != len(wantNotes) {
 		t.Fatalf("notes %q", p.Notes)
@@ -415,14 +420,14 @@ func TestPlanSamePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.GuestWorkdir != project || p.Shares[0] != (Share{Tag: "work", Host: project, Guest: project}) {
-		t.Errorf("guest workdir %q, share %+v: want the host path", p.GuestWorkdir, p.Shares[0])
+	if p.GuestWorkdir != guestOf(t, project) || p.Shares[0] != (Share{Tag: "work", Host: project, Guest: guestOf(t, project)}) {
+		t.Errorf("guest workdir %q, share %+v: want the host path's own", p.GuestWorkdir, p.Shares[0])
 	}
 	if d := f.plan(t, project); d.GuestWorkdir != "/work" || d.Shares[0].Guest != "/work" {
 		t.Errorf("without the option: %q, %+v", d.GuestWorkdir, d.Shares[0])
 	}
 	// The home dir's stand-in, ~/sandbox, is mounted at its own path too.
-	if h, err := NewPlanWith(f.home, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true}); err != nil || h.GuestWorkdir != filepath.Join(f.home, "sandbox") {
+	if h, err := NewPlanWith(f.home, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true}); err != nil || h.GuestWorkdir != guestOf(t, filepath.Join(f.home, "sandbox")) {
 		t.Errorf("home: %+v %v", h, err)
 	}
 	// A path the image has its own folders at can't be the project's.
@@ -436,7 +441,7 @@ func TestPlanSamePath(t *testing.T) {
 		}
 	}
 	// Nor one around, or inside, where the agent's state is mounted.
-	fl.StateDir = filepath.Join(project, "state")
+	fl.StateDir = guestOf(t, project) + "/state"
 	if _, err := NewPlanWith(project, f.home, f.stateRoot, fl, Options{SamePath: true}); err == nil || !strings.Contains(err.Error(), "agent's state") {
 		t.Errorf("overlapping the state dir: %v", err)
 	}
@@ -464,17 +469,17 @@ func TestPlanAddShares(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Share{
-		{Tag: "rw0", Host: real(worktrees), Guest: worktrees},
-		{Tag: "gitdir0", Host: real(otherGit), Guest: otherGit},
-		{Tag: "ro0", Host: real(plugin), Guest: plugin, ReadOnly: true},
+		{Tag: "rw0", Host: real(worktrees), Guest: guestOf(t, worktrees)},
+		{Tag: "gitdir0", Host: real(otherGit), Guest: guestOf(t, otherGit)},
+		{Tag: "ro0", Host: real(plugin), Guest: guestOf(t, plugin), ReadOnly: true},
 	}
 	if got := p.Shares[before:]; !slices.Equal(got, want) {
 		t.Errorf("added %+v\nwant  %+v", got, want)
 	}
-	if !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.Contains(n, "already shared, inside "+project) }) {
+	if !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.Contains(n, "already shared, inside "+guestOf(t, project)) }) {
 		t.Errorf("notes %q: want the project's own .git noted as covered", p.Notes)
 	}
-	if want := "ISOLAGENT_READ_ONLY=" + plugin; !slices.Contains(p.Env, want) {
+	if want := "ISOLAGENT_READ_ONLY=" + guestOf(t, plugin); !slices.Contains(p.Env, want) {
 		t.Errorf("env %q, want %s", p.Env, want)
 	}
 	// A settings file's read_only that overlaps a flag's share is the one skipped.
@@ -488,7 +493,7 @@ func TestPlanAddShares(t *testing.T) {
 	if err := q.AddShares(nil, nil, []string{filepath.Join(project, ".git")}, f.home); err != nil {
 		t.Fatal(err)
 	}
-	if last := q.Shares[len(q.Shares)-1]; last.Guest != filepath.Join(project, ".git") || last.ReadOnly {
+	if last := q.Shares[len(q.Shares)-1]; last.Guest != guestOf(t, filepath.Join(project, ".git")) || last.ReadOnly {
 		t.Errorf("--git-dir at /work: %+v", last)
 	}
 
@@ -512,11 +517,14 @@ func TestPlanAddShares(t *testing.T) {
 		{nil, []string{"/usr/share"}, "would hide the image's /usr"},
 		{[]string{filepath.Join(f.home, ".steffe")}, []string{worktrees}, "--read-only " + worktrees + ": overlaps"},
 		// Read-only inside the read-write project isn't "already shared": it would have to be a mount of its own.
-		{nil, []string{filepath.Join(project, ".git")}, "overlaps " + project},
+		{nil, []string{filepath.Join(project, ".git")}, "overlaps " + guestOf(t, project)},
 	} {
 		r, err := NewPlanWith(project, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if runtime.GOOS == "windows" && slices.Contains(tt.ro, "/usr/share") {
+			continue // a Windows path never maps onto the image's folders
 		}
 		if err := r.AddShares(tt.rw, tt.ro, nil, f.home); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("share %q read-only %q: %v, want %q", tt.rw, tt.ro, err, tt.want)
@@ -619,14 +627,28 @@ func TestReadOnlyRefusesSymlinkOutOfProject(t *testing.T) {
 	p := f.plan(t, project)
 	p.AddReadOnly([]string{"ro", "inside"}, f.home)
 	for _, sh := range p.Shares {
-		if within(sh.Host, secret) {
+		if withinHost(sh.Host, secret) {
 			t.Errorf("shared %s (as %s) through a symlink in the project", sh.Host, sh.Guest)
 		}
 	}
 	if !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.HasPrefix(n, "read_only ro: leads out of") }) {
 		t.Errorf("notes %q", p.Notes)
 	}
-	if !slices.ContainsFunc(p.Shares, func(sh Share) bool { return sh.ReadOnly && sh.Guest == filepath.Join(project, "inside") }) {
+	if !slices.ContainsFunc(p.Shares, func(sh Share) bool { return sh.ReadOnly && sh.Guest == guestOf(t, filepath.Join(project, "inside")) }) {
 		t.Errorf("a symlink that stays in the project was refused: %s", shares(p))
 	}
+}
+
+// unixModes says whether files have Unix permission bits; Windows has ACLs.
+const unixModes = runtime.GOOS != "windows"
+
+// guestOf is where the host folder appears in the guest (see guestPath): the
+// path itself, or /c/... on Windows.
+func guestOf(t *testing.T, host string) string {
+	t.Helper()
+	g, err := guestPath(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
 }

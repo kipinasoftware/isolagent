@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/kipinasoftware/isolagent/internal/flavor"
@@ -18,7 +19,7 @@ func TestName(t *testing.T) {
 			t.Errorf("Name(%q) = %q, want %q", dir, got, want)
 		}
 	}
-	if got := EgressLog("/cfg", "claude-sandbox-x"); got != "/cfg/isolagent/instances/claude-sandbox-x/egress.log" {
+	if got := EgressLog("/cfg", "claude-sandbox-x"); got != filepath.Join("/cfg", "isolagent/instances/claude-sandbox-x/egress.log") {
 		t.Errorf("EgressLog = %s", got)
 	}
 }

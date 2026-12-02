@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,6 +81,9 @@ func TestInfo(t *testing.T) {
 }
 
 func TestSocketPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets in a 0700 folder; Windows keeps them in the user's own temp folder")
+	}
 	dir := filepath.Join(t.TempDir(), "s")
 	long := "claude-sandbox-" + strings.Repeat("x", 80)
 	p, err := socketPathIn(dir, long)
@@ -104,6 +108,9 @@ func TestSocketPath(t *testing.T) {
 }
 
 func TestSocketPathRejectsUnsafeDirs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits don't apply on Windows")
+	}
 	base := t.TempDir()
 	open := filepath.Join(base, "open")
 	os.Mkdir(open, 0o755)

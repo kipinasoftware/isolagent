@@ -104,21 +104,26 @@ func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*
 	if o.SamePath {
 		// The guest path is the one the caller named; the folder behind it
 		// may be reached through a symlink (/tmp on a Mac).
-		if why := guestPathTaken(p.Workdir, home); why != "" {
+		guest, why := guestPathFor(p.Workdir, home)
+		if why != "" {
 			return nil, fmt.Errorf("--same-path: %s %s", p.Workdir, why)
 		}
-		if within(f.StateDir, p.Workdir) || within(p.Workdir, f.StateDir) {
-			return nil, fmt.Errorf("--same-path: %s overlaps %s, where the agent's state is mounted", p.Workdir, f.StateDir)
+		if withinGuest(f.StateDir, guest) || withinGuest(guest, f.StateDir) {
+			return nil, fmt.Errorf("--same-path: %s overlaps %s, where the agent's state is mounted", guest, f.StateDir)
 		}
-		p.GuestWorkdir = p.Workdir
+		p.GuestWorkdir = guest
 	}
 	p.Shares = append(p.Shares, Share{Tag: "work", Host: p.Workdir, Guest: p.GuestWorkdir})
 
 	if main, note := worktreeMainGit(p.Workdir); main != "" {
 		// With SamePath a worktree inside its main repository's folder has
 		// its .git covered by the workdir's own share already.
-		if !p.overlaps(main) {
-			p.Shares = append(p.Shares, Share{Tag: "gitmain", Host: main, Guest: main})
+		guest, err := guestPath(main)
+		if err != nil {
+			return nil, err
+		}
+		if !p.overlaps(guest) {
+			p.Shares = append(p.Shares, Share{Tag: "gitmain", Host: main, Guest: guest})
 			p.Notes = append(p.Notes, note)
 		}
 	} else if note != "" {
@@ -213,14 +218,15 @@ func (p *Plan) addShare(d, home, tag string, readOnly bool) (note string, ok boo
 	switch {
 	case d == "~" || strings.HasPrefix(d, "~/"):
 		d = filepath.Join(home, d[1:])
-	case !filepath.IsAbs(d):
-		d = filepath.Join(p.Workdir, d)
+	case !filepath.IsAbs(d) && !strings.HasPrefix(d, "/") && !strings.HasPrefix(d, string(filepath.Separator)):
+		d = filepath.Join(p.Workdir, d) // not /x: on Windows that has no drive letter, and guestPath refuses it
 	}
-	guest := filepath.Clean(d)
-	if why := guestPathTaken(guest, home); why != "" {
+	named := filepath.Clean(d) // the host path as named, before symlinks
+	guest, why := guestPathFor(named, home)
+	if why != "" {
 		return why + ", skipped", false
 	}
-	host, err := filepath.EvalSymlinks(guest)
+	host, err := filepath.EvalSymlinks(named)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "not on this machine, skipped", false
 	} else if err != nil {
@@ -234,15 +240,15 @@ func (p *Plan) addShare(d, home, tag string, readOnly bool) (note string, ok boo
 		// In a folder the sandbox can write (the project, a read-write
 		// share), the guest can swap a folder for a symlink: one that leads
 		// out of it would share whatever host folder the guest chose.
-		if !sh.ReadOnly && (within(guest, sh.Host) || within(guest, resolved(sh.Host))) && !within(host, resolved(sh.Host)) {
+		if !sh.ReadOnly && (withinHost(named, sh.Host) || withinHost(named, resolved(sh.Host))) && !withinHost(host, resolved(sh.Host)) {
 			return "leads out of " + sh.Host + " through a symlink, which the sandbox can change, skipped", false
 		}
-		// Inside a read-write share of the same folder at the same path,
+		// Inside a read-write share of the same folder at its own path,
 		// there's nothing to add for another read-write one.
-		if !readOnly && !sh.ReadOnly && within(guest, sh.Guest) && resolved(sh.Guest) == resolved(sh.Host) && within(host, resolved(sh.Host)) {
+		if !readOnly && !sh.ReadOnly && withinGuest(guest, sh.Guest) && atOwnPath(sh) && withinHost(host, resolved(sh.Host)) {
 			return "already shared, inside " + sh.Guest, true
 		}
-		if within(guest, sh.Guest) || within(sh.Guest, guest) {
+		if withinGuest(guest, sh.Guest) || withinGuest(sh.Guest, guest) {
 			return "overlaps " + sh.Guest + ", which is already shared, skipped", false
 		}
 		if strings.HasPrefix(sh.Tag, tag) {
@@ -250,25 +256,41 @@ func (p *Plan) addShare(d, home, tag string, readOnly bool) (note string, ok boo
 		}
 	}
 	p.Shares = append(p.Shares, Share{Tag: fmt.Sprintf("%s%d", tag, n), Host: host, Guest: guest, ReadOnly: readOnly})
-	if readOnly {
-		return "shared read-only at the same path", true
+	where := "at the same path"
+	if guest != named { // Windows: C:\x appears as /c/x
+		where = "as " + guest
 	}
-	return "shared at the same path", true
+	if readOnly {
+		return "shared read-only " + where, true
+	}
+	return "shared " + where, true
 }
 
-// guestPathTaken says why a host folder can't appear at its own path in the
-// guest, or "" when it can: it's all of the disk or of home, or the image
-// has its own folders there.
-func guestPathTaken(guest, home string) string {
-	if guest == "/" || guest == filepath.Clean(home) {
-		return "is too much to share: name a folder inside it"
+// guestPathFor is where the host folder named (absolute, clean, as named,
+// before symlinks) appears in the guest, or why it can't: it's all of a
+// disk or of home, it has no guest path, or the image has its own folders
+// there.
+func guestPathFor(named, home string) (guest, why string) {
+	if filepath.Dir(named) == named || named == filepath.Clean(home) {
+		return "", "is too much to share: name a folder inside it"
+	}
+	guest, err := guestPath(named)
+	if err != nil {
+		return "", "can't be shared: " + err.Error()
 	}
 	for _, s := range guestSystemDirs {
-		if within(guest, s) {
-			return "would hide the image's " + s
+		if withinGuest(guest, s) {
+			return "", "would hide the image's " + s
 		}
 	}
-	return ""
+	return guest, ""
+}
+
+// atOwnPath says whether a share's guest path is its host folder's own, by
+// guestPath's rule (rather than, say, /work).
+func atOwnPath(sh Share) bool {
+	h, ok := hostPath(sh.Guest)
+	return ok && resolved(h) == resolved(sh.Host)
 }
 
 // resolved is path with its symlinks followed, or path itself when that fails.
@@ -283,7 +305,7 @@ func resolved(path string) string {
 // holds one.
 func (p *Plan) overlaps(guest string) bool {
 	for _, sh := range p.Shares {
-		if within(guest, sh.Guest) || within(sh.Guest, guest) {
+		if withinGuest(guest, sh.Guest) || withinGuest(sh.Guest, guest) {
 			return true
 		}
 	}
@@ -298,7 +320,7 @@ func (p *Plan) WritableShare(path string) string {
 	}
 	path = resolved(path)
 	for _, sh := range p.Shares {
-		if !sh.ReadOnly && within(path, resolved(sh.Host)) {
+		if !sh.ReadOnly && withinHost(path, resolved(sh.Host)) {
 			return sh.Host
 		}
 	}
@@ -322,11 +344,6 @@ func (p *Plan) StateHost() string {
 		}
 	}
 	return ""
-}
-
-// within says whether path a is b or inside it.
-func within(a, b string) bool {
-	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, "/")+"/")
 }
 
 // instanceDB makes sure the sandbox's database db exists: when it doesn't,
