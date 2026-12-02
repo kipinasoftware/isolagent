@@ -119,7 +119,11 @@ func Start(cfg Config) (*Machine, error) {
 	}
 	go m.copyConsole(logf)
 
-	m.sys, err = hcsCreate(id.String(), computeSystemDoc(cfg, files, cmdline, pipe))
+	sd, err := hvsocketSD()
+	if err != nil {
+		return fail(err)
+	}
+	m.sys, err = hcsCreate(id.String(), computeSystemDoc(cfg, files, cmdline, pipe, sd))
 	if err != nil {
 		return fail(err)
 	}
@@ -163,10 +167,9 @@ type bootFiles struct{ kernel, initrd, disk string }
 
 // computeSystemDoc is the HCS schema 2.1 document for a utility VM booting
 // the kernel (and initrd) directly, with a serial port on the named pipe,
-// Hyper-V sockets open to SYSTEM and Administrators, the shares as Plan 9
-// shares and the disk on the synthetic SCSI controller.
-func computeSystemDoc(cfg Config, files bootFiles, cmdline, pipe string) map[string]any {
-	const sd = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+// Hyper-V sockets open to the security descriptor sd (see hvsocketSD), the
+// shares as Plan 9 shares and the disk on the synthetic SCSI controller.
+func computeSystemDoc(cfg Config, files bootFiles, cmdline, pipe, sd string) map[string]any {
 	boot := map[string]any{"KernelFilePath": files.kernel, "KernelCmdLine": cmdline}
 	if files.initrd != "" {
 		boot["InitRdPath"] = files.initrd
@@ -363,4 +366,18 @@ func plan9Shares(shares []Share) []map[string]any {
 		})
 	}
 	return out
+}
+
+// hvsocketSD is who on the host may listen on and connect to the VM's
+// Hyper-V sockets: SYSTEM, Administrators, and the user running isolagent.
+// The user's own SID is what lets isolagent run unelevated, as a member of
+// Hyper-V Administrators or as an administrator without elevation, whose
+// token has Administrators only for deny; other users' VMs stay closed to
+// them.
+func hvsocketSD() (string, error) {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", fmt.Errorf("the current user's SID: %w", err)
+	}
+	return fmt.Sprintf("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;%s)", u.User.Sid), nil
 }

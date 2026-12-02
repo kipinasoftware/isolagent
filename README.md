@@ -152,10 +152,10 @@ with Hyper-V should work the same way, but wasn't tried.
 - **x86_64 and Hyper-V.** On Windows Server: `Install-WindowsFeature Hyper-V -IncludeManagementTools -Restart`;
   on Windows 11 Pro or Enterprise: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`.
   In a VM (a cloud instance, say), the VM needs nested virtualization.
-- **An elevated terminal**, or (not tried yet) membership of the Hyper-V Administrators group:
-  Hyper-V lets only those start VMs, and isolagent says so when it's refused.
-  `Add-LocalGroupMember -Group "Hyper-V Administrators" -Member $env:USERNAME`, then sign out and
-  in again, should save running elevated.
+- **An elevated terminal**, or membership of the Hyper-V Administrators group: Hyper-V lets
+  only those start VMs, and isolagent says so when it's refused. With
+  `Add-LocalGroupMember -Group "Hyper-V Administrators" -Member $env:USERNAME` (in an elevated
+  terminal, once), then signing out and in again, isolagent runs in an ordinary one.
 - **Go 1.26** ([go.dev](https://go.dev/dl/)) and **Git for Windows**.
 - **WSL2 with a distribution** (`wsl --install Ubuntu-24.04`), only to build: the guest kernel,
   with Hyper-V's drivers, is built from the kernel's source, and the image builder's Alpine files
