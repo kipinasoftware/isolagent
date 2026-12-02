@@ -25,6 +25,7 @@ var (
 	procTerminateSystem     = computecore.NewProc("HcsTerminateComputeSystem")
 	procCloseComputeSystem  = computecore.NewProc("HcsCloseComputeSystem")
 	procGetProperties       = computecore.NewProc("HcsGetComputeSystemProperties")
+	procGrantVmAccess       = computecore.NewProc("HcsGrantVmAccess")
 )
 
 const hcsTimeout = time.Minute
@@ -113,3 +114,13 @@ func (s hcsSystem) terminate() error {
 }
 
 func (s hcsSystem) close() { _, _, _ = procCloseComputeSystem.Call(uintptr(s)) }
+
+// hcsGrantVMAccess lets the VM with the given ID (the compute system's ID)
+// open path: its worker process runs as a per-VM virtual account, which has
+// no access to the user's files by default.
+func hcsGrantVMAccess(id, path string) error {
+	if hr, _, _ := procGrantVmAccess.Call(wstr(id), wstr(path)); hr != 0 {
+		return fmt.Errorf("HcsGrantVmAccess %s: %w", path, windows.Errno(hr))
+	}
+	return nil
+}

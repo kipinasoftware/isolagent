@@ -53,26 +53,25 @@ func Start(cfg Config) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case cfg.NAT:
+	if cfg.NAT {
 		return nil, errors.New("a NAT network card is not supported on Windows yet")
-	case cfg.Disk != "":
-		return nil, errors.New("a disk image is not supported on Windows yet")
 	}
 	if err := checkShares(cfg.Shares); err != nil {
 		return nil, err
 	}
-	// HCS opens the kernel and initrd itself, so they need absolute paths.
-	kernel, err := filepath.Abs(cfg.Kernel)
-	if err != nil {
-		return nil, err
-	}
-	initrd, err := filepath.Abs(cfg.Initrd)
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range []string{kernel, initrd} {
-		if _, err := os.Stat(f); err != nil {
+	// HCS opens the files itself, so they need absolute paths.
+	var files bootFiles
+	for _, f := range []struct {
+		dst *string
+		src string
+	}{{&files.kernel, cfg.Kernel}, {&files.initrd, cfg.Initrd}, {&files.disk, cfg.Disk}} {
+		if f.src == "" {
+			continue
+		}
+		if *f.dst, err = filepath.Abs(f.src); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(*f.dst); err != nil {
 			return nil, err
 		}
 	}
@@ -80,6 +79,16 @@ func Start(cfg Config) (*Machine, error) {
 	id, err := guid.NewV4()
 	if err != nil {
 		return nil, err
+	}
+	if files.disk != "" {
+		// Hyper-V attaches VHDs only: the raw image gets a VHD footer (see
+		// vhd.go), and the VM's worker process needs access to the file.
+		if err := makeVHD(files.disk); err != nil {
+			return nil, fmt.Errorf("disk: %w", err)
+		}
+		if err := hcsGrantVMAccess(id.String(), files.disk); err != nil {
+			return nil, fmt.Errorf("disk: %w", err)
+		}
 	}
 	m := &Machine{stopped: make(chan struct{})}
 	fail := func(err error) (*Machine, error) {
@@ -101,7 +110,7 @@ func Start(cfg Config) (*Machine, error) {
 	}
 	go m.copyConsole(logf)
 
-	m.sys, err = hcsCreate(id.String(), computeSystemDoc(cfg, kernel, initrd, cmdline, pipe))
+	m.sys, err = hcsCreate(id.String(), computeSystemDoc(cfg, files, cmdline, pipe))
 	if err != nil {
 		return fail(err)
 	}
@@ -140,38 +149,46 @@ func Start(cfg Config) (*Machine, error) {
 	return m, nil
 }
 
+// bootFiles are Config's files as absolute paths; empty when not set.
+type bootFiles struct{ kernel, initrd, disk string }
+
 // computeSystemDoc is the HCS schema 2.1 document for a utility VM booting
-// the kernel and initrd directly, with a serial port on the named pipe and
-// Hyper-V sockets open to SYSTEM and Administrators.
-func computeSystemDoc(cfg Config, kernel, initrd, cmdline, pipe string) map[string]any {
+// the kernel (and initrd) directly, with a serial port on the named pipe,
+// Hyper-V sockets open to SYSTEM and Administrators, the shares as Plan 9
+// shares and the disk on the synthetic SCSI controller.
+func computeSystemDoc(cfg Config, files bootFiles, cmdline, pipe string) map[string]any {
 	const sd = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+	boot := map[string]any{"KernelFilePath": files.kernel, "KernelCmdLine": cmdline}
+	if files.initrd != "" {
+		boot["InitRdPath"] = files.initrd
+	}
+	devices := map[string]any{
+		"ComPorts": map[string]any{"0": map[string]any{"NamedPipe": pipe}},
+		"Plan9":    map[string]any{"Shares": plan9Shares(cfg.Shares)},
+		"HvSocket": map[string]any{
+			"HvSocketConfig": map[string]any{
+				"DefaultBindSecurityDescriptor":    sd,
+				"DefaultConnectSecurityDescriptor": sd,
+			},
+		},
+	}
+	if files.disk != "" {
+		devices["Scsi"] = map[string]any{"0": map[string]any{"Attachments": map[string]any{
+			"0": map[string]any{"Type": "VirtualDisk", "Path": files.disk},
+		}}}
+	}
 	return map[string]any{
 		"Owner":                             "isolagent",
 		"SchemaVersion":                     map[string]int{"Major": 2, "Minor": 1},
 		"ShouldTerminateOnLastHandleClosed": true,
 		"VirtualMachine": map[string]any{
 			"StopOnReset": true,
-			"Chipset": map[string]any{
-				"LinuxKernelDirect": map[string]any{
-					"KernelFilePath": kernel,
-					"InitRdPath":     initrd,
-					"KernelCmdLine":  cmdline,
-				},
-			},
+			"Chipset":     map[string]any{"LinuxKernelDirect": boot},
 			"ComputeTopology": map[string]any{
 				"Memory":    map[string]any{"SizeInMB": cfg.MemoryMiB, "AllowOvercommit": true},
 				"Processor": map[string]any{"Count": cfg.CPUs},
 			},
-			"Devices": map[string]any{
-				"ComPorts": map[string]any{"0": map[string]any{"NamedPipe": pipe}},
-				"Plan9":    map[string]any{"Shares": plan9Shares(cfg.Shares)},
-				"HvSocket": map[string]any{
-					"HvSocketConfig": map[string]any{
-						"DefaultBindSecurityDescriptor":    sd,
-						"DefaultConnectSecurityDescriptor": sd,
-					},
-				},
-			},
+			"Devices": devices,
 		},
 	}
 }

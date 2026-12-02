@@ -20,7 +20,7 @@ type Config struct {
 	CPUs       uint
 	MemoryMiB  uint64
 	ConsoleLog string // the guest's serial console is written to this file
-	Disk       string // optional raw disk image file, seen by the guest as /dev/vda
+	Disk       string // optional raw disk image file, seen by the guest as rootDev
 	// NAT gives the guest a network card with NAT to the outside. Only the
 	// image builder sets it: runtime VMs have no network card at all.
 	NAT bool
@@ -39,7 +39,7 @@ type Share struct {
 const (
 	defaultCmdline = "console=" + consoleDev + " quiet"
 	// diskBootArgs mount the disk as / and run agentd from it as init.
-	diskBootArgs = "root=/dev/vda rw init=/sbin/agentd"
+	diskBootArgs = "root=" + rootDev + " rw init=/sbin/agentd"
 )
 
 // kernelCmdline is the kernel command line for cfg. With an initrd the kernel

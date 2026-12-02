@@ -16,7 +16,7 @@ func TestKernelCmdline(t *testing.T) {
 	}{
 		{"initrd", Config{Initrd: "initrd.cpio"}, "console=" + consoleDev + " quiet"},
 		{"initrd with a disk attached (the builder)", Config{Initrd: "initrd.cpio", Disk: "build.ext4"}, "console=" + consoleDev + " quiet"},
-		{"disk only: boot from it", Config{Disk: "image.ext4"}, "console=" + consoleDev + " quiet root=/dev/vda rw init=/sbin/agentd"},
+		{"disk only: boot from it", Config{Disk: "image.ext4"}, "console=" + consoleDev + " quiet root=" + rootDev + " rw init=/sbin/agentd"},
 		{"explicit command line wins", Config{Initrd: "i", Cmdline: "console=hvc0 rdinit=/x"}, "console=hvc0 rdinit=/x"},
 	}
 	for _, tt := range tests {
