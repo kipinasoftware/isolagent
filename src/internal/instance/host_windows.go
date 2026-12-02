@@ -53,3 +53,29 @@ func alive(pid int) bool {
 	}
 	return code == 259 // STILL_ACTIVE
 }
+
+// longPath expands 8.3 short names (C:\Users\ADMINI~1, as %TEMP% often
+// has them) to the long ones, which git and every other program write, so
+// a folder has one guest path however it was named. The part of path that
+// doesn't exist yet is kept as it is.
+func longPath(path string) string {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	buf := make([]uint16, windows.MAX_PATH)
+	for {
+		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+		if err != nil {
+			dir := filepath.Dir(path)
+			if dir == path {
+				return path
+			}
+			return filepath.Join(longPath(dir), filepath.Base(path))
+		}
+		if int(n) <= len(buf) {
+			return windows.UTF16ToString(buf[:n])
+		}
+		buf = make([]uint16, n)
+	}
+}

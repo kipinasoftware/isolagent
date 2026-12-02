@@ -42,3 +42,6 @@ func alive(pid int) bool {
 	err := unix.Kill(pid, 0)
 	return err == nil || errors.Is(err, unix.EPERM)
 }
+
+// longPath is path: only Windows has short names.
+func longPath(path string) string { return path }

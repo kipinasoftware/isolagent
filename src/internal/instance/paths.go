@@ -14,10 +14,11 @@ import (
 // and MSYS2: the drive letter, lowercased, becomes the first folder.
 
 // guestPath is where the host folder host (absolute, clean) appears in the
-// guest.
+// guest. Short names (ADMINI~1) are expanded first: a folder has one guest
+// path, the one git and other programs on the host write.
 func guestPath(host string) (string, error) {
 	if runtime.GOOS == "windows" {
-		return windowsGuestPath(host)
+		return windowsGuestPath(longPath(host))
 	}
 	return host, nil
 }
