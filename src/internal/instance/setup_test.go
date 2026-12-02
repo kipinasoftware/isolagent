@@ -40,8 +40,9 @@ func TestSetup(t *testing.T) {
 	claudeMD := filepath.Join(dir, "CLAUDE.md")
 	os.WriteFile(claudeMD, []byte("my instructions"), 0o644)
 	p := &Plan{
-		Shares: []Share{{"work", "/Users/me/project", "/work", false}, {"gitmain", "/Users/me/main/.git", "/Users/me/main/.git", false}, {"state", "/state", "/home/claude/.claude-data", false}, {"ro0", "/Users/me/data", "/Users/me/data", true}},
-		Files:  []File{{claudeMD, "/home/claude/.host-claude/CLAUDE.md"}},
+		Shares:   []Share{{"work", "/Users/me/project", "/work", false}, {"gitmain", "/Users/me/main/.git", "/Users/me/main/.git", false}, {"state", "/state", "/home/claude/.claude-data", false}, {"ro0", "/Users/me/data", "/Users/me/data", true}},
+		Overlays: []Overlay{{"/work/.git", "gitdir: /x\n"}},
+		Files:    []File{{claudeMD, "/home/claude/.host-claude/CLAUDE.md"}},
 	}
 	g := &fakeGuest{}
 	if err := Setup(g, p, io.Discard); err != nil {
@@ -53,7 +54,7 @@ func TestSetup(t *testing.T) {
 		if s.h.User != "root" || s.h.Cwd != "/" || s.h.Root != "" || s.h.Argv[0] != "/bin/sh" {
 			t.Errorf("session not an explicit root helper: %+v", s.h)
 		}
-		got = append(got, fmt.Sprintf("%s %v", map[string]string{mountScript: "mount", pushScript: "push", hostsScript: "hosts"}[s.h.Argv[2]], s.h.Argv[4:]))
+		got = append(got, fmt.Sprintf("%s %v", map[string]string{mountScript: "mount", pushScript: "push", hostsScript: "hosts", overlayScript: "overlay"}[s.h.Argv[2]], s.h.Argv[4:]))
 	}
 	want := []string{
 		"hosts []",
@@ -61,13 +62,14 @@ func TestSetup(t *testing.T) {
 		"mount [gitmain /Users/me/main/.git rw]",
 		"mount [state /home/claude/.claude-data rw]",
 		"mount [ro0 /Users/me/data ro]",
+		"overlay [/work/.git 0]",
 		"push [/home/claude/.host-claude/CLAUDE.md]",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("sessions:\n got  %q\n want %q", got, want)
 	}
-	if g.sessions[5].stdin != "my instructions" {
-		t.Errorf("pushed %q", g.sessions[5].stdin)
+	if g.sessions[5].stdin != "gitdir: /x\n" || g.sessions[6].stdin != "my instructions" {
+		t.Errorf("overlaid %q, pushed %q", g.sessions[5].stdin, g.sessions[6].stdin)
 	}
 }
 

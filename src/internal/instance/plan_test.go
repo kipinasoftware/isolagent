@@ -129,6 +129,27 @@ func TestPlanWorktree(t *testing.T) {
 			if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "git worktree") {
 				t.Errorf("notes %q", p.Notes)
 			}
+			// The guest sees a .git file naming the worktree's directory
+			// where it's shared, unless the one on the host already does:
+			// an absolute Unix path does, a relative one doesn't from /work,
+			// and a Windows one never does.
+			fixed := []Overlay{{Guest: "/work/.git", Content: "gitdir: " + guestOf(t, mainGit) + "/worktrees/feat\n"}}
+			if tt.name == "absolute gitdir" && runtime.GOOS != "windows" {
+				fixed = nil
+			}
+			if !slices.Equal(p.Overlays, fixed) {
+				t.Errorf("overlays %q, want %q", p.Overlays, fixed)
+			}
+
+			// At its own path beside the repository, a relative gitdir
+			// leads to the right place in the guest too.
+			same, err := NewPlanWith(wt, f.home, f.stateRoot, f.flavor(t), Options{SamePath: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.name == "relative gitdir" && len(same.Overlays) != 0 {
+				t.Errorf("--same-path overlays %q, want none", same.Overlays)
+			}
 		})
 	}
 }
@@ -172,6 +193,15 @@ func TestPlanRealGitWorktree(t *testing.T) {
 	mainGit, _ := filepath.EvalSymlinks(filepath.Join(main, ".git")) // git writes the real path (macOS temp dirs are behind a symlink)
 	if len(p.Shares) != 3 || p.Shares[1].Tag != "gitmain" || p.Shares[1].Host != mainGit || p.Shares[1].Guest != guestOf(t, mainGit) {
 		t.Errorf("shares: %s; want gitmain %s", shares(p), mainGit)
+	}
+	// Git for Windows writes C:/...: the guest gets a .git file of its own.
+	if runtime.GOOS == "windows" {
+		want := []Overlay{{Guest: "/work/.git", Content: "gitdir: " + guestOf(t, mainGit) + "/worktrees/feature\n"}}
+		if !slices.Equal(p.Overlays, want) {
+			t.Errorf("overlays %q, want %q", p.Overlays, want)
+		}
+	} else if len(p.Overlays) != 0 {
+		t.Errorf("overlays %q, want none", p.Overlays)
 	}
 }
 

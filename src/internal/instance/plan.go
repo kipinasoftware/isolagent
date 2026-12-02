@@ -30,6 +30,11 @@ type Share struct {
 // File is a Mac file copied into the guest at start.
 type File struct{ Host, Guest string }
 
+// Overlay is a file in a share that the guest sees with other content than
+// the host's, bind-mounted over it by root: the host file stays as it is,
+// and the agent can't change what the guest sees.
+type Overlay struct{ Guest, Content string }
+
 // Plan is what one sandbox for a workdir gets from the Mac.
 type Plan struct {
 	Flavor  flavor.Flavor
@@ -38,10 +43,11 @@ type Plan struct {
 	// GuestWorkdir is where Workdir is mounted: /work, or Workdir itself
 	// with Options.SamePath.
 	GuestWorkdir string
-	Shares       []Share  // work first
-	Files        []File   // only host files that exist
-	Env          []string // env the agent needs for this sandbox's state layout
-	Notes        []string // things to tell the user, like a worktree being detected
+	Shares       []Share   // work first
+	Overlays     []Overlay // guest files shown with content of their own, over a share's
+	Files        []File    // only host files that exist
+	Env          []string  // env the agent needs for this sandbox's state layout
+	Notes        []string  // things to tell the user, like a worktree being detected
 }
 
 // NewPlan decides the shares and files for a sandbox started in workdir:
@@ -115,7 +121,7 @@ func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*
 	}
 	p.Shares = append(p.Shares, Share{Tag: "work", Host: p.Workdir, Guest: p.GuestWorkdir})
 
-	if main, note := worktreeMainGit(p.Workdir); main != "" {
+	if main, gitdir, written, note := worktreeMainGit(p.Workdir); main != "" {
 		// With SamePath a worktree inside its main repository's folder has
 		// its .git covered by the workdir's own share already.
 		guest, err := guestPath(main)
@@ -126,6 +132,7 @@ func NewPlanWith(workdir, home, stateRoot string, f flavor.Flavor, o Options) (*
 			p.Shares = append(p.Shares, Share{Tag: "gitmain", Host: main, Guest: guest})
 			p.Notes = append(p.Notes, note)
 		}
+		p.fixGitdir(gitdir, written)
 	} else if note != "" {
 		p.Notes = append(p.Notes, note)
 	}
@@ -447,30 +454,66 @@ func sameDir(a, b string) bool {
 // the gitdir is trusted only when git's own back-link agrees: the worktree's
 // directory in the main repository holds a gitdir file naming dir/.git.
 // That file is outside the project, where the agent can't write.
-func worktreeMainGit(dir string) (main, note string) {
+func worktreeMainGit(dir string) (main, gitdir, written, note string) {
 	data, err := os.ReadFile(filepath.Join(dir, ".git"))
 	if err != nil {
-		return "", "" // no .git, or a .git directory: a normal repository or none
+		return "", "", "", "" // no .git, or a .git directory: a normal repository or none
 	}
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	written, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
 	if !ok {
-		return "", ""
+		return "", "", "", ""
 	}
+	gitdir = written
 	if !filepath.IsAbs(gitdir) {
 		gitdir = filepath.Join(dir, gitdir)
 	}
 	gitdir = filepath.Clean(gitdir)
 	main = filepath.Dir(filepath.Dir(gitdir))
 	if filepath.Base(filepath.Dir(gitdir)) != "worktrees" {
-		return "", fmt.Sprintf("warning: %s/.git points at %s, which isn't a git worktree's directory: not sharing it", dir, gitdir)
+		return "", "", "", fmt.Sprintf("warning: %s/.git points at %s, which isn't a git worktree's directory: not sharing it", dir, gitdir)
 	}
 	if fi, err := os.Stat(main); err != nil || !fi.IsDir() { // #nosec G703 -- read-only existence check of the path the user's own .git file names
-		return "", fmt.Sprintf("warning: %s/.git points at %s, which doesn't exist: git won't work inside", dir, gitdir)
+		return "", "", "", fmt.Sprintf("warning: %s/.git points at %s, which doesn't exist: git won't work inside", dir, gitdir)
 	}
 	if !backLinked(gitdir, filepath.Join(dir, ".git")) {
-		return "", fmt.Sprintf("warning: %s/.git points at %s, which doesn't name this worktree back: not sharing %s", dir, gitdir, main)
+		return "", "", "", fmt.Sprintf("warning: %s/.git points at %s, which doesn't name this worktree back: not sharing %s", dir, gitdir, main)
 	}
-	return main, "git worktree: also sharing " + main
+	return main, gitdir, written, "git worktree: also sharing " + main
+}
+
+// fixGitdir overlays the worktree's .git file when the gitdir it names
+// (written, as the file has it) doesn't lead to the worktree's directory
+// (gitdir, on the host) in the guest: a Windows path (C:/...), or a relative
+// one when the worktree is at /work rather than beside its repository.
+func (p *Plan) fixGitdir(gitdir, written string) {
+	guest, ok := p.guestOf(gitdir)
+	if !ok {
+		return
+	}
+	seen := ""
+	switch {
+	case strings.HasPrefix(written, "/"):
+		seen = path.Clean(written)
+	case !filepath.IsAbs(written) && filepath.VolumeName(written) == "":
+		seen = path.Join(p.GuestWorkdir, filepath.ToSlash(written))
+	}
+	if seen != guest {
+		p.Overlays = append(p.Overlays, Overlay{Guest: path.Join(p.GuestWorkdir, ".git"), Content: "gitdir: " + guest + "\n"})
+	}
+}
+
+// guestOf is where the host path host appears in the guest, through the
+// share it's in, if any.
+func (p *Plan) guestOf(host string) (string, bool) {
+	for _, sh := range p.Shares {
+		for _, h := range []string{sh.Host, resolved(sh.Host)} {
+			if withinHost(host, h) {
+				rel, _ := filepath.Rel(h, host)
+				return path.Join(sh.Guest, filepath.ToSlash(rel)), true
+			}
+		}
+	}
+	return "", false
 }
 
 // backLinked says whether the worktree directory gitdir (<main>/worktrees/<name>)
