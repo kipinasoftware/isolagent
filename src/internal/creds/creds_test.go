@@ -98,6 +98,7 @@ func TestKeychain(t *testing.T) {
 	}{
 		{"darwin", []string{"security", "find-generic-password", "-s", "linear-api-key", "-w"}},
 		{"linux", []string{"secret-tool", "lookup", "service", "linear-api-key"}},
+		{"windows", []string{winCred, "linear-api-key"}},
 	}
 	for _, tt := range tests {
 		if got := keychain(tt.goos, "linear-api-key"); !slices.Equal(got, tt.want) {

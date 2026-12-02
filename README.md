@@ -490,7 +490,7 @@ Read on the host when a sandbox starts:
 |---|---|---|
 | Git author | `$GIT_USER_NAME`/`$GIT_USER_EMAIL`, else `git config --global` | `GIT_AUTHOR_*`, `GIT_COMMITTER_*` |
 | GitHub | `$GH_TOKEN`, else `gh auth token` | A placeholder `GH_TOKEN`; the gate injects the real one for `.github.com` (also inside git's Basic auth) |
-| Linear | `$LINEAR_API_KEY`, else the keychain item `linear-api-key` (Linux: Secret Service, see below) | A placeholder; injected for `mcp.linear.app`, `api.linear.app` |
+| Linear | `$LINEAR_API_KEY`, else the keychain item `linear-api-key` (Linux: Secret Service; native Windows: Credential Manager; see below) | A placeholder; injected for `mcp.linear.app`, `api.linear.app` |
 | Cursor API key (optional) | `$CURSOR_API_KEY`, else the keychain item `cursor-api-key` (Linux: Secret Service) | A placeholder; injected for `api2.cursor.sh` only. Without it, the Cursor CLI uses `cursor-agent login`, kept in the state dir |
 | Your own tokens (optional) | `[inject]` in the config names the env var and its hosts; read from `$<VAR>`, else the keychain item named after it in lower case with dashes (`MY_API_KEY`: `my-api-key`; Linux: Secret Service) | A placeholder; injected for those hosts only. For a tool in the image with its own API: an agent plugin, an MCP server, an internal model proxy |
 | Claude subscription token (optional) | `$CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), else the keychain item `claude-code-oauth-token` (Linux: Secret Service) | A placeholder; injected for `api.anthropic.com` only. With it set, the gate decrypts and re-encrypts `api.anthropic.com` traffic on the host to add the token, as it does for GitHub; without it, that traffic stays end to end. Without it, Claude Code uses its own `/login`, kept in the state dir. Set on the host, it applies to every sandbox and replaces that `/login` |
@@ -514,6 +514,23 @@ secret-tool store --label=isolagent-bedrock service bedrock-api-key
 Nothing is asked of the keyring if the variable is set, and a missing `secret-tool`, a locked
 keyring you don't unlock, or a missing item just means "no key", with a note at start saying where
 isolagent looked. On a headless machine without a session keyring, use the environment variables.
+
+**Keeping the keys in the Credential Manager (native Windows).** On Windows (Hyper-V, not WSL2)
+the same items are generic credentials in the Credential Manager, named like the Secret Service
+items. isolagent reads them itself, since no program that comes with Windows prints a stored
+password. `cmdkey` adds them; with `/pass` and no value it asks for the key, so it stays out of
+your shell history:
+
+```bat
+cmdkey /generic:linear-api-key /user:isolagent /pass
+cmdkey /generic:cursor-api-key /user:isolagent /pass
+cmdkey /generic:claude-code-oauth-token /user:isolagent /pass
+cmdkey /generic:anthropic-api-key /user:isolagent /pass
+cmdkey /generic:bedrock-api-key /user:isolagent /pass
+```
+
+The user name isn't used. As elsewhere, an environment variable wins, and a missing credential
+just means "no key", with a note.
 
 When a token can be injected, the sandbox trusts the isolagent CA: it's added to Debian's trust
 store, and `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` are set. The CA's key never leaves
