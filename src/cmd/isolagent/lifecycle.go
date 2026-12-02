@@ -621,7 +621,7 @@ func cleanPlan(flavorName, dir, home, configDir, imagesDir string, cfg *config.C
 		if err != nil {
 			return nil, "", err
 		}
-		candidates = []string{filepath.Join(imagesDir, f.Name+".ext4"), filepath.Join(configDir, "isolagent", "state", f.Name)}
+		candidates = []string{filepath.Join(imagesDir, f.Name+diskExt), filepath.Join(configDir, "isolagent", "state", f.Name)}
 		busy = func(e instance.Entry) bool { return e.Info.Flavor == f.Name }
 	}
 	for _, e := range entries {

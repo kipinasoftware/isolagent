@@ -22,7 +22,7 @@ func imageBuild(args []string) int {
 	fs := flag.NewFlagSet("build", flag.ExitOnError)
 	setUsage(fs)
 	root := repoRoot()
-	out := fs.String("o", "", "output image (default <data>/images/<flavor>.ext4)")
+	out := fs.String("o", "", "output image (default <data>/images/<flavor>"+diskExt+")")
 	kernel := fs.String("kernel", filepath.Join(root, "assets/vmlinux"), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
 	initrd := fs.String("initrd", filepath.Join(root, ".out/initrd.cpio"), "builder initramfs (needs e2fsprogs and GNU tar)")
 	agentd := fs.String("agentd", filepath.Join(root, "bin/agentd"), "Linux agentd binary to install in the image")
@@ -101,7 +101,7 @@ func flavorDir(arg string, cfg func() (*config.Config, error)) (string, error) {
 	return f.Dir, nil
 }
 
-// buildFlavor builds the flavor in dir into out (default: <data>/images/<dir name>.ext4)
+// buildFlavor builds the flavor in dir into out (default: <data>/images/<dir name> plus diskExt)
 // with vm's CPUs, memory and disk size, printing the build's steps.
 func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfig) error {
 	dockerfile, output, err := buildPaths(root, dir, out, kernel, initrd, agentd)
@@ -138,9 +138,10 @@ func buildFlavor(root, dir, out, kernel, initrd, agentd string, vm image.VMConfi
 			return err
 		}
 	}
+	uid, gid := hostIDs()
 	start := time.Now()
 	err = image.BuildImage(context.Background(), output, vm,
-		image.Options{Dockerfile: dockerfile, Agentd: agentd, HostUID: os.Getuid(), HostGID: os.Getgid(), Log: os.Stdout, Kits: kits})
+		image.Options{Dockerfile: dockerfile, Agentd: agentd, HostUID: uid, HostGID: gid, Log: os.Stdout, Kits: kits})
 	if err == nil {
 		err = writeKits(output, man) // only after a build that worked: a failed one keeps the old image and its record
 	}
@@ -184,7 +185,11 @@ func buildPaths(root, dir, out string, inputs ...string) (dockerfile, output str
 		if err := flavor.CheckName(name); err != nil {
 			return "", "", err
 		}
-		output = filepath.Join(imagesDir(), name+".ext4")
+		output = filepath.Join(imagesDir(), name+diskExt)
 	}
 	return dockerfile, output, nil
 }
+
+// diskExt is a built image's file name extension: .ext4, or .vhdx on
+// Windows (see image.DiskExt).
+const diskExt = image.DiskExt

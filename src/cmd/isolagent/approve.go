@@ -223,7 +223,7 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 		if err != nil {
 			continue
 		}
-		e := flavorEntry{Name: f.Name, Agent: agentOf(f.Name), Dir: f.Dir, Image: filepath.Join(imagesDir, f.Name+".ext4")}
+		e := flavorEntry{Name: f.Name, Agent: agentOf(f.Name), Dir: f.Dir, Image: filepath.Join(imagesDir, f.Name+diskExt)}
 		fromSettings(&e, f.Settings, nil)
 		if fi, err := os.Stat(e.Image); err == nil {
 			e.ImageBuilt, e.ImageStale = true, changedSince(f.Dir, fi.ModTime())

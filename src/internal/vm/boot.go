@@ -82,3 +82,7 @@ func checkShares(shares []Share) error {
 	}
 	return nil
 }
+
+// DiskDev is Config.Disk's device in the guest: /dev/vda (virtio) on macOS
+// and Linux, /dev/sda (Hyper-V's synthetic SCSI) on Windows.
+const DiskDev = rootDev

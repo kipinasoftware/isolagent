@@ -78,7 +78,7 @@ var descriptions = map[string]string{
 	"ports":      "publish sandbox ports on the host's 127.0.0.1, or stop publishing them (--rm); with neither, list them",
 	"egress-log": "follow a sandbox's egress log, or summarize it",
 	"logs":       "print a sandbox's supervisor log, or its guest console log, to debug a crash",
-	"build":      "build a flavor's Dockerfile into <data>/images/<flavor>.ext4, without Docker; --project: the project's own flavor",
+	"build":      "build a flavor's Dockerfile into an image in <data>/images, without Docker; --project: the project's own flavor",
 	"shell":      "an interactive shell in a throwaway VM",
 	"prune":      "remove what crashed supervisors left behind",
 	"clean":      "delete a flavor's image and agent state, including the agent login; in a project with its own flavor, its image",

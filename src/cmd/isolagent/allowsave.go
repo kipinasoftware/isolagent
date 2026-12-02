@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
 )
@@ -73,7 +72,7 @@ func saveAllows(path string, rules []string) ([]string, error) {
 // readRegular reads path without following a symlink or blocking on a FIFO.
 // No file is empty content.
 func readRegular(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- the project file, checked below
+	f, err := openNoFollow(path) // the project file, checked below
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

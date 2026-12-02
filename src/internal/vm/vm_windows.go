@@ -15,6 +15,7 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"github.com/Microsoft/go-winio/pkg/guid"
+	"golang.org/x/sys/windows"
 
 	"github.com/kipinasoftware/isolagent/internal/proto"
 )
@@ -39,6 +40,7 @@ type Timings struct {
 type Machine struct {
 	sys     hcsSystem
 	vmID    guid.GUID
+	disk    string        // the disk file, which the VM's worker process holds a while after it stops
 	console net.Listener  // the named pipe HCS connects the serial port to
 	stopped chan struct{} // closed when the serial pipe closes: the VM is gone
 	agent   *agent
@@ -86,11 +88,18 @@ func Start(cfg Config) (*Machine, error) {
 		if err := makeVHD(files.disk); err != nil {
 			return nil, fmt.Errorf("disk: %w", err)
 		}
-		if err := hcsGrantVMAccess(id.String(), files.disk); err != nil {
+		// A differencing VHDX (a run's clone of an image) also needs its parents.
+		chain, err := diskChain(files.disk)
+		if err != nil {
 			return nil, fmt.Errorf("disk: %w", err)
 		}
+		for _, p := range chain {
+			if err := hcsGrantVMAccess(id.String(), p); err != nil {
+				return nil, fmt.Errorf("disk: %w", err)
+			}
+		}
 	}
-	m := &Machine{stopped: make(chan struct{})}
+	m := &Machine{stopped: make(chan struct{}), disk: files.disk}
 	fail := func(err error) (*Machine, error) {
 		m.close()
 		return nil, err
@@ -221,7 +230,41 @@ func (m *Machine) close() {
 		if m.console != nil {
 			m.console.Close() // ends copyConsole's Accept if HCS never connected
 		}
+		if m.disk != "" {
+			if err := waitReleased(m.disk, releaseTimeout); err != nil {
+				Logf("%v", err)
+			}
+		}
 	})
+}
+
+// releaseTimeout is how long close waits for Hyper-V to let go of the disk.
+const releaseTimeout = 10 * time.Second
+
+// waitReleased waits until nothing else has path open: the VM's worker
+// process lets go of its disk a moment after the VM stops, and until then
+// the caller couldn't rename the image it built or remove a run's clone.
+func waitReleased(path string, timeout time.Duration) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		// No sharing: this fails while any other handle is open.
+		h, err := windows.CreateFile(p, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		if err == nil {
+			windows.CloseHandle(h)
+			return nil
+		}
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return nil // gone, or something waiting won't fix
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s is still in use %v after the VM stopped", path, timeout)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func (m *Machine) Hello() proto.Hello { return m.agent.hello }
@@ -261,7 +304,24 @@ func (m *Machine) Run(h proto.SessionHeader, stdin io.Reader, out io.Writer) (in
 // such as proto.GuestPort. The listener is bound to this VM's runtime ID: a
 // wildcard one never sees the guest's connections.
 func (m *Machine) Listen(port uint32) (net.Listener, error) {
-	return winio.ListenHvsock(&winio.HvsockAddr{VMID: m.vmID, ServiceID: winio.VsockServiceID(port)})
+	ln, err := winio.ListenHvsock(&winio.HvsockAddr{VMID: m.vmID, ServiceID: winio.VsockServiceID(port)})
+	if err != nil {
+		return nil, err
+	}
+	return closedListener{ln}, nil
+}
+
+// closedListener reports Accept on a closed listener as net.ErrClosed, as
+// the standard library's listeners do and callers check for; go-winio
+// reports its own winio.ErrFileClosed.
+type closedListener struct{ net.Listener }
+
+func (l closedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if errors.Is(err, winio.ErrFileClosed) {
+		err = fmt.Errorf("%w: %w", net.ErrClosed, err)
+	}
+	return c, err
 }
 
 // Shutdown asks agentd to power the guest off and waits for the VM to stop.

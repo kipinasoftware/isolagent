@@ -168,7 +168,7 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 		}
 	}()
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGWINCH)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, sigWinch)
 	defer signal.Stop(sigs)
 
 	tick := time.NewTicker(interval)
@@ -199,7 +199,7 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 				t.showProcs(r) // fill the panel now, not at the next tick
 			}
 		case s := <-sigs:
-			if s != syscall.SIGWINCH {
+			if s != sigWinch {
 				return 0
 			}
 		case <-tick.C:

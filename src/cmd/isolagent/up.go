@@ -180,7 +180,7 @@ func upOpts(args []string) (o sandboxOpts, env hostEnv, u *upMode, asJSON bool, 
 	}
 	u = &upMode{}
 	flavorName := fs.String("flavor", "claude-sandbox", "the sandbox flavor")
-	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>.ext4)")
+	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>"+diskExt+")")
 	fs.DurationVar(&u.idle, "idle-timeout", 0, "stop the sandbox after this long with no open sessions, e.g. 30m (default: never)")
 	fs.BoolVar(&u.noProjectFile, "no-project-file", false, "start without the project's .isolagent.toml, approved or not")
 	fs.BoolVar(&asJSON, "json", false, "print the result as one JSON object: the sandbox, or why it wasn't started")
@@ -259,7 +259,7 @@ func startSupervisor(args []string, progress io.Writer) (upReport, error) {
 	defer resR.Close()
 	cmd := exec.Command(exe, append([]string{superviseCmd}, args...)...) // #nosec G204 G702 -- this binary, with the arguments it was given
 	cmd.ExtraFiles = []*os.File{logW, resW}                              // fds 3 and 4 there
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = detachAttr()
 	err = cmd.Start()
 	logW.Close()
 	resW.Close()
@@ -339,9 +339,4 @@ func supervise(args []string) int {
 	code := sandbox(o, env)
 	u.report(upReport{Code: code, Failure: &upFailure{Error: "the start failed"}}) // only if nothing was reported
 	return code
-}
-
-func isPipe(fd int) bool {
-	var st syscall.Stat_t
-	return syscall.Fstat(fd, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFIFO
 }

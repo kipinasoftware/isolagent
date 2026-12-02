@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kipinasoftware/isolagent/internal/proto"
+	"github.com/kipinasoftware/isolagent/internal/vm"
 )
 
 // Guest runs one build step in the builder VM as a session without a
@@ -61,13 +62,13 @@ type Kit struct {
 // card starts down, and busybox's DHCP client loops forever on a down card,
 // hence the link-up and the timeout.
 const (
-	setupScript = `mkfs.ext4 -q -F /dev/vda && mkdir -p /target && mount /dev/vda /target &&
+	setupScript = `mkfs.ext4 -q -F ` + vm.DiskDev + ` && mkdir -p /target && mount ` + vm.DiskDev + ` /target &&
 ip link set eth0 up && timeout 30 udhcpc -i eth0 -n -q`
 	// The same without the network card, for a builder that reaches the network
 	// through the proxy. DHCP is what makes /etc/resolv.conf, which mountScript
 	// bind-mounts, so here it's an empty file: programs get names resolved by
 	// the proxy, not by DNS.
-	setupScriptNoNIC = `mkfs.ext4 -q -F /dev/vda && mkdir -p /target && mount /dev/vda /target && touch /etc/resolv.conf`
+	setupScriptNoNIC = `mkfs.ext4 -q -F ` + vm.DiskDev + ` && mkdir -p /target && mount ` + vm.DiskDev + ` /target && touch /etc/resolv.conf`
 	// resolv.conf is bind-mounted, as Docker does, so the builder's DNS server isn't left in the image.
 	mountScript = `for d in proc sys dev etc; do mkdir -p /target/$d; done &&
 mount -t proc proc /target/proc && mount -t sysfs sys /target/sys &&
@@ -92,7 +93,7 @@ find / -xdev -group "$old_gid" -exec chgrp -h "$gid" {} +`
 )
 
 // Build runs a Dockerfile in the builder VM behind guest, which has an empty
-// disk as /dev/vda and a network (a NAT card, or the proxy of opts.ProxyEnv). The finished filesystem is left on
+// disk as vm.DiskDev and a network (a NAT card, or the proxy of opts.ProxyEnv). The finished filesystem is left on
 // that disk; the caller shuts the VM down.
 func Build(ctx context.Context, guest Guest, opts Options) error {
 	data, ins, err := readDockerfile(opts.Dockerfile)
@@ -482,7 +483,7 @@ func (b *builder) copy(in Instruction) error {
 		return fmt.Errorf("--chown=%s: give both user and group, like user:group", owner)
 	}
 	if mode == "" {
-		mode = fmt.Sprintf("%o", fi.Mode().Perm())
+		mode = fmt.Sprintf("%o", copyMode(fi))
 	}
 	// The paths go to the script as arguments, never pasted into it, so odd file names can't break it.
 	return b.inImage(`mkdir -p "$(dirname "$1")" && cat > "$1" && chown "$2" "$1" && chmod "$3" "$1"`, f, path.Clean(dest), owner, mode)

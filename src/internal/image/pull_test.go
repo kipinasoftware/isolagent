@@ -132,7 +132,7 @@ func TestGuestPlatform(t *testing.T) {
 	tests := []struct{ goos, arch string }{
 		{"darwin", "arm64"},
 		{"linux", "amd64"},
-		{"windows", "arm64"},
+		{"windows", "amd64"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.goos, func(t *testing.T) {

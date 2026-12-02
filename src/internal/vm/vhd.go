@@ -114,14 +114,29 @@ func isVHD(f *os.File) (bool, int64, error) {
 	return true, fi.Size() - vhdFooterSize, nil
 }
 
+// vhdxSignature starts every VHDX file (its file type identifier).
+var vhdxSignature = []byte("vhdxfile")
+
+// isVHDX reports whether the file is a VHDX (dynamic or differencing).
+func isVHDX(f *os.File) (bool, error) {
+	sig := make([]byte, len(vhdxSignature))
+	if _, err := f.ReadAt(sig, 0); err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return bytes.Equal(sig, vhdxSignature), nil
+}
+
 // makeVHD appends a fixed-VHD footer to the raw disk image at path, unless it
-// already has one.
+// already has one or is a VHDX.
 func makeVHD(path string) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if x, err := isVHDX(f); err != nil || x {
+		return err
+	}
 	ok, size, err := isVHD(f)
 	if err != nil || ok {
 		return err

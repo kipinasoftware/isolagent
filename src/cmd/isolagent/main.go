@@ -100,7 +100,7 @@ func run(args []string) int {
 		return 1
 	}
 	flavorName := fs.String("flavor", "claude-sandbox", "the sandbox flavor")
-	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>.ext4)")
+	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>"+diskExt+")")
 	cont := fs.Bool("c", false, "continue the newest agent session")
 	session := fs.String("s", "", "resume the agent session with this id")
 	shellOnly := fs.Bool("shell", false, "start zsh instead of the agent")
@@ -186,7 +186,7 @@ func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image
 	}
 	o.image, o.dirArgs, o.managed = image, fs.Args(), true
 	if o.image == "" {
-		o.image = filepath.Join(imagesDir(), f.Name+".ext4")
+		o.image = filepath.Join(imagesDir(), f.Name+diskExt)
 	}
 	return f, nil
 }
@@ -635,7 +635,7 @@ func buildCommand(o sandboxOpts, plan *instance.Plan) string {
 	case plan == nil:
 	case o.projectFlavor != nil:
 		return "isolagent build --project"
-	case o.image == filepath.Join(imagesDir(), plan.Flavor.Name+".ext4"):
+	case o.image == filepath.Join(imagesDir(), plan.Flavor.Name+diskExt):
 		return "isolagent build " + plan.Flavor.Name
 	}
 	return "isolagent build <flavor>"
@@ -887,7 +887,7 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 	// SIGWINCH: the window was resized. SIGHUP/SIGTERM/SIGINT: the terminal
 	// closed or someone killed us; closing conn makes agentd hang up the shell.
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGWINCH, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	signal.Notify(sigs, sigWinch, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigs)
 	resize := make(chan winsize)
 	stopped := make(chan syscall.Signal, 1)
@@ -896,7 +896,7 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 		for {
 			select {
 			case s := <-sigs:
-				if s == syscall.SIGWINCH {
+				if s == sigWinch {
 					r, c := termSize(fd)
 					resize <- winsize{r, c}
 					continue
@@ -1044,16 +1044,16 @@ func termSize(fd int) (rows, cols uint16) {
 // built and exactly one other flavor's is; else "". A project flavor's image
 // (it has a .flavor file next to it) and run clones (.name.run-pid) don't count.
 func onlyBuiltFlavor(dir, def string) string {
-	if _, err := os.Stat(filepath.Join(dir, def+".ext4")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, def+diskExt)); err == nil {
 		return ""
 	}
-	imgs, _ := filepath.Glob(filepath.Join(dir, "*.ext4"))
+	imgs, _ := filepath.Glob(filepath.Join(dir, "*"+diskExt))
 	var names []string
 	for _, img := range imgs {
 		if _, err := os.Stat(img + ".flavor"); err == nil || strings.HasPrefix(filepath.Base(img), ".") {
 			continue
 		}
-		names = append(names, strings.TrimSuffix(filepath.Base(img), ".ext4"))
+		names = append(names, strings.TrimSuffix(filepath.Base(img), diskExt))
 	}
 	if len(names) != 1 {
 		return ""
