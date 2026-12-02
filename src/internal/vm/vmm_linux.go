@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -92,13 +93,18 @@ func (f finder) virtiofsd() (string, error) {
 // virtiofsd 1.11, and 1.10 (Ubuntu 24.04's) stops with a usage error on it.
 // The share is refused rather than served without the flag: the guest mounts
 // it ro too, but the host's refusal is what holds if the guest is compromised.
-func virtiofsdReadOnlyErr(path, help string) error {
+// script is the install script to point at, or "" if it wasn't found.
+func virtiofsdReadOnlyErr(path, help, script string) error {
 	if strings.Contains(help, "--readonly") {
 		return nil
 	}
+	run := "isolagent's scripts/install-virtiofsd.sh"
+	if script != "" {
+		run = script
+	}
 	return fmt.Errorf("read-only shares need virtiofsd 1.11 or later, and %s is older (it has no --readonly)\n"+
-		"hint: run scripts/install-virtiofsd.sh from isolagent's directory: it downloads virtiofsd's static release "+
-		"into ~/.local/bin, which isolagent prefers; or set %s to a newer virtiofsd", path, envVirtiofsd)
+		"hint: run %s: it installs virtiofsd's static release where isolagent finds it first; "+
+		"or set %s to a newer virtiofsd", path, run, envVirtiofsd)
 }
 
 // checkVirtiofsdReadOnly runs virtiofsd --help to see if it supports read-only
@@ -108,7 +114,25 @@ func checkVirtiofsdReadOnly(path string) error {
 	if err != nil {
 		return fmt.Errorf("%s --help: %w: %s", path, err, strings.TrimSpace(string(out)))
 	}
-	return virtiofsdReadOnlyErr(path, string(out))
+	return virtiofsdReadOnlyErr(path, string(out), installScript())
+}
+
+// installScript is scripts/install-virtiofsd.sh in isolagent's directory, the
+// parent of the one holding the (symlink-resolved) binary: the repository, the
+// release tarball, or /usr/lib/isolagent for the .deb. "" if it isn't there.
+func installScript() string {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(filepath.Dir(exe)), "scripts", "install-virtiofsd.sh")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 // virtiofsdArgs shares sh.Path over the vhost-user socket sock. virtiofsd runs

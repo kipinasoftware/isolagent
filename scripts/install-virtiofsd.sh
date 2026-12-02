@@ -5,10 +5,14 @@
 # Read-only shares need virtiofsd 1.11 or later (--readonly). When the one we
 # end up with is older (Ubuntu 24.04 ships 1.10), virtiofsd's own static
 # release is downloaded into BINDIR (default ~/.local/bin), where isolagent
-# looks before the distribution's paths. Where AppArmor restricts unprivileged
-# user namespaces (Ubuntu 24.04+), that binary gets a profile allowing them,
-# like the one Ubuntu's package ships for /usr/libexec/virtiofsd; without it,
-# virtiofsd can't enter its sandbox.
+# looks before the distribution's paths.
+#
+# Where AppArmor restricts unprivileged user namespaces (Ubuntu 24.04+),
+# virtiofsd can't enter its sandbox without a profile allowing them, like the
+# one Ubuntu's package ships for /usr/libexec/virtiofsd. There the binary goes
+# to /usr/local/bin instead, with such a profile: only root can replace it. A
+# profile on a binary the user can write would let any process of theirs swap
+# it and get unrestricted user namespaces, undoing the restriction.
 set -eu
 
 # virtiofsd's static x86_64 build, attached to its GitLab release.
@@ -18,6 +22,8 @@ static_sha256=2e4fe9571f492b00baa34bc4e708e950039c5da05b830b31a8d179cb6ac8978e
 static_member=target/x86_64-unknown-linux-musl/release/virtiofsd
 
 bindir=${BINDIR:-$HOME/.local/bin}
+# Where userns is restricted: root-owned, and on PATH, so isolagent finds it.
+system_bindir=/usr/local/bin
 
 sudo=
 [ "$(id -u)" -eq 0 ] || sudo=sudo
@@ -75,29 +81,41 @@ install_static() {
 			exit 1
 		fi
 	done
-	echo "virtiofsd: downloading the static $static_version release to $bindir"
+	if userns_restricted; then
+		if ! command -v apparmor_parser >/dev/null 2>&1; then
+			echo "virtiofsd: AppArmor restricts user namespaces, but apparmor_parser is missing: see \"Ubuntu and AppArmor\" in the README" >&2
+			exit 1
+		fi
+		dest=$system_bindir
+		as=$sudo
+	else
+		dest=$bindir
+		as=
+	fi
+	echo "virtiofsd: downloading the static $static_version release to $dest"
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' EXIT
 	curl -fsSL -o "$tmp/virtiofsd.zip" "$static_url"
 	echo "$static_sha256  $tmp/virtiofsd.zip" | sha256sum -c --quiet -
 	unzip -q -d "$tmp" "$tmp/virtiofsd.zip" "$static_member"
-	mkdir -p "$bindir"
-	install -m 755 "$tmp/$static_member" "$bindir/virtiofsd.tmp"
-	mv "$bindir/virtiofsd.tmp" "$bindir/virtiofsd"
-	if [ "$bindir" != "$HOME/.local/bin" ]; then
-		echo "note: isolagent looks for virtiofsd on PATH and in ~/.local/bin: put $bindir on PATH or set ISOLAGENT_VIRTIOFSD=$bindir/virtiofsd"
+	$as mkdir -p "$dest"
+	$as install -m 755 "$tmp/$static_member" "$dest/virtiofsd.tmp"
+	$as mv "$dest/virtiofsd.tmp" "$dest/virtiofsd"
+	installed=$dest/virtiofsd
+	if [ "$dest" = "$system_bindir" ]; then
+		allow_userns "$installed"
+	elif [ "$dest" != "$HOME/.local/bin" ]; then
+		echo "note: isolagent looks for virtiofsd on PATH and in ~/.local/bin: put $dest on PATH or set ISOLAGENT_VIRTIOFSD=$dest/virtiofsd"
 	fi
-	allow_userns "$bindir/virtiofsd"
 }
 
-# allow_userns gives one binary an AppArmor profile that lets it create user
-# namespaces, where the kernel restricts them. Other programs stay restricted.
+userns_restricted() {
+	[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]
+}
+
+# allow_userns gives one root-owned binary an AppArmor profile that lets it
+# create user namespaces. Other programs stay restricted.
 allow_userns() {
-	[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] || return 0
-	if ! command -v apparmor_parser >/dev/null 2>&1; then
-		echo "warning: AppArmor restricts user namespaces, but apparmor_parser is missing: see \"Ubuntu and AppArmor\" in the README to allow them for $1" >&2
-		return 0
-	fi
 	profile=/etc/apparmor.d/isolagent-virtiofsd
 	echo "virtiofsd: allowing user namespaces for $1 with the AppArmor profile $profile"
 	printf '%s\n' \
@@ -134,7 +152,7 @@ if command -v apt-get >/dev/null 2>&1 && { ! command -v newuidmap >/dev/null 2>&
 	$sudo apt-get install -y uidmap unzip
 fi
 install_static
-# An older virtiofsd on PATH would still win over ~/.local/bin.
-if fsd=$(find_virtiofsd) && ! supports_readonly "$fsd"; then
-	echo "warning: isolagent will still find $fsd first, which is older than 1.11: set ISOLAGENT_VIRTIOFSD=$bindir/virtiofsd" >&2
+# Another virtiofsd earlier in the search order would still win.
+if fsd=$(find_virtiofsd) && [ "$fsd" != "$installed" ]; then
+	echo "warning: isolagent will find $fsd before $installed: remove it, or set ISOLAGENT_VIRTIOFSD=$installed" >&2
 fi

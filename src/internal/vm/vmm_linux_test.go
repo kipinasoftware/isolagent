@@ -484,14 +484,18 @@ func TestStartReportsVirtiofsdFailure(t *testing.T) {
 }
 
 func TestVirtiofsdReadOnlyErr(t *testing.T) {
-	if err := virtiofsdReadOnlyErr("/v", fakeVirtiofsdHelp); err != nil {
+	if err := virtiofsdReadOnlyErr("/v", fakeVirtiofsdHelp, ""); err != nil {
 		t.Errorf("1.11+: err = %v", err)
 	}
 	old := strings.Replace(fakeVirtiofsdHelp, "--readonly", "--thread-pool-size", 1)
-	err := virtiofsdReadOnlyErr("/usr/libexec/virtiofsd", old)
+	err := virtiofsdReadOnlyErr("/usr/libexec/virtiofsd", old, "/usr/lib/isolagent/scripts/install-virtiofsd.sh")
 	if err == nil || !strings.Contains(err.Error(), "virtiofsd 1.11 or later") || !strings.Contains(err.Error(), "/usr/libexec/virtiofsd") ||
-		!strings.Contains(err.Error(), "install-virtiofsd.sh") {
-		t.Errorf("1.10: err = %v", err)
+		!strings.Contains(err.Error(), "run /usr/lib/isolagent/scripts/install-virtiofsd.sh:") {
+		t.Errorf("1.10, script found: err = %v", err)
+	}
+	err = virtiofsdReadOnlyErr("/usr/libexec/virtiofsd", old, "")
+	if err == nil || !strings.Contains(err.Error(), "run isolagent's scripts/install-virtiofsd.sh:") {
+		t.Errorf("1.10, no script: err = %v", err)
 	}
 }
 
