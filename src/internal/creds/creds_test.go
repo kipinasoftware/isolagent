@@ -56,6 +56,21 @@ func TestCollectMissingSources(t *testing.T) {
 	}
 }
 
+// Ubuntu 22.04's gh 2.4 is logged in but has no auth token command: say
+// that, not "not logged in".
+func TestCollectGhTooOld(t *testing.T) {
+	run := func(name string, args ...string) (string, error) {
+		if name == "gh" { // the error on stdout, as that gh does into a pipe
+			return `unknown command "token" for "gh auth"`, errors.New("exit status 1")
+		}
+		return "", errors.New("exec: not found")
+	}
+	r := collect(run, noEnv, "linux", Sources{})
+	if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "too old for 'gh auth token'") }) {
+		t.Errorf("notes %q, want gh too old", r.Notes)
+	}
+}
+
 func TestCollectEnvWins(t *testing.T) {
 	env := map[string]string{"GH_TOKEN": "from-env", "GIT_USER_NAME": "Env Name", "GIT_USER_EMAIL": "env@example.com"}
 	r := collect(fakeRun(everything), func(k string) string { return env[k] }, "darwin", Sources{})

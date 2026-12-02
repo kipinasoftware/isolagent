@@ -158,6 +158,21 @@ func badToken(envKey, v string) string {
 
 func collect(run Runner, getenv func(string) string, goos string, src Sources) Result {
 	var r Result
+	// ghFailed is what a failed gh auth token said, so a gh too old to have
+	// it (before 2.17, like Ubuntu 22.04's 2.4) isn't reported as logged out.
+	// That gh prints the error on stdout when stdout isn't a terminal, so the
+	// output counts too; it is only kept when the command failed, so it is
+	// never a token.
+	var ghFailed string
+	run = func(run Runner) Runner {
+		return func(name string, args ...string) (string, error) {
+			v, err := run(name, args...)
+			if name == "gh" && err != nil {
+				ghFailed = v + "\n" + err.Error()
+			}
+			return v, err
+		}
+	}(run)
 	// fromSource is set for a secret that has a [secrets] command, whose own
 	// note replaces the "no …" note about the keychain or gh.
 	fromSource := map[string]bool{}
@@ -191,6 +206,8 @@ func collect(run Runner, getenv func(string) string, goos string, src Sources) R
 		} else {
 			r.Env = append(r.Env, "GH_TOKEN="+v)
 		}
+	} else if strings.Contains(ghFailed, `unknown command "token"`) {
+		missing("GH_TOKEN", "no GitHub token: this gh is too old for 'gh auth token' (needs 2.17 or later): update gh, or set GH_TOKEN; until then gh and git push won't be authenticated")
 	} else {
 		missing("GH_TOKEN", "no GitHub token (gh missing or not logged in): gh and git push won't be authenticated")
 	}
