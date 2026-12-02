@@ -56,10 +56,11 @@ func Start(cfg Config) (*Machine, error) {
 	switch {
 	case cfg.NAT:
 		return nil, errors.New("a NAT network card is not supported on Windows yet")
-	case len(cfg.Shares) > 0:
-		return nil, errors.New("shared folders are not supported on Windows yet")
 	case cfg.Disk != "":
 		return nil, errors.New("a disk image is not supported on Windows yet")
+	}
+	if err := checkShares(cfg.Shares); err != nil {
+		return nil, err
 	}
 	// HCS opens the kernel and initrd itself, so they need absolute paths.
 	kernel, err := filepath.Abs(cfg.Kernel)
@@ -163,6 +164,7 @@ func computeSystemDoc(cfg Config, kernel, initrd, cmdline, pipe string) map[stri
 			},
 			"Devices": map[string]any{
 				"ComPorts": map[string]any{"0": map[string]any{"NamedPipe": pipe}},
+				"Plan9":    map[string]any{"Shares": plan9Shares(cfg.Shares)},
 				"HvSocket": map[string]any{
 					"HvSocketConfig": map[string]any{
 						"DefaultBindSecurityDescriptor":    sd,
@@ -260,4 +262,28 @@ func (m *Machine) Shutdown() error {
 	case <-time.After(shutdownTimeout):
 		return fmt.Errorf("guest did not power off within %v", shutdownTimeout)
 	}
+}
+
+// Plan 9 share flags in the HCS schema (hcsshim's values).
+const (
+	plan9ReadOnly      = 0x1 // the host's server refuses writes
+	plan9LinuxMetadata = 0x4 // keep Linux owners and modes, in NTFS extended attributes
+)
+
+// plan9Shares are cfg's shares for the VM's Plan 9 device. Hyper-V serves
+// them all on proto.Plan9Port, each under its tag; agentd mounts one with
+// the "mount9p" op.
+func plan9Shares(shares []Share) []map[string]any {
+	out := []map[string]any{}
+	for _, sh := range shares {
+		flags := plan9LinuxMetadata
+		if sh.ReadOnly {
+			flags |= plan9ReadOnly
+		}
+		out = append(out, map[string]any{
+			"Name": sh.Tag, "AccessName": sh.Tag, "Path": sh.Path,
+			"Port": proto.Plan9Port, "Flags": flags,
+		})
+	}
+	return out
 }

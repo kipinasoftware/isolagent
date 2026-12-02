@@ -69,6 +69,13 @@ type Hello struct {
 // (SessionHeader.SeparateStderr).
 const FeatureStderr = "stderr"
 
+// FeaturePlan9: agentd mounts Plan 9 shares from the host (op "mount9p").
+const FeaturePlan9 = "plan9"
+
+// Plan9Port is the vsock port of the host's Plan 9 file server on Windows:
+// Hyper-V serves every share of a VM there, told apart by name (aname).
+const Plan9Port = 564
+
 type Request struct {
 	ID   int      `json:"id"`
 	Op   string   `json:"op"` // "ping", "exec", "poweroff", "stats", ...

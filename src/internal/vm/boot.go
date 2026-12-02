@@ -24,7 +24,8 @@ type Config struct {
 	// NAT gives the guest a network card with NAT to the outside. Only the
 	// image builder sets it: runtime VMs have no network card at all.
 	NAT bool
-	// Shares are Mac folders the guest can mount with mount -t virtiofs <tag> <dir>.
+	// Shares are host folders the guest can mount with mount -t virtiofs <tag> <dir>,
+	// or on Windows, where they are Plan 9 shares, with agentd's "mount9p" op.
 	Shares []Share
 }
 
