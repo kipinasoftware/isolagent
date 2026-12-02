@@ -258,9 +258,11 @@ func startSupervisor(args []string, progress io.Writer) (upReport, error) {
 	}
 	defer resR.Close()
 	cmd := exec.Command(exe, append([]string{superviseCmd}, args...)...) // #nosec G204 G702 -- this binary, with the arguments it was given
-	cmd.ExtraFiles = []*os.File{logW, resW}                              // fds 3 and 4 there
-	cmd.SysProcAttr = detachAttr()
-	err = cmd.Start()
+	stop, cleanup, err := passPipes(cmd, logW, resW)
+	if err == nil {
+		err = cmd.Start()
+		cleanup()
+	}
 	logW.Close()
 	resW.Close()
 	if err != nil {
@@ -290,7 +292,7 @@ func startSupervisor(args []string, progress io.Writer) (upReport, error) {
 	select {
 	case got = <-result:
 	case s := <-sigs:
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = stop()
 		return rep, fmt.Errorf("got %v: the sandbox is stopped once it has started", s)
 	}
 	// Its last lines, which it wrote before the report.
@@ -312,16 +314,13 @@ func startSupervisor(args []string, progress io.Writer) (upReport, error) {
 // supervise is the supervisor up starts (superviseCmd): the sandbox itself,
 // reporting to up over the two pipes it was given.
 func supervise(args []string) int {
-	// os.NewFile never returns nil for these, so check they're up's pipes.
-	if !isPipe(3) || !isPipe(4) {
+	sigs := make(chan os.Signal, 1)
+	progress, result, ok := upPipes(sigs)
+	if !ok {
 		log.Printf("%s is isolagent up's own; run isolagent up", superviseCmd)
 		return 2
 	}
-	// Not for the processes this one starts: the VMM would hold up's pipes open.
-	syscall.CloseOnExec(3)
-	syscall.CloseOnExec(4)
-	out := &reportWriter{f: os.NewFile(3, "up-progress")}
-	result := os.NewFile(4, "up-report")
+	out := &reportWriter{f: progress}
 	setLogOutput(out)
 	o, env, u, _, ok := upOpts(args)
 	if !ok {
@@ -334,7 +333,7 @@ func supervise(args []string) int {
 	// No terminal can hang up on it; isolagent down is how it stops, and a
 	// plain kill stops it as cleanly.
 	signal.Ignore(syscall.SIGHUP)
-	u.sigs = make(chan os.Signal, 1)
+	u.sigs = sigs
 	signal.Notify(u.sigs, syscall.SIGTERM, syscall.SIGINT)
 	code := sandbox(o, env)
 	u.report(upReport{Code: code, Failure: &upFailure{Error: "the start failed"}}) // only if nothing was reported

@@ -122,9 +122,11 @@ func Names(c *config.Config) ([]string, error) {
 }
 
 // ForImage finds the flavor of a built image from its file name, e.g.
-// images/claude-sandbox.ext4 is claude-sandbox.
+// images/claude-sandbox.ext4 (.vhdx on Windows) is claude-sandbox: a
+// flavor name has no dots, so the extension is whatever follows the last.
 func ForImage(image string, c *config.Config) (Flavor, error) {
-	f, err := Get(strings.TrimSuffix(filepath.Base(image), ".ext4"), c)
+	base := filepath.Base(image)
+	f, err := Get(strings.TrimSuffix(base, filepath.Ext(base)), c)
 	if err != nil {
 		return Flavor{}, fmt.Errorf("%s: %w", image, err)
 	}

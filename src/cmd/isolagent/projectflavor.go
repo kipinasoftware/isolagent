@@ -135,7 +135,7 @@ func ensureImage(img, dir, digest string, in io.Reader, out io.Writer) error {
 		return nil
 	}
 	root := repoRoot()
-	return buildProjectImage(img, dir, digest, filepath.Join(root, "assets/vmlinux"), filepath.Join(root, ".out/initrd.cpio"),
+	return buildProjectImage(img, dir, digest, filepath.Join(root, kernelAsset), filepath.Join(root, ".out/initrd.cpio"),
 		filepath.Join(root, "bin/agentd"), image.VMConfig{CPUs: 4, MemoryMiB: 4096, DiskGiB: 8})
 }
 

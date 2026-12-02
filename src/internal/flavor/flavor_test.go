@@ -50,6 +50,9 @@ func TestForImage(t *testing.T) {
 	if f, err := ForImage("/repo/images/claude-sandbox.ext4", cfg(nil)); err != nil || f.Name != "claude-sandbox" {
 		t.Errorf("got %+v, %v", f, err)
 	}
+	if f, err := ForImage(filepath.Join("data", "images", "opencode-sandbox.vhdx"), cfg(nil)); err != nil || f.Name != "opencode-sandbox" {
+		t.Errorf("Windows image: %+v, %v", f, err)
+	}
 	if _, err := ForImage("images/mystery.ext4", cfg(nil)); err == nil || !strings.Contains(err.Error(), `flavor "mystery": the name must start with an agent`) {
 		t.Errorf("unknown flavor: %v", err)
 	}
