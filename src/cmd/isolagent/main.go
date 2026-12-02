@@ -700,6 +700,9 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 		}
 		gw.proxy.Note(r, "added by [bedrock] until this sandbox stops")
 	}
+	if vm.Plan9Shares {
+		plan.GitConfig = plan9GitConfig(creds.Run)
+	}
 	pr.Step("mounting the project and the agent's state")
 	if err := instance.Setup(m, plan, pr); err != nil {
 		return nil, gw, err

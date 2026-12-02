@@ -58,7 +58,9 @@ const (
 	hostsScript = `[ -f /etc/hosts ] || printf '127.0.0.1 localhost sandbox\n::1 localhost ip6-localhost ip6-loopback\n' > /etc/hosts
 grep -qw proxy /etc/hosts || echo '127.0.0.1 proxy' >> /etc/hosts`
 	// An overlay's content (stdin) goes in a root-owned, read-only file of its
-	// own ( numbers them), bind-mounted over the share's file 	// Pushed files are root's.
+	// own ( numbers them), bind-mounted over the share's file 	// A git setting for every user of the guest, if it has git.
+	gitConfigScript = `command -v git >/dev/null || exit 0; git config --system "$1" "$2"`
+	// Pushed files are root's.
 	overlayScript = `mkdir -p /run/isolagent && f=/run/isolagent/overlay$2 && cat > "$f" && chmod 444 "$f" && mount -o bind "$f" "$1"`
 	// Pushed files are root's, so the agent can't change them. Mode 0644,
 	// not 0444: the entrypoint copies them into the state dir, and copies of
@@ -78,7 +80,7 @@ func (p *Plan) VMShares() []vm.Share {
 	return out
 }
 
-// Setup mounts the plan's shares and overlays and pushes its files into the running guest,
+// Setup mounts the plan's shares and overlays, sets its git config and pushes its files into the running guest,
 // as root, before the agent starts.
 func Setup(g Guest, p *Plan, log io.Writer) error {
 	if err := asRoot(g, log, hostsScript, nil); err != nil {
@@ -96,6 +98,11 @@ func Setup(g Guest, p *Plan, log io.Writer) error {
 	for i, o := range p.Overlays {
 		if err := asRoot(g, log, overlayScript, strings.NewReader(o.Content), o.Guest, strconv.Itoa(i)); err != nil {
 			return fmt.Errorf("overlay %s: %w", o.Guest, err)
+		}
+	}
+	for _, s := range p.GitConfig {
+		if err := asRoot(g, log, gitConfigScript, nil, s.Key, s.Value); err != nil {
+			return fmt.Errorf("git config %s: %w", s.Key, err)
 		}
 	}
 	for _, f := range p.Files {

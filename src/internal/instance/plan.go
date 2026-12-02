@@ -35,6 +35,9 @@ type File struct{ Host, Guest string }
 // and the agent can't change what the guest sees.
 type Overlay struct{ Guest, Content string }
 
+// GitSetting is one git config key and its value.
+type GitSetting struct{ Key, Value string }
+
 // Plan is what one sandbox for a workdir gets from the Mac.
 type Plan struct {
 	Flavor  flavor.Flavor
@@ -43,11 +46,12 @@ type Plan struct {
 	// GuestWorkdir is where Workdir is mounted: /work, or Workdir itself
 	// with Options.SamePath.
 	GuestWorkdir string
-	Shares       []Share   // work first
-	Overlays     []Overlay // guest files shown with content of their own, over a share's
-	Files        []File    // only host files that exist
-	Env          []string  // env the agent needs for this sandbox's state layout
-	Notes        []string  // things to tell the user, like a worktree being detected
+	Shares       []Share      // work first
+	Overlays     []Overlay    // guest files shown with content of their own, over a share's
+	GitConfig    []GitSetting // the guest's system git config, set by Setup
+	Files        []File       // only host files that exist
+	Env          []string     // env the agent needs for this sandbox's state layout
+	Notes        []string     // things to tell the user, like a worktree being detected
 }
 
 // NewPlan decides the shares and files for a sandbox started in workdir:
