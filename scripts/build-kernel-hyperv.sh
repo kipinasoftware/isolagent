@@ -41,7 +41,7 @@ scripts/kconfig/merge_config.sh -m .config "$repo/kernel/hyperv.config"
 make olddefconfig
 
 # merge_config only warns when a value doesn't stick; fail instead.
-grep '^CONFIG_' "$repo/kernel/hyperv.config" | while read -r line; do
+grep -E '^(CONFIG_|# CONFIG_.* is not set$)' "$repo/kernel/hyperv.config" | while read -r line; do
 	grep -qx "$line" .config || { echo "kernel: $line did not stick" >&2; exit 1; }
 done || exit 1
 
