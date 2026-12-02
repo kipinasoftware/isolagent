@@ -93,7 +93,9 @@ project and `isolagent run`.
 [Windows (WSL2)](#windows-wsl2).
 
 **Both, optional:** `gh auth login` (GitHub inside the sandbox, without your token entering it) and
-`git config --global user.name` / `user.email` (the commit author inside).
+`git config --global user.name` / `user.email` (the commit author inside). isolagent reads the
+token with `gh auth token`, which needs gh 2.17 or later: Ubuntu 22.04's own `gh` is 2.4, so
+take gh from [cli.github.com](https://cli.github.com/) there, or set `GH_TOKEN`.
 
 No Docker or root is needed. Building from source also needs Go (see step 2).
 
@@ -168,9 +170,30 @@ read-only folder, and the egress gate.
   `rm -rf` in the sandbox also failed there, with "Directory not empty".
 
 A sandbox started in 1.3–1.6 s (`up` until sessions can be opened) and the example flavor built in
-1m39s, within the 1–2 minutes of step 5. Not tried yet: credentials (`gh`, the Secret Service in WSL),
-the interactive `run`, and editors on Windows reaching `isolagent run -p 2222` through WSL's
-localhost forwarding.
+1m39s, within the 1–2 minutes of step 5. Also checked, in Ubuntu 22.04:
+
+- **The interactive `run`,** in Windows Terminal. The agent's UI draws, resizing the window
+  resizes it, Ctrl-C reaches the program inside rather than ending the session, and leaving it
+  stops the VM.
+- **Credentials.** With `gh` logged in, `git ls-remote` of a private repository and GitHub's API
+  work inside, and the sandbox only sees the placeholder `GH_TOKEN`. Ubuntu 22.04's own `gh` is
+  too old for this (see [Check the requirements](#1-check-the-requirements)). Keys from
+  environment variables (`LINEAR_API_KEY` and the rest) work as on Linux, and so does the
+  Secret Service, after
+  `sudo apt install gnome-keyring libsecret-tools dbus-user-session` and a `wsl --shutdown` (the
+  session bus starts at the next login). The first `secret-tool store` creates the keyring and
+  asks for its password in a window that WSLg shows on Windows. WSL starts with the keyring
+  locked, so the first start after it asks for that password again, in the same kind of window.
+- **Editors on Windows.** `isolagent run --flavor cursor-sandbox -p 2222` in WSL is reachable from
+  Windows at `127.0.0.1:2222`: WSL forwards localhost by default (`networkingMode=nat`), and
+  nothing was needed in `.wslconfig` or the firewall. Windows' `ssh` and VS Code's Remote-SSH
+  connected with the host entry from [Editors over SSH](#editors-over-ssh-cursor-vs-code-copilot),
+  with the key's Windows path as `IdentityFile`, and the agent wasn't forwarded (`ssh-add -l`
+  failed inside). Windows' OpenSSH refuses a private key that others can read, which a key made
+  from WSL under `/mnt/c` is: keep it in `%UserProfile%\.ssh`, or narrow it with
+  `icacls <key> /inheritance:r /grant:r "%USERNAME%:F"`. Cursor on Windows and WSL's
+  `networkingMode=mirrored` weren't tried.
+- **AMD CPUs** weren't tried: only Intel.
 
 ### 2. Install isolagent
 
