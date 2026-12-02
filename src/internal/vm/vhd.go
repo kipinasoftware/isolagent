@@ -29,18 +29,18 @@ func vhdFooter(size int64, now time.Time) ([]byte, error) {
 	f := make([]byte, vhdFooterSize)
 	be := binary.BigEndian
 	copy(f[0:], vhdCookie)
-	be.PutUint32(f[8:], 2)                   // features: reserved bit, always set
-	be.PutUint32(f[12:], 0x00010000)         // format version 1.0
-	be.PutUint64(f[16:], 0xFFFFFFFFFFFFFFFF) // data offset: none, for a fixed disk
-	be.PutUint32(f[24:], uint32(now.Sub(vhdEpoch)/time.Second))
-	copy(f[28:], "isoa")                           // creator application
-	be.PutUint32(f[32:], 0x00010000)               // creator version
-	copy(f[36:], "Wi2k")                           // creator host OS
-	be.PutUint64(f[40:], uint64(size))             // original size
-	be.PutUint64(f[48:], uint64(size))             // current size
-	be.PutUint32(f[56:], vhdGeometry(size))        // cylinders, heads, sectors per track
-	be.PutUint32(f[60:], 2)                        // disk type: fixed
-	if _, err := rand.Read(f[68:84]); err != nil { // unique id
+	be.PutUint32(f[8:], 2)                                      // features: reserved bit, always set
+	be.PutUint32(f[12:], 0x00010000)                            // format version 1.0
+	be.PutUint64(f[16:], 0xFFFFFFFFFFFFFFFF)                    // data offset: none, for a fixed disk
+	be.PutUint32(f[24:], uint32(now.Sub(vhdEpoch)/time.Second)) // #nosec G115 -- seconds since 2000 fit until 2136
+	copy(f[28:], "isoa")                                        // creator application
+	be.PutUint32(f[32:], 0x00010000)                            // creator version
+	copy(f[36:], "Wi2k")                                        // creator host OS
+	be.PutUint64(f[40:], uint64(size))                          // original size
+	be.PutUint64(f[48:], uint64(size))                          // current size
+	be.PutUint32(f[56:], vhdGeometry(size))                     // cylinders, heads, sectors per track
+	be.PutUint32(f[60:], 2)                                     // disk type: fixed
+	if _, err := rand.Read(f[68:84]); err != nil {              // unique id
 		return nil, err
 	}
 	be.PutUint32(f[64:], vhdChecksum(f))
@@ -89,7 +89,7 @@ func vhdGeometry(size int64) uint32 {
 		}
 	}
 	cyl := cth / heads
-	return uint32(cyl)<<16 | uint32(heads)<<8 | uint32(spt)
+	return uint32(cyl)<<16 | uint32(heads)<<8 | uint32(spt) // #nosec G115 -- capped above: cyl <= 65535, heads <= 16, spt <= 255
 }
 
 // isVHD reports whether the file ends in a VHD footer, and its data size.

@@ -10,7 +10,7 @@ import (
 // comes with Windows prints a stored password (cmdkey only lists, adds and
 // deletes), so Run answers it itself. The colon keeps it from being any
 // program's name.
-const winCred = "isolagent:wincred"
+const winCred = "isolagent:wincred" // #nosec G101 -- a command name, not a credential
 
 // credText is a credential's password as text. cmdkey, PowerShell and the
 // Credential Manager store it as UTF-16 (little-endian); a tool can store
