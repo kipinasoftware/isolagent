@@ -1,5 +1,5 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
-.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release cask deb test sast test-guest clean
+.PHONY: all deps assets windows-assets agentd initrd vmbench isolagent install uninstall vmexec bench release cask deb test sast test-guest clean
 
 # The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
 # UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
@@ -64,6 +64,15 @@ assets/apk/%.apk:
 	curl -fsSL -o $@ https://dl-cdn.alpinelinux.org/alpine/v3.24/main/$(ALPINE_ARCH)/$*.apk
 
 assets: assets/vmlinux assets/$(ALPINE_ROOTFS) $(APK_FILES)
+
+# Native Windows (Hyper-V) builds its Linux parts in WSL: the guest kernel,
+# with Hyper-V's drivers, and the Alpine files of the builder initrd.
+# scripts/build-windows.ps1 then builds the rest with Windows' own Go.
+# KERNEL_BUILD_DIR=~/linux keeps the kernel source in one place, for ccache.
+windows-assets: assets/$(ALPINE_ROOTFS) $(APK_FILES) assets/kernel-hyperv/vmlinux
+
+assets/kernel-hyperv/vmlinux: kernel/hyperv.config kernel/kata-config-$(KERNEL_VERSION) scripts/build-kernel-hyperv.sh
+	scripts/build-kernel-hyperv.sh assets/kernel-hyperv
 
 agentd:
 	GOOS=linux GOARCH=$(GOARCH_GUEST) CGO_ENABLED=0 go -C src build -trimpath -ldflags='-s -w' -o $(CURDIR)/bin/agentd ./guest/agentd
