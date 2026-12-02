@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -328,7 +329,7 @@ func execShell(args []string) int {
 	case hasCmd && len(argv) == 0, *noTTY && !hasCmd:
 		log.Print("--no-tty needs a command: isolagent exec --no-tty -- cmd [args...]")
 		return usage
-	case *cwd != "" && !filepath.IsAbs(*cwd):
+	case *cwd != "" && !path.IsAbs(*cwd):
 		log.Printf("--cwd %s: want an absolute path in the sandbox", *cwd)
 		return usage
 	}

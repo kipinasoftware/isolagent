@@ -75,8 +75,8 @@ func egressLogPath(args []string, flavorName, home, configDir string, cfg *confi
 	if len(args) == 1 {
 		dir = args[0]
 		// A plain word that isn't a directory is an instance name; names
-		// never contain a /.
-		if fi, err := os.Stat(dir); !strings.Contains(dir, "/") && (err != nil || !fi.IsDir()) {
+		// never contain a path separator.
+		if fi, err := os.Stat(dir); !strings.ContainsAny(dir, `/`+string(filepath.Separator)) && (err != nil || !fi.IsDir()) {
 			return instance.EgressLog(configDir, dir), nil
 		}
 	}

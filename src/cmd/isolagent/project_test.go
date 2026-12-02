@@ -26,7 +26,7 @@ func TestApproveProject(t *testing.T) {
 	}
 
 	// New: shown, and a no (or just Enter) means it isn't used, nor remembered.
-	if ok, out := approve(v1, "\n"); ok || !strings.Contains(out, "/Users/me/proj/.isolagent.toml is new or changed") || !strings.Contains(out, `allow = ["example.com"]`) {
+	if ok, out := approve(v1, "\n"); ok || !strings.Contains(out, filepath.FromSlash("/Users/me/proj/.isolagent.toml")+" is new or changed") || !strings.Contains(out, `allow = ["example.com"]`) {
 		t.Errorf("declined: %v %q", ok, out)
 	}
 	if ok, _ := approve(v1, "y\n"); !ok {
@@ -138,7 +138,7 @@ func TestProjectFlavor(t *testing.T) {
 	if err != nil || f.Name != "opencode-dev" || f.State != "opencode-sandbox" || f.Dir != filepath.Join(proj, ".isolagent/opencode-dev") {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if !strings.HasPrefix(filepath.Base(img), "opencode-dev-") || filepath.Ext(img) != ".ext4" {
+	if !strings.HasPrefix(filepath.Base(img), "opencode-dev-") || filepath.Ext(img) != diskExt {
 		t.Errorf("image %s", img)
 	}
 	other := filepath.Join(home, "other")
@@ -172,7 +172,7 @@ func TestApproveProjectShowsDiffs(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	for _, want := range []string{
-		"/p/.isolagent.toml is unchanged.",
+		filepath.FromSlash("/p/.isolagent.toml") + " is unchanged.",
 		"Its flavor /p/.isolagent/claude-dev changed since you last approved it:",
 		"new: Dockerfile\n+FROM debian\n",
 		"isolagent.toml:\n allow = [\n     \"crates.io\",\n+    \"example.com\",\n ]\n",

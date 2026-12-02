@@ -22,11 +22,11 @@ func TestBuildPaths(t *testing.T) {
 	}
 
 	dockerfile, out, err := buildPaths(root, flavor, "", input)
-	if err != nil || dockerfile != filepath.Join(flavor, "Dockerfile") || out != filepath.Join(imagesDir(), "claude-sandbox.ext4") {
+	if err != nil || dockerfile != filepath.Join(flavor, "Dockerfile") || out != filepath.Join(imagesDir(), "claude-sandbox"+diskExt) {
 		t.Errorf("got %s, %s, %v", dockerfile, out, err)
 	}
 	// A trailing slash on the flavor dir must not change the image name.
-	if _, out, _ := buildPaths(root, flavor+"/", "", input); out != filepath.Join(imagesDir(), "claude-sandbox.ext4") {
+	if _, out, _ := buildPaths(root, flavor+"/", "", input); out != filepath.Join(imagesDir(), "claude-sandbox"+diskExt) {
 		t.Errorf("with a trailing slash: output %s", out)
 	}
 	if _, out, _ := buildPaths(root, flavor, "/tmp/custom.ext4", input); out != "/tmp/custom.ext4" {
@@ -113,7 +113,7 @@ func TestBuildCommand(t *testing.T) {
 		plan *instance.Plan
 		want string
 	}{
-		{sandboxOpts{image: filepath.Join(imagesDir(), "claude-python.ext4")}, plan, "isolagent build claude-python"},
+		{sandboxOpts{image: filepath.Join(imagesDir(), "claude-python"+diskExt)}, plan, "isolagent build claude-python"},
 		{sandboxOpts{image: "/tmp/other.ext4"}, plan, "isolagent build <flavor>"},
 		{sandboxOpts{image: "/x.ext4", projectFlavor: &flavor.Flavor{Name: "claude-dev"}}, plan, "isolagent build --project"},
 		{sandboxOpts{image: "/x.ext4"}, nil, "isolagent build <flavor>"},

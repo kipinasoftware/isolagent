@@ -212,6 +212,7 @@ func (ct *control) handle(c net.Conn) {
 		if err := ct.checkSession(h); err != nil {
 			diag.Printf("joined session %q: refused: %v", h.Argv, err)
 			proto.WriteFrame(c, proto.FrameExit, proto.EncodeExit(-1, err.Error()))
+			closeAfterReply(c)
 			return
 		}
 		h.ExtraEnv = append(slices.Clone(ct.env), h.ExtraEnv...)
@@ -223,6 +224,7 @@ func (ct *control) handle(c net.Conn) {
 		if err != nil {
 			diag.Printf("joined session %q: open: %v", h.Argv, err)
 			proto.WriteFrame(c, proto.FrameExit, proto.EncodeExit(-1, "open session: "+err.Error()))
+			closeAfterReply(c)
 			return
 		}
 		defer vmConn.Close()
@@ -472,4 +474,17 @@ func requestGuest(sock, op string, timeout time.Duration, v any) error {
 		return errors.New(rest)
 	}
 	return json.Unmarshal([]byte(rest), v)
+}
+
+// closeAfterReply ends a session refused before it started, once the client
+// has its exit frame. The client may still be sending stdin, and on Windows
+// closing a socket with unread input resets it, discarding the reply the
+// client hasn't read yet. So: half-close, then drain until the client hangs
+// up (or a second passes).
+func closeAfterReply(c net.Conn) {
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		cw.CloseWrite()
+	}
+	c.SetReadDeadline(time.Now().Add(time.Second))
+	io.Copy(io.Discard, c)
 }

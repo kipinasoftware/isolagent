@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,9 @@ func TestAWSConfig(t *testing.T) {
 // reaches stderr and the exit status is non-zero, which is how the SDKs
 // report a failing credential_process.
 func TestAWSHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the helper is a shell script for the Linux guest")
+	}
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("no curl")
 	}

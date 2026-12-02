@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -134,6 +135,9 @@ func TestProxyConnect(t *testing.T) {
 	}
 }
 
+// refused is how the OS words a refused connection.
+var refused = map[bool]string{false: "connection refused", true: "actively refused"}[runtime.GOOS == "windows"]
+
 func TestProxyConnectRefused(t *testing.T) {
 	tests := []struct {
 		dest, status, verdict, reason string
@@ -141,7 +145,7 @@ func TestProxyConnectRefused(t *testing.T) {
 		{"example.com:443", "403", "DENY", "no rule matches example.com"},
 		{"allowed.test:22", "403", "DENY", "only go to port 443, not 22"},
 		{"1.1.1.1:443", "403", "DENY", "IP addresses"},
-		{"x.dead.test:443", "502", "ERROR", "connection refused"}, // allowed, but nothing answers
+		{"x.dead.test:443", "502", "ERROR", refused}, // allowed, but nothing answers
 	}
 	for _, tt := range tests {
 		t.Run(tt.dest, func(t *testing.T) {

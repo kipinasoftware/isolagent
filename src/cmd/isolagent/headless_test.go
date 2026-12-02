@@ -460,10 +460,10 @@ func TestApproverWithoutPrompt(t *testing.T) {
 	if ok || !errors.As(err, &need) {
 		t.Fatalf("unapproved: %v %v", ok, err)
 	}
-	if need.File != "/Users/me/proj/.isolagent.toml" || need.Hash != projectHash(v1, nil) || !slices.Equal(need.Diff, []string{`+allow = ["example.com"]`}) {
+	if need.File != filepath.FromSlash("/Users/me/proj/.isolagent.toml") || need.Hash != projectHash(v1, nil) || !slices.Equal(need.Diff, []string{`+allow = ["example.com"]`}) {
 		t.Errorf("request %+v", need)
 	}
-	if !strings.Contains(err.Error(), "isolagent approve --hash "+need.Hash+" /Users/me/proj") {
+	if !strings.Contains(err.Error(), "isolagent approve --hash "+need.Hash+" "+filepath.FromSlash("/Users/me/proj")) {
 		t.Errorf("error %q doesn't say how to approve", err)
 	}
 
@@ -568,7 +568,7 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 		os.MkdirAll(filepath.Join(home, n), 0o755)
 		os.WriteFile(filepath.Join(home, n, "Dockerfile"), []byte("FROM debian\n"), 0o644)
 	}
-	os.WriteFile(filepath.Join(images, "claude-sandbox.ext4"), nil, 0o644)
+	os.WriteFile(filepath.Join(images, "claude-sandbox"+diskExt), nil, 0o644)
 	proj := filepath.Join(home, "proj")
 	os.MkdirAll(filepath.Join(proj, ".isolagent/claude-dev"), 0o755)
 	os.WriteFile(filepath.Join(proj, ".isolagent/claude-dev/Dockerfile"), []byte("FROM debian\n"), 0o644)
@@ -655,6 +655,7 @@ func TestReviewAndFlavorEntries(t *testing.T) {
 func TestExecNoTTYUsageErrorsExit125(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if err := os.MkdirAll(filepath.Dir(config.Path(home)), 0o755); err != nil {
 		t.Fatal(err)
