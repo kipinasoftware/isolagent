@@ -1,0 +1,33 @@
+name: kernel-hyperv
+
+# Builds the Hyper-V guest kernel for the native Windows backend (issue #12)
+# with scripts/build-kernel-hyperv.sh and keeps it as a workflow artifact.
+# Runs by hand, and on pushes that change the kernel build.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - kernel/**
+      - scripts/build-kernel-hyperv.sh
+      - .github/workflows/kernel-hyperv.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential flex bison bc libelf-dev libssl-dev zstd
+      - run: scripts/build-kernel-hyperv.sh .out/kernel-hyperv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vmlinux-hyperv
+          path: .out/kernel-hyperv/
+          if-no-files-found: error
