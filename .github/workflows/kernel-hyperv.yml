@@ -2,14 +2,10 @@ name: kernel-hyperv
 
 # Builds the Hyper-V guest kernel for the native Windows backend (issue #12)
 # with scripts/build-kernel-hyperv.sh and keeps it as a workflow artifact.
-# Runs by hand, and on pushes that change the kernel build.
+# Runs by hand only: kernels are built locally for now, with
+# `make windows-assets` in WSL2 (see the README).
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - kernel/**
-      - scripts/build-kernel-hyperv.sh
-      - .github/workflows/kernel-hyperv.yml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
