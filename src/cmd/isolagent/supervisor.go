@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -176,10 +177,7 @@ func (ct *control) handle(c net.Conn) {
 		}
 		fmt.Fprintf(c, "ok %s\n", rule)
 	case "allowed":
-		io.WriteString(c, "ok\n")
-		for _, r := range ct.allowed() {
-			fmt.Fprintln(c, r)
-		}
+		writeLines(c, ct.allowed())
 	case "ports":
 		var errs []error
 		for _, spec := range req.Remove {
@@ -192,10 +190,7 @@ func (ct *control) handle(c net.Conn) {
 			fmt.Fprintf(c, "error %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 			return
 		}
-		io.WriteString(c, "ok\n")
-		for _, l := range ct.pub.list() {
-			fmt.Fprintln(c, l)
-		}
+		writeLines(c, ct.pub.list())
 	case "stats", "procs":
 		out, err := ct.query(req.Op)
 		if err != nil {
@@ -356,8 +351,21 @@ func requestPorts(sock string, specs []string, remove ...string) ([]string, erro
 	return lines, nil
 }
 
-// requestLines sends req and reads an "ok" (or "error <why>") line followed
-// by one result per line.
+// writeLines answers a request with results: "ok <n>", then the n results,
+// one per line. The count lets the client stop without waiting for the
+// close, whose EOF a Windows AF_UNIX client now and then never sees.
+// (Clients from before the count look only at the "ok".)
+func writeLines(c net.Conn, lines []string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "ok %d\n", len(lines))
+	for _, l := range lines {
+		b.WriteString(l + "\n")
+	}
+	io.WriteString(c, b.String())
+}
+
+// requestLines sends req and reads the reply writeLines makes, or an
+// "error <why>" line.
 func requestLines(sock string, req controlRequest) ([]string, error) {
 	c, err := net.Dial("unix", sock)
 	if err != nil {
@@ -369,18 +377,42 @@ func requestLines(sock string, req controlRequest) ([]string, error) {
 	if _, err := c.Write(append(line, '\n')); err != nil {
 		return nil, err
 	}
-	reply, err := io.ReadAll(c)
-	if err != nil {
+	return readLines(bufio.NewReader(c))
+}
+
+// readLines reads a writeLines reply. A supervisor from before the count
+// answers a bare "ok" and ends its results by closing.
+func readLines(r *bufio.Reader) ([]string, error) {
+	first, err := r.ReadString('\n')
+	if err != nil && first == "" {
 		return nil, fmt.Errorf("no reply from the supervisor: %w", err)
 	}
-	lines := strings.Split(strings.TrimSuffix(string(reply), "\n"), "\n")
-	if status, rest, _ := strings.Cut(lines[0], " "); status != "ok" {
+	status, rest, _ := strings.Cut(strings.TrimSuffix(first, "\n"), " ")
+	if status != "ok" {
 		if rest == "" {
 			rest = "no reply from the supervisor"
 		}
 		return nil, errors.New(rest)
 	}
-	return lines[1:], nil
+	if n, err := strconv.Atoi(rest); err == nil {
+		lines := make([]string, 0, n)
+		for range n {
+			l, err := r.ReadString('\n')
+			if err != nil {
+				return nil, fmt.Errorf("the supervisor's reply ended early: %w", err)
+			}
+			lines = append(lines, strings.TrimSuffix(l, "\n"))
+		}
+		return lines, nil
+	}
+	more, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("no reply from the supervisor: %w", err)
+	}
+	if len(more) == 0 {
+		return nil, nil
+	}
+	return strings.Split(strings.TrimSuffix(string(more), "\n"), "\n"), nil
 }
 
 // guestQueries answers top's stats and procs from the guest (call is
