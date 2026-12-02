@@ -125,14 +125,6 @@ func main() {
 		io.Copy(io.MultiWriter(logf, os.Stdout), c)
 	}()
 
-	// agentd dials the host's CID 2 on proto.HostPort; over hv_sock that is
-	// the service GUID <port>-facb-11e6-bd58-64006a7986d3. VMID is the wildcard.
-	hl, err := winio.ListenHvsock(&winio.HvsockAddr{ServiceID: winio.VsockServiceID(proto.HostPort)})
-	if err != nil {
-		log.Fatalf("listen hvsock: %v", err)
-	}
-	defer hl.Close()
-
 	doc := map[string]any{
 		"Owner":                             "isolagent-hcsboot",
 		"SchemaVersion":                     map[string]int{"Major": 2, "Minor": 1},
@@ -176,10 +168,30 @@ func main() {
 	defer procCloseComputeSystem.Call(sys)
 	tCreate := time.Since(t0)
 
-	if props, err := hcsCall("HcsGetComputeSystemProperties", procGetProperties,
-		[]uintptr{sys, 0, utf16(`{"PropertyTypes":[]}`)}, 1, 10*time.Second); err == nil {
-		log.Printf("created %s in %v: %s", id, tCreate, props)
+	props, err := hcsCall("HcsGetComputeSystemProperties", procGetProperties,
+		[]uintptr{sys, 0, utf16(`{"PropertyTypes":[]}`)}, 1, 10*time.Second)
+	if err != nil {
+		log.Fatal(err)
 	}
+	log.Printf("created %s in %v: %s", id, tCreate, props)
+	var p struct{ RuntimeId string }
+	if err := json.Unmarshal([]byte(props), &p); err != nil {
+		log.Fatalf("properties: %v", err)
+	}
+	vmID, err := guid.FromString(p.RuntimeId)
+	if err != nil {
+		log.Fatalf("RuntimeId %q: %v", p.RuntimeId, err)
+	}
+
+	// agentd dials the host's CID 2 on proto.HostPort; over hv_sock that is
+	// the service GUID <port>-facb-11e6-bd58-64006a7986d3, from this VM.
+	// Listen before starting: the guest dials as soon as agentd runs.
+	hl, err := winio.ListenHvsock(&winio.HvsockAddr{VMID: vmID, ServiceID: winio.VsockServiceID(proto.HostPort)})
+	if err != nil {
+		log.Fatalf("listen hvsock: %v", err)
+	}
+	defer hl.Close()
+
 	t1 := time.Now()
 	if _, err := hcsCall("HcsStartComputeSystem", procStartComputeSystem,
 		[]uintptr{sys, 0, 0}, 1, time.Minute); err != nil {
