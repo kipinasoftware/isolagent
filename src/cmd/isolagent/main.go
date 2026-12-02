@@ -50,6 +50,7 @@ import (
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("isolagent: ")
+	enableVT()
 	switch {
 	case len(os.Args) >= 2 && (os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help"):
 		topUsage(os.Stdout)
@@ -878,16 +879,19 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 	defer conn.Close()
 
 	rows, cols := termSize(fd)
-	old, err := term.MakeRaw(fd)
+	input, restore, err := openTerminal(os.Stdin, os.Stdout)
 	if err != nil {
 		return 0, err
 	}
-	defer term.Restore(fd, old)
+	defer restore()
 
-	// SIGWINCH: the window was resized. SIGHUP/SIGTERM/SIGINT: the terminal
-	// closed or someone killed us; closing conn makes agentd hang up the shell.
+	// The window was resized: tell the guest's pty.
+	resized, stopWatching := watchResize(os.Stdout)
+	defer stopWatching()
+	// SIGHUP/SIGTERM/SIGINT: the terminal closed or someone killed us;
+	// closing conn makes agentd hang up the shell.
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, sigWinch, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigs)
 	resize := make(chan winsize)
 	stopped := make(chan syscall.Signal, 1)
@@ -895,12 +899,10 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 	go func() {
 		for {
 			select {
+			case <-resized:
+				r, c := termSize(fd)
+				resize <- winsize{r, c}
 			case s := <-sigs:
-				if s == sigWinch {
-					r, c := termSize(fd)
-					resize <- winsize{r, c}
-					continue
-				}
 				diag.Printf("got %v: hanging up the session", s)
 				stopped <- s.(syscall.Signal)
 				conn.Close()
@@ -917,7 +919,7 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 	h.TTY, h.Rows, h.Cols = true, rows, cols
 	out := &modeTracker{w: os.Stdout}
 	diag.Printf("session %q: started", h.Argv)
-	code, msg, err := relay(conn, h, os.Stdin, out, resize)
+	code, msg, err := relay(conn, h, input, out, resize)
 	diag.Printf("session %q: ended, code %d, guest error %q, relay error %v", h.Argv, code, msg, err)
 	// Whatever the sandbox's program left switched on in the terminal (it
 	// couldn't clean up if the session was cut short): switch it off.
@@ -1031,9 +1033,14 @@ func imagesDir() string {
 	return filepath.Join(d, "isolagent", "images")
 }
 
-// termSize returns the terminal's size, or 24x80 if it can't be read.
+// termSize returns the terminal's size, or 24x80 if it can't be read. On
+// Windows only the console's output has a size, so with fd its input,
+// stdout's is asked.
 func termSize(fd int) (rows, cols uint16) {
 	w, h, err := term.GetSize(fd)
+	if err != nil {
+		w, h, err = term.GetSize(int(os.Stdout.Fd()))
+	}
 	if err != nil || w <= 0 || h <= 0 {
 		return 24, 80
 	}

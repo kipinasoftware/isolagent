@@ -8,9 +8,6 @@ import (
 	"syscall"
 )
 
-// sigWinch is the terminal-resized signal.
-var sigWinch os.Signal = syscall.SIGWINCH
-
 // openNoFollow opens path for reading without following a symlink or
 // blocking on a FIFO.
 func openNoFollow(path string) (*os.File, error) {

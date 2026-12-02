@@ -13,15 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sigWinch is the terminal-resized signal: Windows has none, so this one
-// never arrives. (A console reports resizes as input events instead.)
-var sigWinch os.Signal = noSignal{}
-
-type noSignal struct{}
-
-func (noSignal) String() string { return "no signal" }
-func (noSignal) Signal()        {}
-
 // openNoFollow opens path for reading without following a symlink: a
 // reparse point is opened itself, and the caller's check for a regular file
 // turns it away.
