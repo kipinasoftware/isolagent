@@ -50,6 +50,7 @@ import (
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("isolagent: ")
+	enableVT()
 	switch {
 	case len(os.Args) >= 2 && (os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help"):
 		topUsage(os.Stdout)
@@ -100,7 +101,7 @@ func run(args []string) int {
 		return 1
 	}
 	flavorName := fs.String("flavor", "claude-sandbox", "the sandbox flavor")
-	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>.ext4)")
+	image := fs.String("image", "", "image to boot (default <data>/images/<flavor>"+diskExt+")")
 	cont := fs.Bool("c", false, "continue the newest agent session")
 	session := fs.String("s", "", "resume the agent session with this id")
 	shellOnly := fs.Bool("shell", false, "start zsh instead of the agent")
@@ -186,7 +187,7 @@ func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image
 	}
 	o.image, o.dirArgs, o.managed = image, fs.Args(), true
 	if o.image == "" {
-		o.image = filepath.Join(imagesDir(), f.Name+".ext4")
+		o.image = filepath.Join(imagesDir(), f.Name+diskExt)
 	}
 	return f, nil
 }
@@ -238,7 +239,7 @@ func commonFlags(fs *flag.FlagSet) (sandboxOpts, hostEnv, bool) {
 		cpus:   fs.Uint("cpus", env.cfg.CPUs, "vCPUs"),
 		memMiB: fs.Uint64("mem", env.cfg.MemoryMiB, "memory in MiB"),
 	}
-	fs.StringVar(&o.kernel, "kernel", filepath.Join(root, "assets/vmlinux"), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
+	fs.StringVar(&o.kernel, "kernel", filepath.Join(root, kernelAsset), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux and Windows)")
 	fs.StringVar(&o.initrd, "initrd", filepath.Join(root, ".out/initrd.cpio"), "initramfs (only without an image)")
 	return o, env, true
 }
@@ -635,7 +636,7 @@ func buildCommand(o sandboxOpts, plan *instance.Plan) string {
 	case plan == nil:
 	case o.projectFlavor != nil:
 		return "isolagent build --project"
-	case o.image == filepath.Join(imagesDir(), plan.Flavor.Name+".ext4"):
+	case o.image == filepath.Join(imagesDir(), plan.Flavor.Name+diskExt):
 		return "isolagent build " + plan.Flavor.Name
 	}
 	return "isolagent build <flavor>"
@@ -698,6 +699,9 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 			return nil, gw, fmt.Errorf("[bedrock]: allow: %w", err)
 		}
 		gw.proxy.Note(r, "added by [bedrock] until this sandbox stops")
+	}
+	if vm.Plan9Shares {
+		plan.GitConfig = plan9GitConfig(creds.Run)
 	}
 	pr.Step("mounting the project and the agent's state")
 	if err := instance.Setup(m, plan, pr); err != nil {
@@ -878,16 +882,19 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 	defer conn.Close()
 
 	rows, cols := termSize(fd)
-	old, err := term.MakeRaw(fd)
+	input, restore, err := openTerminal(os.Stdin, os.Stdout)
 	if err != nil {
 		return 0, err
 	}
-	defer term.Restore(fd, old)
+	defer restore()
 
-	// SIGWINCH: the window was resized. SIGHUP/SIGTERM/SIGINT: the terminal
-	// closed or someone killed us; closing conn makes agentd hang up the shell.
+	// The window was resized: tell the guest's pty.
+	resized, stopWatching := watchResize(os.Stdout)
+	defer stopWatching()
+	// SIGHUP/SIGTERM/SIGINT: the terminal closed or someone killed us;
+	// closing conn makes agentd hang up the shell.
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGWINCH, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigs)
 	resize := make(chan winsize)
 	stopped := make(chan syscall.Signal, 1)
@@ -895,12 +902,10 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 	go func() {
 		for {
 			select {
+			case <-resized:
+				r, c := termSize(fd)
+				resize <- winsize{r, c}
 			case s := <-sigs:
-				if s == syscall.SIGWINCH {
-					r, c := termSize(fd)
-					resize <- winsize{r, c}
-					continue
-				}
 				diag.Printf("got %v: hanging up the session", s)
 				stopped <- s.(syscall.Signal)
 				conn.Close()
@@ -917,7 +922,7 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 	h.TTY, h.Rows, h.Cols = true, rows, cols
 	out := &modeTracker{w: os.Stdout}
 	diag.Printf("session %q: started", h.Argv)
-	code, msg, err := relay(conn, h, os.Stdin, out, resize)
+	code, msg, err := relay(conn, h, input, out, resize)
 	diag.Printf("session %q: ended, code %d, guest error %q, relay error %v", h.Argv, code, msg, err)
 	// Whatever the sandbox's program left switched on in the terminal (it
 	// couldn't clean up if the session was cut short): switch it off.
@@ -1031,9 +1036,14 @@ func imagesDir() string {
 	return filepath.Join(d, "isolagent", "images")
 }
 
-// termSize returns the terminal's size, or 24x80 if it can't be read.
+// termSize returns the terminal's size, or 24x80 if it can't be read. On
+// Windows only the console's output has a size, so with fd its input,
+// stdout's is asked.
 func termSize(fd int) (rows, cols uint16) {
 	w, h, err := term.GetSize(fd)
+	if err != nil {
+		w, h, err = term.GetSize(int(os.Stdout.Fd()))
+	}
 	if err != nil || w <= 0 || h <= 0 {
 		return 24, 80
 	}
@@ -1044,16 +1054,16 @@ func termSize(fd int) (rows, cols uint16) {
 // built and exactly one other flavor's is; else "". A project flavor's image
 // (it has a .flavor file next to it) and run clones (.name.run-pid) don't count.
 func onlyBuiltFlavor(dir, def string) string {
-	if _, err := os.Stat(filepath.Join(dir, def+".ext4")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, def+diskExt)); err == nil {
 		return ""
 	}
-	imgs, _ := filepath.Glob(filepath.Join(dir, "*.ext4"))
+	imgs, _ := filepath.Glob(filepath.Join(dir, "*"+diskExt))
 	var names []string
 	for _, img := range imgs {
 		if _, err := os.Stat(img + ".flavor"); err == nil || strings.HasPrefix(filepath.Base(img), ".") {
 			continue
 		}
-		names = append(names, strings.TrimSuffix(filepath.Base(img), ".ext4"))
+		names = append(names, strings.TrimSuffix(filepath.Base(img), diskExt))
 	}
 	if len(names) != 1 {
 		return ""

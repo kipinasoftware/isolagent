@@ -20,11 +20,12 @@ type Config struct {
 	CPUs       uint
 	MemoryMiB  uint64
 	ConsoleLog string // the guest's serial console is written to this file
-	Disk       string // optional raw disk image file, seen by the guest as /dev/vda
+	Disk       string // optional raw disk image file, seen by the guest as rootDev
 	// NAT gives the guest a network card with NAT to the outside. Only the
 	// image builder sets it: runtime VMs have no network card at all.
 	NAT bool
-	// Shares are Mac folders the guest can mount with mount -t virtiofs <tag> <dir>.
+	// Shares are host folders the guest can mount with mount -t virtiofs <tag> <dir>,
+	// or on Windows, where they are Plan 9 shares, with agentd's "mount9p" op.
 	Shares []Share
 }
 
@@ -38,7 +39,7 @@ type Share struct {
 const (
 	defaultCmdline = "console=" + consoleDev + " quiet"
 	// diskBootArgs mount the disk as / and run agentd from it as init.
-	diskBootArgs = "root=/dev/vda rw init=/sbin/agentd"
+	diskBootArgs = "root=" + rootDev + " rw init=/sbin/agentd"
 )
 
 // kernelCmdline is the kernel command line for cfg. With an initrd the kernel
@@ -81,3 +82,12 @@ func checkShares(shares []Share) error {
 	}
 	return nil
 }
+
+// DiskDev is Config.Disk's device in the guest: /dev/vda (virtio) on macOS
+// and Linux, /dev/sda (Hyper-V's synthetic SCSI) on Windows.
+const DiskDev = rootDev
+
+// Plan9Shares says how the guest mounts Config.Shares: false for virtio-fs
+// (macOS, Linux), mounted with mount -t virtiofs <tag>; true for Plan 9
+// (Windows), mounted with agentd's "mount9p" op (see Machine.Call).
+const Plan9Shares = sharesArePlan9

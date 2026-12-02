@@ -1,0 +1,10 @@
+# Files that run or are read on Linux keep LF line endings even in a Windows
+# checkout with core.autocrlf=true: a CRLF shell script fails in the guest,
+# in WSL and in the example images, and gofmt rejects CRLF Go files.
+*.sh text eol=lf
+Makefile text eol=lf
+kernel/** text eol=lf
+examples/** text eol=lf
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf

@@ -37,14 +37,9 @@ func BuildImage(ctx context.Context, out string, vc VMConfig, opts Options) erro
 	if _, _, err := readDockerfile(opts.Dockerfile); err != nil {
 		return err
 	}
-	tmp := out + ".building"
-	f, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	err = f.Truncate(vc.DiskGiB << 30)
-	f.Close()
-	defer os.Remove(tmp) // a no-op once it has been renamed
+	tmp := buildingPath(out)
+	err := newDisk(tmp, vc.DiskGiB<<30)
+	defer os.Remove(tmp) // a no-op once it has been renamed, or if it was never made
 	if err != nil {
 		return err
 	}

@@ -165,14 +165,14 @@ func TestCleanPlan(t *testing.T) {
 	os.MkdirAll(proj, 0o755)
 	state := filepath.Join(configDir, "isolagent", "state", "claude-sandbox")
 	os.MkdirAll(state, 0o700)
-	os.WriteFile(filepath.Join(images, "claude-sandbox.ext4"), nil, 0o644)
+	os.WriteFile(filepath.Join(images, "claude-sandbox"+diskExt), nil, 0o644)
 	plan := func(flavorName, dir string, entries []instance.Entry) ([]string, string, error) {
 		return cleanPlan(flavorName, dir, home, configDir, images, cfg, entries)
 	}
 
 	// No project flavor: claude-sandbox's image and state.
 	got, note, err := plan("", proj, nil)
-	if err != nil || note != "" || !slices.Equal(got, []string{filepath.Join(images, "claude-sandbox.ext4"), state}) {
+	if err != nil || note != "" || !slices.Equal(got, []string{filepath.Join(images, "claude-sandbox"+diskExt), state}) {
 		t.Errorf("default: %q %q %v", got, note, err)
 	}
 
@@ -187,7 +187,7 @@ func TestCleanPlan(t *testing.T) {
 		t.Errorf("project flavor: %q %q %v", got, note, err)
 	}
 	// --flavor still means one of yours, state included.
-	if got, _, _ := plan("claude-sandbox", proj, nil); !slices.Equal(got, []string{filepath.Join(images, "claude-sandbox.ext4"), state}) {
+	if got, _, _ := plan("claude-sandbox", proj, nil); !slices.Equal(got, []string{filepath.Join(images, "claude-sandbox"+diskExt), state}) {
 		t.Errorf("--flavor: %q", got)
 	}
 

@@ -57,14 +57,14 @@ func TestEgressLogPath(t *testing.T) {
 	home, config := t.TempDir(), "/cfg"
 	project := filepath.Join(home, "git", "my-repo")
 	got, err := egressLogPath([]string{project}, "claude-sandbox", home, config, cfgFor(home))
-	if err != nil || got != "/cfg/isolagent/instances/claude-sandbox-my-repo/egress.log" {
+	if err != nil || got != filepath.FromSlash("/cfg/isolagent/instances/claude-sandbox-my-repo/egress.log") {
 		t.Errorf("got %s, %v", got, err)
 	}
 	// From the home dir, the sandbox works on ~/sandbox, and the log is named after it.
-	if got, _ := egressLogPath([]string{home}, "claude-sandbox", home, config, cfgFor(home)); got != "/cfg/isolagent/instances/claude-sandbox-sandbox/egress.log" {
+	if got, _ := egressLogPath([]string{home}, "claude-sandbox", home, config, cfgFor(home)); got != filepath.FromSlash("/cfg/isolagent/instances/claude-sandbox-sandbox/egress.log") {
 		t.Errorf("home: %s", got)
 	}
-	if got, _ := egressLogPath([]string{"claude-sandbox-other"}, "claude-sandbox", home, config, cfgFor(home)); got != "/cfg/isolagent/instances/claude-sandbox-other/egress.log" {
+	if got, _ := egressLogPath([]string{"claude-sandbox-other"}, "claude-sandbox", home, config, cfgFor(home)); got != filepath.FromSlash("/cfg/isolagent/instances/claude-sandbox-other/egress.log") {
 		t.Errorf("by instance name: %s", got)
 	}
 	for _, bad := range [][]string{{"a", "b"}} {

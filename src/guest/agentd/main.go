@@ -74,7 +74,7 @@ func main() {
 		fatal(err)
 	}
 	enc := json.NewEncoder(conn)
-	if err := enc.Encode(proto.Hello{Uptime: uptime(), Kernel: kernelRelease(), Features: []string{proto.FeatureStderr}}); err != nil {
+	if err := enc.Encode(proto.Hello{Uptime: uptime(), Kernel: kernelRelease(), Features: []string{proto.FeatureStderr, proto.FeaturePlan9}}); err != nil {
 		fatal(err)
 	}
 
@@ -138,6 +138,14 @@ func handle(req proto.Request) proto.Response {
 		}
 		out, _ := json.Marshal(p)
 		resp.Output = string(out)
+	case "mount9p": // argv: share name, guest folder, ro or rw
+		if len(req.Argv) != 3 || (req.Argv[2] != "ro" && req.Argv[2] != "rw") {
+			resp.Exit, resp.Error = -1, "mount9p needs a share name, a folder and ro or rw"
+			break
+		}
+		if err := mount9p(req.Argv[0], req.Argv[1], req.Argv[2] == "ro"); err != nil {
+			resp.Exit, resp.Error = -1, err.Error()
+		}
 	case "ping", "poweroff":
 	case "exec":
 		if len(req.Argv) == 0 {

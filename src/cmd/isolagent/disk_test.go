@@ -3,11 +3,15 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestCloneImage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a clone is a differencing VHDX there: see TestCloneImageVHDX")
+	}
 	image := filepath.Join(t.TempDir(), "claude-sandbox.ext4")
 	if err := os.WriteFile(image, []byte("pristine"), 0o644); err != nil {
 		t.Fatal(err)

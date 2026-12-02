@@ -113,10 +113,11 @@ VM.
 **Does isolagent read my keychain?**
 Five named items: `linear-api-key`, `cursor-api-key`, `claude-code-oauth-token`, `anthropic-api-key`, and `bedrock-api-key` (only in Bedrock
 API-key mode), plus one per `[inject]` variable, named after it in lower case with dashes. On macOS they come from the keychain via Apple's `security` tool; on Linux from the
-Secret Service (GNOME Keyring, KWallet, KeePassXC) via `secret-tool lookup service <name>`. The
-environment variable always wins; the store is consulted only when it's unset or blank. The names
-are fixed in `internal/creds/creds.go`. The README's Credentials section has the `secret-tool store`
-commands.
+Secret Service (GNOME Keyring, KWallet, KeePassXC) via `secret-tool lookup service <name>`; on
+native Windows from the Credential Manager, the generic credential `<name>`, which isolagent reads
+itself (`CredRead`). The environment variable always wins; the store is consulted only when it's
+unset or blank. The names are fixed in `internal/creds/creds.go`. The README's Credentials section
+has the `secret-tool store` and `cmdkey` commands.
 
 **Can the secrets come from 1Password, Vault or another manager instead?**
 Yes: `[secrets]` in `config.toml` names the command that prints each one (`op read …`,

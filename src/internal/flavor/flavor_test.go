@@ -12,7 +12,7 @@ import (
 )
 
 func cfg(vertex *config.Vertex) *config.Config {
-	return &config.Config{FlavorsDir: "/Users/me/sandboxes", HostClaudeDir: "/Users/me/.claude", P10kFile: "/Users/me/.p10k.zsh", CPUs: 4, MemoryMiB: 4096, Vertex: vertex}
+	return &config.Config{FlavorsDir: h("/Users/me/sandboxes"), HostClaudeDir: h("/Users/me/.claude"), P10kFile: h("/Users/me/.p10k.zsh"), CPUs: 4, MemoryMiB: 4096, Vertex: vertex}
 }
 
 func TestClaude(t *testing.T) {
@@ -20,15 +20,15 @@ func TestClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Dir != "/Users/me/sandboxes/claude-sandbox" || f.Settings != "/Users/me/sandboxes/claude-sandbox/isolagent.toml" ||
+	if f.Dir != h("/Users/me/sandboxes/claude-sandbox") || f.Settings != h("/Users/me/sandboxes/claude-sandbox/isolagent.toml") ||
 		f.User != "claude" || f.StateDir != "/home/claude/.claude-data" || !slices.Equal(f.Agent, []string{"claude"}) {
 		t.Errorf("got %+v", f)
 	}
 	want := []HostFile{
-		{"/Users/me/.claude/CLAUDE.md", "/home/claude/.host-claude/CLAUDE.md"},
-		{"/Users/me/.claude/settings.json", "/home/claude/.host-claude/settings.json"},
-		{"/Users/me/.claude/settings.local.json", "/home/claude/.host-claude/settings.local.json"},
-		{"/Users/me/.p10k.zsh", "/home/claude/.p10k.zsh"},
+		{h("/Users/me/.claude/CLAUDE.md"), "/home/claude/.host-claude/CLAUDE.md"},
+		{h("/Users/me/.claude/settings.json"), "/home/claude/.host-claude/settings.json"},
+		{h("/Users/me/.claude/settings.local.json"), "/home/claude/.host-claude/settings.local.json"},
+		{h("/Users/me/.p10k.zsh"), "/home/claude/.p10k.zsh"},
 	}
 	if !slices.Equal(f.HostFiles, want) {
 		t.Errorf("host files %v", f.HostFiles)
@@ -49,6 +49,9 @@ func TestClaudeWithVertex(t *testing.T) {
 func TestForImage(t *testing.T) {
 	if f, err := ForImage("/repo/images/claude-sandbox.ext4", cfg(nil)); err != nil || f.Name != "claude-sandbox" {
 		t.Errorf("got %+v, %v", f, err)
+	}
+	if f, err := ForImage(filepath.Join("data", "images", "opencode-sandbox.vhdx"), cfg(nil)); err != nil || f.Name != "opencode-sandbox" {
+		t.Errorf("Windows image: %+v, %v", f, err)
 	}
 	if _, err := ForImage("images/mystery.ext4", cfg(nil)); err == nil || !strings.Contains(err.Error(), `flavor "mystery": the name must start with an agent`) {
 		t.Errorf("unknown flavor: %v", err)
@@ -82,8 +85,8 @@ func TestGetByName(t *testing.T) {
 				return
 			}
 			// The name, not the agent, places the flavor: its own dir, allowlist and image.
-			if err != nil || f.Name != tt.name || f.User != tt.user || f.Dir != "/Users/me/sandboxes/"+tt.name ||
-				f.Settings != "/Users/me/sandboxes/"+tt.name+"/isolagent.toml" {
+			if err != nil || f.Name != tt.name || f.User != tt.user || f.Dir != h("/Users/me/sandboxes/"+tt.name) ||
+				f.Settings != h("/Users/me/sandboxes/"+tt.name+"/isolagent.toml") {
 				t.Errorf("got %+v, %v", f, err)
 			}
 		})
@@ -120,14 +123,14 @@ func TestOpencode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Dir != "/Users/me/sandboxes/opencode-sandbox" || f.Settings != "/Users/me/sandboxes/opencode-sandbox/isolagent.toml" ||
+	if f.Dir != h("/Users/me/sandboxes/opencode-sandbox") || f.Settings != h("/Users/me/sandboxes/opencode-sandbox/isolagent.toml") ||
 		f.User != "opencode" || f.StateDir != "/home/opencode/.local/share/opencode" || f.AWSConfig != "/home/opencode/.aws/config" ||
 		!slices.Equal(f.Agent, []string{"opencode"}) || !slices.Equal(f.Continue, []string{"-c"}) || f.Resume != "-s" {
 		t.Errorf("got %+v", f)
 	}
 	want := []HostFile{
-		{"/Users/me/.claude/CLAUDE.md", "/home/opencode/.host-claude/CLAUDE.md"},
-		{"/Users/me/.p10k.zsh", "/home/opencode/.p10k.zsh"},
+		{h("/Users/me/.claude/CLAUDE.md"), "/home/opencode/.host-claude/CLAUDE.md"},
+		{h("/Users/me/.p10k.zsh"), "/home/opencode/.p10k.zsh"},
 	}
 	if !slices.Equal(f.HostFiles, want) || len(f.Env) != 0 {
 		t.Errorf("host files %v env %q", f.HostFiles, f.Env)
@@ -160,7 +163,7 @@ func TestCursor(t *testing.T) {
 		t.Errorf("got %+v", f)
 	}
 	// Cursor's models go through Cursor's backend: [vertex] and [bedrock] add nothing.
-	if !slices.Equal(f.HostFiles, []HostFile{{"/Users/me/.p10k.zsh", "/home/cursor/.p10k.zsh"}}) || len(f.Env) != 0 {
+	if !slices.Equal(f.HostFiles, []HostFile{{h("/Users/me/.p10k.zsh"), "/home/cursor/.p10k.zsh"}}) || len(f.Env) != 0 {
 		t.Errorf("host files %v env %q", f.HostFiles, f.Env)
 	}
 }
@@ -266,3 +269,6 @@ func TestWithConfig(t *testing.T) {
 		t.Errorf("bedrock again: %q", back.Env)
 	}
 }
+
+// h is a host path in the OS's own separators, as filepath.Join makes them.
+func h(p string) string { return filepath.FromSlash(p) }

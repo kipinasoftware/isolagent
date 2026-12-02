@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"net"
@@ -193,5 +194,34 @@ func TestControlPorts(t *testing.T) {
 	}
 	if _, err := requestPorts(sock, []string{strconv.Itoa(mac) + ":4000"}); err == nil || !strings.Contains(err.Error(), "already goes to guest port 3000") {
 		t.Errorf("conflicting port: %v", err)
+	}
+}
+
+// A counted reply needs no EOF: the connection here never closes, as now and
+// then on Windows the client never learns it has.
+func TestReadLinesCounted(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	go writeLines(server, []string{"example.com", ".npmjs.org"})
+	client.SetDeadline(time.Now().Add(5 * time.Second))
+	got, err := readLines(bufio.NewReader(client))
+	if err != nil || !slices.Equal(got, []string{"example.com", ".npmjs.org"}) {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+// A supervisor from before the count: results until the close.
+func TestReadLinesOldSupervisor(t *testing.T) {
+	for reply, want := range map[string][]string{
+		"ok\na\nb\n":      {"a", "b"},
+		"ok\n":            nil,
+		"error no such\n": nil,
+		"ok 3\na\n":       nil,
+	} {
+		got, err := readLines(bufio.NewReader(strings.NewReader(reply)))
+		if wantErr := strings.HasPrefix(reply, "error") || strings.HasPrefix(reply, "ok 3"); (err != nil) != wantErr || !slices.Equal(got, want) {
+			t.Errorf("%q: got %q, %v", reply, got, err)
+		}
 	}
 }

@@ -127,9 +127,10 @@ type Vertex struct {
 
 // Path is where the config file lives: ~/.config/isolagent/config.toml, or
 // in $XDG_CONFIG_HOME on Linux, where isolagent's other files
-// (os.UserConfigDir) are too, so one install stays in one folder. macOS keeps
-// it in ~/.config whatever XDG_CONFIG_HOME says, and the rest in
-// ~/Library/Application Support.
+// (os.UserConfigDir) are too, so one install stays in one folder. macOS and
+// Windows keep it in ~/.config whatever XDG_CONFIG_HOME says (their
+// os.UserConfigDir ignores it too), and the rest in ~/Library/Application
+// Support and %AppData%.
 //
 // $ISOLAGENT_CONFIG names another config.toml instead, for a setup kept apart
 // from your own: a program driving isolagent, a team's flavors in a repo, a
@@ -139,7 +140,7 @@ func Path(home string) string {
 		return p
 	}
 	dir := filepath.Join(home, ".config")
-	if x := os.Getenv("XDG_CONFIG_HOME"); runtime.GOOS != "darwin" && filepath.IsAbs(x) {
+	if x := os.Getenv("XDG_CONFIG_HOME"); runtime.GOOS != "darwin" && runtime.GOOS != "windows" && filepath.IsAbs(x) {
 		dir = x
 	}
 	return filepath.Join(dir, "isolagent", "config.toml")

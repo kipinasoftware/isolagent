@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -41,7 +42,7 @@ func TestInitHost(t *testing.T) {
 				t.Errorf("%s/%s: %v", flavor, f, err)
 			}
 		}
-		if info, err := os.Stat(filepath.Join(home, "flavors", flavor, "entrypoint.sh")); err == nil && info.Mode()&0o100 == 0 {
+		if info, err := os.Stat(filepath.Join(home, "flavors", flavor, "entrypoint.sh")); err == nil && runtime.GOOS != "windows" && info.Mode()&0o100 == 0 {
 			t.Errorf("%s/entrypoint.sh isn't executable", flavor)
 		}
 		if _, err := config.LoadSettings(filepath.Join(home, "flavors", flavor, config.FlavorFile)); err != nil {

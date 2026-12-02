@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -24,7 +25,9 @@ func TestCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, "ca-key.pem")); fi.Mode().Perm() != 0o600 {
+	// Windows has no mode bits: the key is private by its folder's ACL, the
+	// user's own %AppData%.
+	if fi, _ := os.Stat(filepath.Join(dir, "ca-key.pem")); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("key file mode %v, want 0600", fi.Mode().Perm())
 	}
 	again, err := LoadOrCreateCA(dir, []string{"mcp.linear.app", "github.com"}) // same set, any order

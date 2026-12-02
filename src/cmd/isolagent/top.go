@@ -60,7 +60,7 @@ func top(args []string) int {
 		topTable(rows, time.Now(), os.Stdout)
 		return 0
 	}
-	return topLive(t, *interval, in, out)
+	return topLive(t, *interval, out)
 }
 
 // askGuest asks the supervisor of sandbox name for op, into v.
@@ -140,8 +140,8 @@ func (v *topView) key(k string, rows []*topRow) {
 
 // topLive redraws the table in the alternate screen until q, Ctrl-C or a
 // signal.
-func topLive(t *topState, interval time.Duration, in, out int) int {
-	old, err := term.MakeRaw(in)
+func topLive(t *topState, interval time.Duration, out int) int {
+	input, restore, err := openTerminal(os.Stdin, os.Stdout)
 	if err != nil {
 		log.Print(err)
 		return 1
@@ -149,7 +149,7 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 	fmt.Print("\x1b[?1049h\x1b[?25l") // alternate screen, hide the cursor
 	defer func() {
 		fmt.Print("\x1b[?25h\x1b[?1049l")
-		term.Restore(in, old)
+		restore()
 	}()
 
 	color := useColor(os.Stdout)
@@ -158,7 +158,7 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 		defer close(keys)
 		b := make([]byte, 64)
 		for {
-			n, err := os.Stdin.Read(b)
+			n, err := input.Read(b)
 			if err != nil {
 				return
 			}
@@ -168,8 +168,10 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 		}
 	}()
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGWINCH)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
+	resized, stopWatching := watchResize(os.Stdout)
+	defer stopWatching()
 
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
@@ -198,10 +200,9 @@ func topLive(t *topState, interval time.Duration, in, out int) int {
 			if r := t.rows[v.sel]; r != nil && v.panel == "procs" && (before.panel != "procs" || before.sel != v.sel) {
 				t.showProcs(r) // fill the panel now, not at the next tick
 			}
-		case s := <-sigs:
-			if s != syscall.SIGWINCH {
-				return 0
-			}
+		case <-sigs:
+			return 0
+		case <-resized: // redrawn at the new size
 		case <-tick.C:
 			rows, err = t.sample(time.Now())
 		}

@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/kipinasoftware/isolagent/internal/proto"
 	"github.com/kipinasoftware/isolagent/internal/vm"
@@ -13,6 +16,33 @@ import (
 // Guest runs one non-interactive session in the sandbox VM. *vm.Machine satisfies it.
 type Guest interface {
 	Run(h proto.SessionHeader, stdin io.Reader, out io.Writer) (int, error)
+}
+
+// plan9Shares says how shares are mounted: virtio-fs with mountScript (macOS,
+// Linux) or Plan 9 with agentd's mount9p op (Windows). A var for the tests.
+var plan9Shares = vm.Plan9Shares
+
+// controller is a Guest whose agentd also takes control requests, as
+// *vm.Machine does: Plan 9 shares need one, since mount(8) can't mount them.
+type controller interface {
+	Hello() proto.Hello
+	Call(op string, argv ...string) (proto.Response, error)
+}
+
+// mount mounts the share tag at guest, mode rw or ro, as root.
+func mount(g Guest, log io.Writer, tag, guest, mode string) error {
+	if !plan9Shares {
+		return asRoot(g, log, mountScript, nil, tag, guest, mode)
+	}
+	c, ok := g.(controller)
+	if !ok {
+		return fmt.Errorf("this guest can't mount Plan 9 shares")
+	}
+	if !slices.Contains(c.Hello().Features, proto.FeaturePlan9) {
+		return fmt.Errorf("the image's agentd can't mount Plan 9 shares: rebuild it with this isolagent")
+	}
+	_, err := c.Call("mount9p", tag, guest, mode)
+	return err
 }
 
 const (
@@ -27,6 +57,11 @@ const (
 	// listeners on loopback.
 	hostsScript = `[ -f /etc/hosts ] || printf '127.0.0.1 localhost sandbox\n::1 localhost ip6-localhost ip6-loopback\n' > /etc/hosts
 grep -qw proxy /etc/hosts || echo '127.0.0.1 proxy' >> /etc/hosts`
+	// An overlay's content (stdin) goes in a root-owned, read-only file of its
+	// own ( numbers them), bind-mounted over the share's file 	// A git setting for every user of the guest, if it has git.
+	gitConfigScript = `command -v git >/dev/null || exit 0; git config --system "$1" "$2"`
+	// Pushed files are root's.
+	overlayScript = `mkdir -p /run/isolagent && f=/run/isolagent/overlay$2 && cat > "$f" && chmod 444 "$f" && mount -o bind "$f" "$1"`
 	// Pushed files are root's, so the agent can't change them. Mode 0644,
 	// not 0444: the entrypoint copies them into the state dir, and copies of
 	// a 0444 file are read-only too, so it couldn't append the sandbox policy
@@ -45,7 +80,7 @@ func (p *Plan) VMShares() []vm.Share {
 	return out
 }
 
-// Setup mounts the plan's shares and pushes its files into the running guest,
+// Setup mounts the plan's shares and overlays, sets its git config and pushes its files into the running guest,
 // as root, before the agent starts.
 func Setup(g Guest, p *Plan, log io.Writer) error {
 	if err := asRoot(g, log, hostsScript, nil); err != nil {
@@ -56,8 +91,18 @@ func Setup(g Guest, p *Plan, log io.Writer) error {
 		if sh.ReadOnly {
 			mode = "ro"
 		}
-		if err := asRoot(g, log, mountScript, nil, sh.Tag, sh.Guest, mode); err != nil {
+		if err := mount(g, log, sh.Tag, sh.Guest, mode); err != nil {
 			return fmt.Errorf("mount %s at %s: %w", sh.Tag, sh.Guest, err)
+		}
+	}
+	for i, o := range p.Overlays {
+		if err := asRoot(g, log, overlayScript, strings.NewReader(o.Content), o.Guest, strconv.Itoa(i)); err != nil {
+			return fmt.Errorf("overlay %s: %w", o.Guest, err)
+		}
+	}
+	for _, s := range p.GitConfig {
+		if err := asRoot(g, log, gitConfigScript, nil, s.Key, s.Value); err != nil {
+			return fmt.Errorf("git config %s: %w", s.Key, err)
 		}
 	}
 	for _, f := range p.Files {

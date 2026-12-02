@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ func TestKernelCmdline(t *testing.T) {
 	}{
 		{"initrd", Config{Initrd: "initrd.cpio"}, "console=" + consoleDev + " quiet"},
 		{"initrd with a disk attached (the builder)", Config{Initrd: "initrd.cpio", Disk: "build.ext4"}, "console=" + consoleDev + " quiet"},
-		{"disk only: boot from it", Config{Disk: "image.ext4"}, "console=" + consoleDev + " quiet root=/dev/vda rw init=/sbin/agentd"},
+		{"disk only: boot from it", Config{Disk: "image.ext4"}, "console=" + consoleDev + " quiet root=" + rootDev + " rw init=/sbin/agentd"},
 		{"explicit command line wins", Config{Initrd: "i", Cmdline: "console=hvc0 rdinit=/x"}, "console=hvc0 rdinit=/x"},
 	}
 	for _, tt := range tests {
@@ -33,6 +34,11 @@ func TestKernelCmdline(t *testing.T) {
 func TestCheckShares(t *testing.T) {
 	dir, file := t.TempDir(), filepath.Join(t.TempDir(), "f")
 	os.WriteFile(file, nil, 0o644)
+	missing := filepath.Join(dir, "nope")
+	// The OS's own words for a missing file: "no such file or directory" on
+	// Unix, "The system cannot find the file specified." on Windows.
+	_, statErr := os.Stat(missing)
+	notExist := errors.Unwrap(statErr).Error()
 	ok := []Share{{Tag: "work", Path: dir}, {Tag: "state", Path: dir, ReadOnly: true}}
 	if err := checkShares(ok); err != nil {
 		t.Errorf("valid shares rejected: %v", err)
@@ -49,7 +55,7 @@ func TestCheckShares(t *testing.T) {
 		{"tag too long", []Share{{Tag: strings.Repeat("t", 37), Path: dir}}, "must be 1 to 36 bytes"},
 		{"duplicate tag", []Share{{Tag: "work", Path: dir}, {Tag: "work", Path: dir}}, "used twice"},
 		{"relative path", []Share{{Tag: "work", Path: "rel/dir"}}, "must be absolute"},
-		{"missing folder", []Share{{Tag: "work", Path: filepath.Join(dir, "nope")}}, "no such file"},
+		{"missing folder", []Share{{Tag: "work", Path: missing}}, notExist},
 		{"a file", []Share{{Tag: "work", Path: file}}, "not a directory"},
 	}
 	for _, tt := range tests {

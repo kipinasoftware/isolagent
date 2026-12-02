@@ -11,10 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/vmdir"
@@ -60,11 +57,8 @@ func TryLock(dir string) (l *Lock, ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if held, err := tryLockFile(f); err != nil || held {
 		f.Close()
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, false, nil
-		}
 		return nil, false, err
 	}
 	return &Lock{f}, true, nil
@@ -72,7 +66,7 @@ func TryLock(dir string) (l *Lock, ok bool, err error) {
 
 // Release gives the lock up.
 func (l *Lock) Release() {
-	unix.Flock(int(l.f.Fd()), unix.LOCK_UN)
+	unlockFile(l.f)
 	l.f.Close()
 }
 
@@ -117,7 +111,7 @@ func ReadInfo(dir string) (Info, error) {
 // ~/Library/Application Support can exceed, so sockets live in a short
 // private dir, named by a hash of the instance name.
 func SocketPath(name string) (string, error) {
-	return socketPathIn(fmt.Sprintf("/tmp/isolagent-%d", os.Getuid()), name)
+	return socketPathIn(socketDir(), name)
 }
 
 func socketPathIn(dir, name string) (string, error) {
@@ -129,8 +123,7 @@ func socketPathIn(dir, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t) // os.FileInfo carries the standard library's type, not x/sys's
-	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() || fi.Mode().Perm() != 0o700 {
+	if !fi.IsDir() || !privateDir(fi) {
 		return "", fmt.Errorf("%s isn't a private directory of yours (want mode 0700, owned by you, not a symlink)", dir)
 	}
 	// A config of its own ($ISOLAGENT_CONFIG) has its own sockets: two configs
@@ -201,7 +194,9 @@ func PruneStale(configDir string) ([]string, error) {
 	return pruned, nil
 }
 
-var cloneName = regexp.MustCompile(`^\..+\.ext4\.run-(\d+)$`)
+// A run's clone of an image: .<image>.run-<pid>, and on Windows, where images
+// are VHDX files, .<image>.run-<pid>.vhdx.
+var cloneName = regexp.MustCompile(`^\..+\.(ext4|vhdx)\.run-(\d+)(\.vhdx)?$`)
 
 // OrphanClones lists the per-run image clones in imagesDir whose isolagent
 // process is gone, e.g. after kill -9.
@@ -219,7 +214,7 @@ func OrphanClones(imagesDir string) ([]string, error) {
 		if m == nil {
 			continue
 		}
-		pid, _ := strconv.Atoi(m[1])
+		pid, _ := strconv.Atoi(m[2])
 		if !alive(pid) {
 			out = append(out, filepath.Join(imagesDir, de.Name()))
 		}
@@ -247,16 +242,10 @@ func OrphanVMDirs(tmpDir string) ([]string, error) {
 		if err != nil || !fi.IsDir() {
 			continue
 		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+		if !ownedByMe(fi) {
 			continue
 		}
 		out = append(out, path)
 	}
 	return out, nil
-}
-
-// alive reports whether a process exists (EPERM: it does, it's just not ours).
-func alive(pid int) bool {
-	err := unix.Kill(pid, 0)
-	return err == nil || errors.Is(err, unix.EPERM)
 }

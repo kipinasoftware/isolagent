@@ -29,7 +29,7 @@ func cloneImage(image, build string) (string, error) {
 		}
 		return "", err
 	}
-	clone := filepath.Join(filepath.Dir(image), fmt.Sprintf(".%s.run-%d", filepath.Base(image), os.Getpid()))
+	clone := filepath.Join(filepath.Dir(image), fmt.Sprintf(".%s.run-%d%s", filepath.Base(image), os.Getpid(), cloneSuffix))
 	if err := cloneFile(image, clone); err != nil {
 		return "", fmt.Errorf("clone %s: %w", image, err)
 	}

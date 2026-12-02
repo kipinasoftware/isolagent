@@ -26,6 +26,9 @@ const helperDir = "/"
 // Run is the real Runner. A failing command's stderr goes into the error,
 // so e.g. an expired SSO login says so.
 func Run(name string, args ...string) (string, error) {
+	if name == winCred && len(args) == 1 {
+		return readWinCred(args[0])
+	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = helperDir
 	out, err := cmd.Output()
@@ -107,12 +110,17 @@ func Collect(run Runner, getenv func(string) string, src Sources) Result {
 }
 
 // keychain is the command that reads a secret from the OS's secret store: the
-// macOS keychain, or on Linux the Secret Service (GNOME Keyring, KWallet,
+// macOS keychain; on Linux the Secret Service (GNOME Keyring, KWallet,
 // KeePassXC) through libsecret's secret-tool, where an item has the attribute
-// service=<name>. Both answer with the bare secret and fail when it's not there.
+// service=<name>; on Windows the Credential Manager's generic credential
+// <name> (winCred, which Run reads itself). Each answers with the bare
+// secret and fails when it's not there.
 func keychain(goos, service string) []string {
-	if goos == "darwin" {
+	switch goos {
+	case "darwin":
 		return []string{"security", "find-generic-password", "-s", service, "-w"}
+	case "windows":
+		return []string{winCred, service}
 	}
 	return []string{"secret-tool", "lookup", "service", service}
 }
@@ -121,6 +129,9 @@ func keychain(goos, service string) []string {
 func store(goos, service string) string {
 	if goos == "darwin" {
 		return "keychain item " + service
+	}
+	if goos == "windows" {
+		return "Credential Manager generic credential " + service
 	}
 	return "Secret Service item service=" + service
 }

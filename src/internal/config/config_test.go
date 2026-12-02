@@ -26,7 +26,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.FlavorsDir != "/Users/me/flavors" || c.HostClaudeDir != "/Users/me/.claude" || c.P10kFile != "/Users/me/.p10k.zsh" ||
+	if c.FlavorsDir != filepath.FromSlash("/Users/me/flavors") || c.HostClaudeDir != filepath.FromSlash("/Users/me/.claude") || c.P10kFile != filepath.FromSlash("/Users/me/.p10k.zsh") ||
 		c.CPUs != 4 || c.MemoryMiB != 4096 || fmt.Sprint(c.TunnelPorts) != "[55432 63799 44443 8080]" {
 		t.Errorf("got %+v", *c)
 	}
@@ -43,10 +43,13 @@ func TestMissingFile(t *testing.T) {
 	}
 }
 
+// absClaude is an absolute path on the OS the tests run on.
+var absClaude = map[bool]string{false: "/opt/claude-config", true: `C:\opt\claude-config`}[runtime.GOOS == "windows"]
+
 func TestFullFile(t *testing.T) {
 	c, err := load(t, `
 flavors_dir = "~/src/sandboxes"
-host_claude_dir = "/opt/claude-config"
+host_claude_dir = '`+absClaude+`'
 p10k_file = "~/.config/p10k.zsh"
 cpus = 6
 memory_mib = 8192
@@ -57,7 +60,7 @@ project_id = "my-gcp-project"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.FlavorsDir != "/Users/me/src/sandboxes" || c.HostClaudeDir != "/opt/claude-config" || c.P10kFile != "/Users/me/.config/p10k.zsh" || c.CPUs != 6 || c.MemoryMiB != 8192 {
+	if c.FlavorsDir != filepath.FromSlash("/Users/me/src/sandboxes") || c.HostClaudeDir != absClaude || c.P10kFile != filepath.FromSlash("/Users/me/.config/p10k.zsh") || c.CPUs != 6 || c.MemoryMiB != 8192 {
 		t.Errorf("got %+v", c)
 	}
 	if c.Vertex == nil || c.Vertex.ProjectID != "my-gcp-project" || c.Vertex.Region != "global" {
@@ -298,18 +301,18 @@ func TestWithModelAccess(t *testing.T) {
 }
 
 // #41: on Linux config.toml follows XDG_CONFIG_HOME, as images, state and
-// approvals (os.UserConfigDir) do; macOS keeps ~/.config.
+// approvals (os.UserConfigDir) do; macOS and Windows keep ~/.config.
 func TestPathFollowsXDGOnLinux(t *testing.T) {
 	home, xdg := t.TempDir(), t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	want := filepath.Join(xdg, "isolagent", "config.toml")
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		want = filepath.Join(home, ".config", "isolagent", "config.toml")
 	}
 	if got := Path(home); got != want {
 		t.Errorf("Path = %s, want %s", got, want)
 	}
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS == "linux" {
 		dir, _ := os.UserConfigDir()
 		if filepath.Dir(Path(home)) != filepath.Join(dir, "isolagent") {
 			t.Errorf("config.toml in %s, the other files in %s", filepath.Dir(Path(home)), dir)

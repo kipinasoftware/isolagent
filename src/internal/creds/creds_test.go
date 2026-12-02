@@ -2,6 +2,8 @@ package creds
 
 import (
 	"errors"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +100,7 @@ func TestKeychain(t *testing.T) {
 	}{
 		{"darwin", []string{"security", "find-generic-password", "-s", "linear-api-key", "-w"}},
 		{"linux", []string{"secret-tool", "lookup", "service", "linear-api-key"}},
+		{"windows", []string{winCred, "linear-api-key"}},
 	}
 	for _, tt := range tests {
 		if got := keychain(tt.goos, "linear-api-key"); !slices.Equal(got, tt.want) {
@@ -395,10 +398,15 @@ func TestConfigured(t *testing.T) {
 // Host helpers run in /, not in isolagent's cwd, which is usually the
 // project the agent can write.
 func TestHelpersRunInRoot(t *testing.T) {
-	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	t.Chdir(dir)
+	pwd, want := []string{"pwd"}, "/"
+	if runtime.GOOS == "windows" { // / is the current drive's root there
+		pwd, want = []string{"cmd", "/c", "cd"}, filepath.VolumeName(dir)+`\`
+	}
 	for name, run := range map[string]Runner{"Run": Run, "RunSecret": RunSecret} { // gitleaks:allow (function names, not secrets)
-		if out, err := run("pwd"); err != nil || out != "/" {
-			t.Errorf("%s: cwd %q, %v; want /", name, out, err)
+		if out, err := run(pwd[0], pwd[1:]...); err != nil || out != want {
+			t.Errorf("%s: cwd %q, %v; want %s", name, out, err, want)
 		}
 	}
 }

@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,6 +170,9 @@ COPY /settings.json rel/settings.json
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Without --chmod, the source file's mode; on Windows, where files have
+	// none, Docker's 755.
+	def := fmt.Sprintf("%o", copyMode(mustStat(t, "644")))
 	var copies []session
 	for _, s := range g.sessions {
 		if strings.Contains(s.script(), "cat >") {
@@ -178,9 +183,9 @@ COPY /settings.json rel/settings.json
 		args  []string
 		stdin string
 	}{
-		{[]string{"/home/claude/.zshrc", "claude:claude", "644"}, "rc"},       // mode from the source file
+		{[]string{"/home/claude/.zshrc", "claude:claude", def}, "rc"},         // mode from the source file
 		{[]string{"/usr/local/bin/entrypoint.sh", "0:0", "755"}, "#!/bin/sh"}, // dest/ adds the name; owner defaults to root
-		{[]string{"/etc/rel/settings.json", "0:0", "644"}, "{}"},              // relative dest joins WORKDIR; /src is read from the build dir
+		{[]string{"/etc/rel/settings.json", "0:0", def}, "{}"},                // relative dest joins WORKDIR; /src is read from the build dir
 	}
 	if len(copies) != len(want) {
 		t.Fatalf("got %d COPY sessions", len(copies))
@@ -194,6 +199,9 @@ COPY /settings.json rel/settings.json
 }
 
 func TestBuildCopyRejects(t *testing.T) {
+	// The OS's own words: "no such file or directory" on Unix.
+	_, statErr := os.Stat(filepath.Join(t.TempDir(), "nope"))
+	notExist := errors.Unwrap(statErr).Error()
 	outside := filepath.Join(t.TempDir(), "secret")
 	if err := os.WriteFile(outside, []byte("no"), 0o600); err != nil {
 		t.Fatal(err)
@@ -203,7 +211,7 @@ func TestBuildCopyRejects(t *testing.T) {
 		{"parent directory, hidden in the middle", "COPY sub/../../secret /x", "outside the build directory"},
 		{"symlink leading outside", "COPY link /x", "escapes"},
 		{"directory", "COPY sub /x", "only single files"},
-		{"missing file", "COPY nope /x", "no such file"},
+		{"missing file", "COPY nope /x", notExist},
 		{"chown without group", "COPY --chown=claude f /x", "give both user and group"},
 	}
 	for _, tt := range tests {
@@ -618,4 +626,20 @@ func TestBuildKitRejects(t *testing.T) {
 			}
 		})
 	}
+}
+
+// mustStat is a file of the given octal mode's FileInfo, for copyMode.
+func mustStat(t *testing.T, mode string) fs.FileInfo {
+	t.Helper()
+	var m fs.FileMode
+	fmt.Sscanf(mode, "%o", &m)
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, nil, m); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi
 }

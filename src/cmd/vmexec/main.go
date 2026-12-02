@@ -23,7 +23,7 @@ func main() {
 	cpus := flag.Uint("cpus", 2, "vCPUs")
 	memMiB := flag.Uint64("mem", 1024, "memory in MiB")
 	console := flag.String("console", ".out/console/vmexec.log", "file for the guest's serial console")
-	disk := flag.String("disk", "", "raw disk image, seen by the guest as /dev/vda")
+	disk := flag.String("disk", "", "raw disk image, seen by the guest as /dev/vda (/dev/sda on Windows)")
 	nat := flag.Bool("nat", false, "give the guest a NAT network card (macOS only)")
 	var shares []vm.Share
 	flag.Func("share", "share a host folder as `tag=path` (mount -t virtiofs tag dir in the guest); repeatable", func(v string) error {
