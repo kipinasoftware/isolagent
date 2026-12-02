@@ -26,6 +26,7 @@ isolagent run                 # the built flavor in a fresh microVM, the project
 ## Contents
 
 - [Getting started](#getting-started) · the [FAQ](FAQ.md) answers the "why does it do that" questions
+  - [Windows (native, Hyper-V)](#windows-native-hyper-v)
   - [Windows (WSL2)](#windows-wsl2)
 - [Commands](#commands)
 - [How it works](#how-it-works)
@@ -89,8 +90,10 @@ project and `isolagent run`.
   keyring through `secret-tool` (`libsecret-tools` on Ubuntu, `libsecret` on Arch and Fedora);
   see [Credentials](#credentials).
 
-**Windows:** Windows 11 with WSL2 runs the Linux build, in a Linux distribution of WSL's; see
-[Windows (WSL2)](#windows-wsl2).
+**Windows:** two ways. Natively, on Hyper-V: isolagent.exe runs on Windows itself and starts its
+microVMs with Hyper-V, built from source for now; see
+[Windows (native, Hyper-V)](#windows-native-hyper-v). Or Windows 11 with WSL2 runs the Linux
+build, in a Linux distribution of WSL's; see [Windows (WSL2)](#windows-wsl2).
 
 **Both, optional:** `gh auth login` (GitHub inside the sandbox, without your token entering it) and
 `git config --global user.name` / `user.email` (the commit author inside). isolagent reads the
@@ -136,10 +139,74 @@ needs `newuidmap`. What I saw on Ubuntu 24.04.5 with `virtiofsd` 1.10.0, as a no
 isolagent's own error says which of the two failed. Both cases, and a full `isolagent run` with
 each fix, were checked on Ubuntu 24.04.5.
 
+#### Windows (native, Hyper-V)
+
+isolagent.exe runs on Windows itself and starts its microVMs through Hyper-V's Host Compute
+Service (HCS), with no WSL in between at run time. It's new: there is no release build yet, so
+it's built from source, and WSL builds its Linux parts. Checked on
+2026-12-02 on Windows Server 2025 (a 4-vCPU, 16 GiB EC2 instance with nested virtualization):
+`isolagent build claude-sandbox` in 32 s, `run` with Claude Code's UI in a console, `up`, `exec`
+and `down`, `/work`, read-only folders, git worktrees, the egress gate and credentials. Windows 11
+with Hyper-V should work the same way, but wasn't tried.
+
+- **x86_64 and Hyper-V.** On Windows Server: `Install-WindowsFeature Hyper-V -IncludeManagementTools -Restart`;
+  on Windows 11 Pro or Enterprise: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`.
+  In a VM (a cloud instance, say), the VM needs nested virtualization.
+- **An elevated terminal**, or (not tried yet) membership of the Hyper-V Administrators group:
+  Hyper-V lets only those start VMs, and isolagent says so when it's refused.
+  `Add-LocalGroupMember -Group "Hyper-V Administrators" -Member $env:USERNAME`, then sign out and
+  in again, should save running elevated.
+- **Go 1.26** ([go.dev](https://go.dev/dl/)) and **Git for Windows**.
+- **WSL2 with a distribution** (`wsl --install Ubuntu-24.04`), only to build: the guest kernel,
+  with Hyper-V's drivers, is built from the kernel's source, and the image builder's Alpine files
+  are fetched with the Makefile. In it, `sudo apt install build-essential flex bison bc libelf-dev libssl-dev ccache`.
+
+Then, from a clone (here in `%UserProfile%\isolagent`):
+
+```sh
+# in WSL, in the same repository through /mnt/c: about 10 minutes the first time
+cd /mnt/c/Users/<you>/isolagent
+KERNEL_BUILD_DIR=~/linux make windows-assets
+```
+
+```powershell
+# in PowerShell, back on Windows: bin\isolagent.exe, the guest agent and the builder initrd
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+```
+
+Put `%UserProfile%\isolagent\bin` on your `PATH`: the binary finds the kernel and initrd next to
+itself, in the repository, as on the other platforms. From there, steps 3 to 6 are the same, with
+Windows paths. `KERNEL_BUILD_DIR` keeps the kernel source in one place, so ccache makes a rebuild
+after a kernel config change quick; `make windows-assets` rebuilds the kernel only when
+`kernel/` or its script changed.
+
+What differs from Linux and macOS:
+
+- **Folders appear at a Linux path.** `/work` is the project as everywhere, but a folder shared at
+  its own path (`--same-path`, `--share`, `--read-only`, `read_only`, a worktree's repository)
+  appears as Git Bash names it: `C:\Users\me\git\data` is `/c/Users/me/git/data` in the sandbox.
+  Network paths (`\\server\share`) can't be shared. Hyper-V serves the folders over Plan 9; a
+  read-only folder is refused writes by Hyper-V itself. In the 4-vCPU instance above, with nested
+  virtualization, a small file took about 2.5 ms and bulk transfers ran at about 80 MiB/s.
+- **Git takes your repositories as Git for Windows does.** Files made on Windows have no Linux
+  owner (they show as root's), and Git for Windows checks text files out with CRLF, so the sandbox's
+  git gets `safe.directory=*` and your `core.autocrlf`. A worktree's `.git` file, which Git for
+  Windows writes with a `C:/…` path, is shown in the sandbox with the Linux one; the file on disk
+  is left as it is.
+- **Images are VHDX files** (`%AppData%\isolagent\images\<flavor>.vhdx`), each run on a
+  differencing disk of its own, deleted when it stops.
+- **Keys come from the Credential Manager** instead of a keychain: see
+  [Credentials](#credentials). `gh auth token` and `git config --global` work as elsewhere.
+- **The console.** In a pseudo console, which is what Windows Terminal gives programs, `run` and
+  `exec` draw the agent's UI, resizing the window resizes it, and Ctrl-C and Ctrl-Z reach the
+  program inside. The classic console window wasn't tried.
+- **Config and data.** The config is `%UserProfile%\.config\isolagent\config.toml`, the rest is in
+  `%AppData%\isolagent`, and sandboxes' sockets are in `%TEMP%\isolagent`.
+
 #### Windows (WSL2)
 
-Windows has no backend of its own, but WSL2 is a Linux VM, and on Windows 11 it has nested
-virtualization: `/dev/kvm` exists inside it, so the Linux build runs there unchanged, its microVMs
+Without Hyper-V (Windows 11 Home), or to keep to the released Linux build: WSL2 is a Linux VM,
+and on Windows 11 it has nested virtualization: `/dev/kvm` exists inside it, so the Linux build runs there unchanged, its microVMs
 nested in WSL's VM. Checked on 2026-12-02 on Windows 11 with WSL 2.7.12 and an Intel i9-13950HX,
 in fresh Ubuntu 24.04, Ubuntu 22.04, Debian 13 and Arch distributions: `make deps`,
 `make && make install`, `isolagent build claude-sandbox`, `up`, `exec` and `down`, `/work`, a
@@ -1293,7 +1360,9 @@ env          = ["NODE_OPTIONS=--max-old-space-size=4096"]
 `<data>` below is `~/Library/Application Support/isolagent/` on macOS, and
 `$XDG_CONFIG_HOME/isolagent/` (by default `~/.config/isolagent/`) on Linux. `config.toml` is read
 from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it follows
-`XDG_CONFIG_HOME` too.
+`XDG_CONFIG_HOME` too. On native Windows `<data>` is `%AppData%\isolagent\`, `config.toml` is
+read from `%UserProfile%\.config\isolagent\`, control sockets are in `%TEMP%\isolagent\`, and
+images are `.vhdx` files, each start booting a differencing disk next to the image.
 
 | Path | What |
 |---|---|
@@ -1391,7 +1460,10 @@ Linux hasn't been measured yet: `vmbench` is built for macOS only.
 ## Limitations and known gaps
 
 - **macOS on Apple Silicon, and Linux on x86_64**, which includes [WSL2](#windows-wsl2) on
-  Windows 11. No arm64 Linux, and no native Windows backend.
+  Windows 11. No arm64 Linux.
+- **Native Windows** ([Hyper-V](#windows-native-hyper-v)) is new: built from source only, with the
+  guest kernel built in WSL; checked on Windows Server 2025 only, elevated, and not yet with an
+  agent logged in and at work, Vertex, AWS or Bedrock, or published ports.
 - **Checked end to end on** a Mac (Apple Silicon), Arch Linux (btrfs, KVM), Ubuntu 24.04 and
   Fedora 44 (both in a VM with nested KVM; Fedora with SELinux enforcing and nothing changed for
   it): the image build of the example flavor, `run` with the shared folders,
