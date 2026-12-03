@@ -4,7 +4,7 @@ Read on the host when a sandbox starts:
 
 | What | From | In the sandbox |
 |---|---|---|
-| Git author | `$GIT_USER_NAME`/`$GIT_USER_EMAIL`, else `git config --global` | `GIT_AUTHOR_*`, `GIT_COMMITTER_*` |
+| Git author | `$GIT_USER_NAME`/`$GIT_USER_EMAIL`, else `git config` as git reads it in the project folder (the repo's own config and `includeIf` rules, then global) | `GIT_AUTHOR_*`, `GIT_COMMITTER_*` |
 | GitHub | `$GH_TOKEN`, else `gh auth token` | A placeholder `GH_TOKEN`; the gate injects the real one for `.github.com` (also inside git's Basic auth) |
 | Linear | `$LINEAR_API_KEY`, else the keychain item `linear-api-key` (Linux: Secret Service, see below) | A placeholder; injected for `mcp.linear.app`, `api.linear.app` |
 | Cursor API key (optional) | `$CURSOR_API_KEY`, else the keychain item `cursor-api-key` (Linux: Secret Service) | A placeholder; injected for `api2.cursor.sh` only. Without it, the Cursor CLI uses `cursor-agent login`, kept in the state dir |

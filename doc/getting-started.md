@@ -41,7 +41,8 @@ project and `isolagent run`.
 [Windows (WSL2)](#windows-wsl2).
 
 **Both, optional:** `gh auth login` (GitHub inside the sandbox, without your token entering it) and
-`git config --global user.name` / `user.email` (the commit author inside). isolagent reads the
+`git config --global user.name` / `user.email` (the commit author inside; a repo's own `user.email`, or one from an `includeIf`,
+wins for that project). isolagent reads the
 token with `gh auth token`, which needs gh 2.17 or later: Ubuntu 22.04's own `gh` is 2.4, so
 take gh from [cli.github.com](https://cli.github.com/) there, or set `GH_TOKEN`.
 
