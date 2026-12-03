@@ -23,8 +23,8 @@ Version: $(printf '%s' "$version" | tr - +)
 Architecture: amd64
 Maintainer: Kipinä Software Oy <security@kipina.fi>
 Homepage: https://github.com/kipinasoftware/isolagent
-Depends: virtiofsd, uidmap
-Recommends: libsecret-tools
+Depends: uidmap
+Recommends: virtiofsd, libsecret-tools
 Description: coding agents in microVMs behind an egress allowlist
  isolagent runs Claude Code, opencode or the Cursor CLI in a KVM microVM with
  no network card. The only way out is an egress gate on the host that allows
@@ -32,6 +32,8 @@ Description: coding agents in microVMs behind an egress allowlist
  .
  Needs Cloud Hypervisor, which isn't packaged: run
  /usr/lib/isolagent/scripts/install-deps.sh, or install its static binary.
+ Also needs virtiofsd 1.11 or later. Debian 12 and Ubuntu 22.04 have no
+ virtiofsd package and Ubuntu 24.04's is 1.10; install-deps.sh gets a newer one.
 EOF
 
 dpkg-deb --root-owner-group --build "$pkg" "$out"

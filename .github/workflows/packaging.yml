@@ -31,3 +31,12 @@ jobs:
           test -d /usr/lib/isolagent/examples
           sudo apt-get remove -y isolagent
           test ! -e /usr/bin/isolagent
+      # virtiofsd is only recommended: Debian 12 and Ubuntu 22.04 have no package by that name
+      - name: Install on distributions without a virtiofsd package
+        run: |
+          for image in debian:12 ubuntu:22.04; do
+            docker run --rm -v "$PWD/.out/dist:/dist:ro" "$image" sh -ec '
+              apt-get update -q
+              apt-get install -y /dist/isolagent-v0.0.0-ci-linux-amd64.deb
+              test "$(isolagent --version)" = "isolagent v0.0.0-ci"'
+          done
