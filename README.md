@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="doc/assets/logo-dark.svg">
-    <img src="doc/assets/logo-light.svg" alt="" width="40" height="40" align="absmiddle">
+    <img src="doc/assets/logo-light.svg" alt="" width="72" height="72" align="absmiddle">
   </picture>
   isolagent
 </h1>
