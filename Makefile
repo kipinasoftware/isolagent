@@ -144,7 +144,7 @@ endif
 # Packages from the release tree: the Homebrew cask (Mac) and the .deb (Linux).
 # Run after make release; RELEASE must be the same tag.
 cask:
-	sed -e 's/@VERSION@/$(RELEASE:v%=%)/' -e "s/@SHA256@/$$(shasum -a 256 $(DIST).tar.gz | cut -d' ' -f1)/" \
+	sed -e '/^cask /,$$!d' -e 's/@VERSION@/$(RELEASE:v%=%)/' -e "s/@SHA256@/$$(shasum -a 256 $(DIST).tar.gz | cut -d' ' -f1)/" \
 		packaging/homebrew/isolagent.rb > $(DIST).cask.rb
 	@echo $(DIST).cask.rb
 
