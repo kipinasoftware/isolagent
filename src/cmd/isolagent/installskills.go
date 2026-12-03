@@ -18,7 +18,7 @@ func installSkills(args []string) int {
 	flags := flag.NewFlagSet("install-skills", flag.ExitOnError)
 	setUsage(flags)
 	var names []string
-	flags.Func("skill", "copy only the named `skill` (repeatable)", func(name string) error {
+	flags.Func("skill", "install only the named `skill` (repeatable)", func(name string) error {
 		names = append(names, name)
 		return nil
 	})
@@ -69,13 +69,17 @@ func installSkills(args []string) int {
 			return report(0, err)
 		}
 	}
+	if !targets[0].selected && !targets[1].selected {
+		fmt.Println("No skills installed.")
+		return 0
+	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
 		return report(0, err)
 	}
 	defer root.Close()
-	var destinations []*os.Root
-	for _, target := range targets {
+	destinations := make([]*os.Root, len(targets))
+	for i, target := range targets {
 		if !target.selected {
 			continue
 		}
@@ -87,26 +91,70 @@ func installSkills(args []string) int {
 			return report(0, err)
 		}
 		defer dest.Close()
-		destinations = append(destinations, dest)
+		destinations[i] = dest
 	}
-	if len(destinations) == 0 {
-		fmt.Println("No skills installed.")
+
+	claude, shared := destinations[0], destinations[1]
+	var sharedFromClaude string
+	if claude != nil && shared != nil {
+		// A relative symlink is resolved from the directory that holds it.
+		claudeDir, err := filepath.EvalSymlinks(claude.Name())
+		if err != nil {
+			return report(0, err)
+		}
+		sharedFromClaude, err = filepath.Rel(claudeDir, shared.Name())
+		if err != nil {
+			return report(0, err)
+		}
 	}
-	for _, dest := range destinations {
+
+	for _, dest := range []*os.Root{shared, claude} {
+		if dest == nil {
+			continue
+		}
 		for _, name := range names {
 			path := filepath.Join(dest.Name(), name)
+			if dest == claude && sharedFromClaude != "" {
+				info, err := root.Stat(filepath.Join(shared.Name(), name, "SKILL.md"))
+				if err == nil && info.Mode().IsRegular() {
+					target := filepath.Join(sharedFromClaude, name)
+					wrote, err := linkSkill(dest, name, target)
+					if err != nil {
+						return report(0, fmt.Errorf("link %s: %w", path, err))
+					}
+					if wrote {
+						path += " -> " + target
+					}
+					printInstalled(wrote, "linked", path)
+					continue
+				}
+			}
 			wrote, err := copySkill(os.DirFS(filepath.Join(source, name)), dest, name)
 			if err != nil {
 				return report(0, fmt.Errorf("copy %s: %w", path, err))
 			}
-			status := "wrote"
-			if !wrote {
-				status = "exists, left alone:"
-			}
-			fmt.Println(status, path)
+			printInstalled(wrote, "wrote", path)
 		}
 	}
 	return 0
+}
+
+func printInstalled(wrote bool, verb, path string) {
+	if !wrote {
+		verb = "exists, left alone:"
+	}
+	fmt.Println(verb, path)
+}
+
+// linkSkill points dest/name at target with a relative symlink and keeps any existing entry.
+func linkSkill(dest *os.Root, name, target string) (bool, error) {
+	if err := dest.Symlink(target, name); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 type skillTarget struct {

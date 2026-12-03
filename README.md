@@ -72,9 +72,12 @@ first login for each agent.
 ## Agent skills
 
 Isolagent ships standard [Agent Skills](https://agentskills.io/specification) that work with coding
-assistants that support `SKILL.md`. From your project, run `isolagent install-skills` to copy all
+assistants that support `SKILL.md`. From your project, run `isolagent install-skills` to install all
 three skills. The terminal prompt starts with both `.agents/skills/` and `.claude/skills/`
 selected. Press Enter to install to both, or use the arrow keys and Space to change the selection.
+With both selected, the skills are copied into `.agents/skills/` and `.claude/skills/` gets relative
+symlinks to them. With only one selected, the skills are copied into that directory. If an existing
+entry in `.agents/skills/` cannot be used as a skill, Claude Code gets its own copy.
 
 ```sh
 isolagent install-skills
@@ -84,7 +87,7 @@ The project mount makes the installed skill folders available inside the VM, inc
 `isolagent-in-guest`. Use `--skill <name>` to install a specific skill.
 
 `--yes` and non-interactive sessions install to both directories without prompting. `--list` shows
-the bundled skills. Isolagent leaves existing copies alone. For other skills directories, copy a
+the bundled skills. Isolagent leaves existing entries alone. For other skills directories, copy a
 folder from [`skills/`](skills/) by hand.
 
 ## Documentation

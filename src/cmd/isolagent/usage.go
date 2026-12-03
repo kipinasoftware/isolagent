@@ -85,7 +85,7 @@ var descriptions = map[string]string{
 	"prune":      "remove what crashed supervisors left behind",
 	"clean":      "delete a flavor's image and agent state, including the agent login; in a project with its own flavor, its image",
 
-	"install-skills": "copy bundled skills into .agents/skills and .claude/skills",
+	"install-skills": "install bundled skills for Claude Code and other coding agents",
 }
 
 // commandGroups is how the top-level usage lists the commands.
