@@ -26,6 +26,21 @@ to reproduce, and what an agent inside the sandbox could do as a result.
 
 Only the latest release gets security fixes. Upgrade before reporting if you can.
 
+## apt repository signing key
+
+`apt.isolagent.dev` is signed with this key, also in the repository as
+[`packaging/deb/isolagent-archive-keyring.gpg`](packaging/deb/isolagent-archive-keyring.gpg):
+
+```
+isolagent apt repository <security@kipina.fi>
+Primary key:  465F CE6F 2665 5F7A 2FD5  1E75 AFC4 8CB4 CF52 A2A0  (RSA 4096, certify only, kept offline)
+Signing key:  6B5F F84A 2F9E 7163 688C  C419 4B12 4D51 F784 7553  (RSA 4096, expires 2028-12-02)
+```
+
+Check a downloaded keyring with `gpg --show-keys /etc/apt/keyrings/isolagent.gpg`. The signing
+subkey is renewed under the same primary key before it expires, so the keyring only needs
+refreshing then, never replacing.
+
 ## Scope
 
 In scope: anything that breaks the [security model](doc/how-it-works.md#security-model) from inside the
