@@ -1,4 +1,10 @@
-# isolagent
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="doc/assets/logo-dark.svg">
+    <img src="doc/assets/logo-light.svg" alt="" width="40" height="40" align="absmiddle">
+  </picture>
+  isolagent
+</h1>
 
 **Run coding agents in their own microVM, with no network card and no access to your tokens.**
 
