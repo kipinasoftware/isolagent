@@ -163,7 +163,8 @@ Hypervisor even when `~/.local/bin` isn't on `PATH` yet. If the script warns abo
 until then `isolagent build` and `up` fail with a "needs access to /dev/kvm" hint.
 
 ```sh
-v=v1.9.0   # the latest release: https://github.com/kipinasoftware/isolagent/releases/latest
+v=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/kipinasoftware/isolagent/releases/latest)
+v=${v##*/}   # the latest release's tag, e.g. v1.11.0; or set it to pin a version
 mkdir -p ~/.local/share/isolagent ~/.local/bin
 curl -fsSL https://github.com/kipinasoftware/isolagent/releases/download/$v/isolagent-$v-linux-amd64.tar.gz \
   | tar -xz -C ~/.local/share/isolagent
@@ -172,7 +173,7 @@ ln -sfn ~/.local/share/isolagent/isolagent-$v-linux-amd64/bin/isolagent ~/.local
 ```
 
 The binary finds the kernel and initrd next to itself, through the link, so keep the directory. To
-upgrade, run the same lines with the new version: the link moves to it, and the old directory can
+upgrade, run the same lines again: the link moves to the new version, and the old directory can
 be deleted.
 
 **From source.** Needs Go 1.26, `make`, `curl`, GNU `tar` and `zstd` (on Fedora:
@@ -180,7 +181,7 @@ be deleted.
 (`xcode-select --install`), for cgo and `codesign`.
 
 ```sh
-git clone git@github.com:kipinasoftware/isolagent.git ~/git/isolagent
+git clone https://github.com/kipinasoftware/isolagent.git ~/git/isolagent
 cd ~/git/isolagent
 make assets      # one-time downloads: the guest kernel (arm64 on macOS, x86_64 on Linux), Alpine minirootfs + a few pinned apks
 make all         # on Linux, first `make deps` (Cloud Hypervisor into BINDIR, virtiofsd via your package manager); then bin/isolagent (codesigned on the Mac), bin/agentd, the builder initrd, bin/vmbench (Mac only)
