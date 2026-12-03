@@ -145,8 +145,7 @@ Next:
      (uses <flavor> if it is the only image built; otherwise --flavor <flavor>)
 
 Optional agent skills, from the project directory:
-  isolagent install-skills                         (host skills in .agents/skills and .claude/skills)
-  isolagent install-skills --skill isolagent-in-guest   (for the assistant in the VM)
+  isolagent install-skills   (choose directories for the host and guest skills)
 `, cfgPath, dir)
 	return nil
 }

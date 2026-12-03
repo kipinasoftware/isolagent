@@ -10,17 +10,20 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"golang.org/x/term"
 )
 
 func installSkills(args []string) int {
 	flags := flag.NewFlagSet("install-skills", flag.ExitOnError)
 	setUsage(flags)
 	var names []string
-	flags.Func("skill", "copy the named `skill` instead of the two host skills (repeatable)", func(name string) error {
+	flags.Func("skill", "copy only the named `skill` (repeatable)", func(name string) error {
 		names = append(names, name)
 		return nil
 	})
 	list := flags.Bool("list", false, "list bundled skills")
+	yes := flags.Bool("yes", false, "install in both directories without prompting")
 	_ = flags.Parse(args)
 	if flags.NArg() != 0 {
 		flags.Usage()
@@ -38,6 +41,9 @@ func installSkills(args []string) int {
 			available = append(available, entry.Name())
 		}
 	}
+	if len(available) == 0 {
+		return report(0, fmt.Errorf("no bundled skills found in %s", source))
+	}
 	if *list {
 		for _, name := range available {
 			fmt.Println(name)
@@ -45,7 +51,7 @@ func installSkills(args []string) int {
 		return 0
 	}
 	if len(names) == 0 {
-		names = []string{"isolagent-run", "isolagent-configure"}
+		names = available
 	}
 	for _, name := range names {
 		if !slices.Contains(available, name) {
@@ -54,22 +60,37 @@ func installSkills(args []string) int {
 		}
 	}
 
+	targets := []skillTarget{
+		{label: "Claude Code", dir: ".claude/skills", selected: true},
+		{label: "Shared project skills", dir: ".agents/skills", selected: true},
+	}
+	if !*yes && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("TERM") != "dumb" {
+		if err := selectSkillTargets(targets); err != nil {
+			return report(0, err)
+		}
+	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
 		return report(0, err)
 	}
 	defer root.Close()
 	var destinations []*os.Root
-	for _, target := range []string{".agents/skills", ".claude/skills"} {
-		if err := root.MkdirAll(target, 0o755); err != nil {
+	for _, target := range targets {
+		if !target.selected {
+			continue
+		}
+		if err := root.MkdirAll(target.dir, 0o755); err != nil {
 			return report(0, err)
 		}
-		dest, err := root.OpenRoot(target)
+		dest, err := root.OpenRoot(target.dir)
 		if err != nil {
 			return report(0, err)
 		}
 		defer dest.Close()
 		destinations = append(destinations, dest)
+	}
+	if len(destinations) == 0 {
+		fmt.Println("No skills installed.")
 	}
 	for _, dest := range destinations {
 		for _, name := range names {
@@ -86,6 +107,65 @@ func installSkills(args []string) int {
 		}
 	}
 	return 0
+}
+
+type skillTarget struct {
+	label    string
+	dir      string
+	selected bool
+}
+
+// selectSkillTargets displays the two project directories and updates the selection in place.
+func selectSkillTargets(targets []skillTarget) error {
+	in := int(os.Stdin.Fd())
+	state, err := term.MakeRaw(in)
+	if err != nil {
+		return err
+	}
+	defer term.Restore(in, state)
+
+	active := 0
+	draw := func() {
+		for i, target := range targets {
+			cursor, mark := ' ', ' '
+			if i == active {
+				cursor = '>'
+			}
+			if target.selected {
+				mark = 'x'
+			}
+			fmt.Printf("%c [%c] %s (%s)\r\n", cursor, mark, target.label, target.dir)
+		}
+	}
+	fmt.Print("Install skills for\r\n↑/↓ move · Space toggle · Enter install · Esc cancel\r\n")
+	draw()
+	bindings := map[byte]string{' ': "toggle", '\r': "install", '\n': "install", 3: "cancel", 0x1b: "cancel"}
+	var input [64]byte
+	for {
+		n, err := os.Stdin.Read(input[:])
+		if err != nil {
+			return err
+		}
+		for _, key := range parseTerminalKeys(string(input[:n]), bindings) {
+			switch key {
+			case "up":
+				active = (active + len(targets) - 1) % len(targets)
+			case "down":
+				active = (active + 1) % len(targets)
+			case "toggle":
+				targets[active].selected = !targets[active].selected
+			case "install":
+				return nil
+			case "cancel":
+				for i := range targets {
+					targets[i].selected = false
+				}
+				return nil
+			}
+			fmt.Printf("\x1b[%dA\x1b[J", len(targets))
+			draw()
+		}
+	}
 }
 
 // copySkill publishes a complete skill directory at once and keeps existing copies.

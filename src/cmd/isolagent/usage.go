@@ -61,7 +61,7 @@ var synopses = map[string]string{
 	"prune":      "isolagent prune",
 	"clean":      "isolagent clean [-y] [--flavor name]",
 
-	"install-skills": "isolagent install-skills [--list] [--skill name]...",
+	"install-skills": "isolagent install-skills [--list] [--yes] [--skill name]...",
 }
 
 // descriptions is one line per command, for the top-level list and the
