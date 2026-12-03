@@ -36,7 +36,7 @@ the VM. The differences, per Docker's documentation as of November 2026:
   organization-wide policy management). isolagent needs no account and is Apache 2.0.
 - **Coverage.** sbx supports more agents (Codex, Copilot and others) and runs on Windows 11 and
   Ubuntu 24.04+. isolagent supports Claude Code, opencode and the Cursor CLI, on Apple Silicon
-  Macs and x86_64 Linux with KVM (tested on Arch, Ubuntu and Fedora).
+  Macs and x86_64 Linux with KVM (tested on Arch, Ubuntu and Fedora), including WSL2 on Windows.
 
 Sources: docs.docker.com/ai/sandboxes (security, architecture, credentials, customize, install).
 

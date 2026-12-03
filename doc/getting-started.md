@@ -153,6 +153,29 @@ brew install kipinasoftware/tap/isolagent
 brew upgrade --cask isolagent     # later, for a new release
 ```
 
+**Debian and Ubuntu, with apt.** The signed apt repository at `apt.isolagent.dev` (x86_64; Debian 12
+and 13, Ubuntu 22.04 and 24.04 are tested on every release). The package recommends virtiofsd,
+which apt installs where the distribution has it; `install-deps.sh` then adds Cloud Hypervisor,
+which no distribution packages yet, and a newer virtiofsd where yours is missing or older than
+1.11. The `/dev/kvm` note below applies here too.
+
+```sh
+sudo install -d /etc/apt/keyrings
+sudo curl -fsSL https://apt.isolagent.dev/isolagent-archive-keyring.gpg -o /etc/apt/keyrings/isolagent.gpg
+sudo tee /etc/apt/sources.list.d/isolagent.sources >/dev/null <<'SRC'
+Types: deb
+URIs: https://apt.isolagent.dev
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/isolagent.gpg
+SRC
+sudo apt update && sudo apt install isolagent
+/usr/lib/isolagent/scripts/install-deps.sh
+```
+
+Later releases come with `sudo apt upgrade`. The key's fingerprint is in
+[SECURITY.md](../SECURITY.md#apt-repository-signing-key).
+
 **Linux, from a release.** Each release has an x86_64 tarball with the binary, the guest kernel
 and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from step 1 are
 still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's static

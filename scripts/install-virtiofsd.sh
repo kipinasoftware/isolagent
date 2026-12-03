@@ -53,9 +53,10 @@ install_package() {
 		$sudo pacman -S --needed --noconfirm virtiofsd
 	elif command -v apt-get >/dev/null 2>&1; then
 		$sudo apt-get update
-		# Ubuntu 22.04 and Debian 11 have no virtiofsd package: uidmap alone, and
-		# the static release below.
-		if apt-cache show virtiofsd >/dev/null 2>&1; then
+		# Ubuntu 22.04 and Debian 11 and 12 have no virtiofsd package: uidmap alone,
+		# and the static release below. Ask for an install candidate: apt-cache show
+		# succeeds for a name another package only refers to, as isolagent's .deb does.
+		if LC_ALL=C apt-cache policy virtiofsd 2>/dev/null | grep -Eq 'Candidate: [^( ]'; then
 			$sudo apt-get install -y virtiofsd uidmap
 		else
 			$sudo apt-get install -y uidmap
