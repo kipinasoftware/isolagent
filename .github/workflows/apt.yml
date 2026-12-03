@@ -1,0 +1,135 @@
+name: apt
+
+# Publishes a release's Linux .deb to the apt repository at apt.isolagent.dev:
+# an S3 bucket behind CloudFront (kipina-infra, account_baseline/isolagent_prod).
+# Runs when a release is published, or by hand on a v* tag, optionally for an
+# older release given as input. The release environment holds the AWS role and
+# the signing subkey, and only v* tags can deploy to it.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to publish (default the tag this runs on)
+        required: false
+
+permissions:
+  contents: read
+
+# One publish at a time: each one rewrites the indexes from the bucket's pool/
+concurrency:
+  group: apt
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # the AWS role, through GitHub OIDC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the release's Linux tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tarball="isolagent-$TAG-linux-amd64.tar.gz"
+          # release-build may still be attaching it
+          for _ in $(seq 30); do
+            gh release download "$TAG" -p "$tarball" -p SHA256SUMS --clobber || true
+            [ -f "$tarball" ] && break
+            sleep 60
+          done
+          if grep -q " $tarball\$" SHA256SUMS 2>/dev/null; then
+            grep " $tarball\$" SHA256SUMS | sha256sum -c -
+          else
+            echo "::warning::SHA256SUMS doesn't list $tarball; not checked"
+          fi
+
+      - name: Build the .deb
+        run: |
+          tar -xzf "isolagent-$TAG-linux-amd64.tar.gz"
+          sh packaging/deb/build.sh "isolagent-$TAG-linux-amd64" "${TAG#v}"
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - name: Fetch the published packages
+        env:
+          BUCKET: ${{ secrets.APT_BUCKET }}
+        run: aws s3 sync --no-progress "s3://$BUCKET/pool" repo/pool
+
+      - name: Import the signing subkey
+        env:
+          SUBKEY: ${{ secrets.APT_SIGNING_KEY }}
+          PASSPHRASE: ${{ secrets.APT_SIGNING_KEY_PASSPHRASE }}
+        run: |
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          printf '%s' "$PASSPHRASE" > "$GNUPGHOME/passphrase"
+          printf '%s\n' "$SUBKEY" | gpg --batch --import
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "GPG_PASSPHRASE_FILE=$GNUPGHOME/passphrase" >> "$GITHUB_ENV"
+
+      - name: Add the .deb and sign the indexes
+        run: |
+          command -v apt-ftparchive >/dev/null || sudo apt-get install -y -q apt-utils
+          sh packaging/deb/apt-repo.sh repo "isolagent-$TAG-linux-amd64.deb" packaging/deb/isolagent-archive-keyring.gpg
+
+      - name: Upload
+        env:
+          BUCKET: ${{ secrets.APT_BUCKET }}
+          DISTRIBUTION: ${{ vars.APT_DISTRIBUTION_ID }}
+        run: |
+          # The new package before the indexes that list it; pruned ones only after them
+          aws s3 sync --no-progress repo/pool "s3://$BUCKET/pool"
+          aws s3 cp --no-progress packaging/deb/isolagent-archive-keyring.gpg "s3://$BUCKET/"
+          aws s3 cp --no-progress --recursive repo/dists "s3://$BUCKET/dists"
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" \
+            --paths '/dists/*' /isolagent-archive-keyring.gpg --query Invalidation.Id --output text
+          aws s3 sync --no-progress --delete repo/pool "s3://$BUCKET/pool"
+
+      - name: Remove the signing subkey
+        if: always()
+        run: rm -rf "${GNUPGHOME:?}"
+
+  # Installs the published version the way the docs say, on each supported distribution
+  install:
+    needs: publish
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install from apt.isolagent.dev
+        run: |
+          apt-get update -q
+          apt-get install -y -q ca-certificates curl
+          install -d /etc/apt/keyrings
+          curl -fsSL https://apt.isolagent.dev/isolagent-archive-keyring.gpg -o /etc/apt/keyrings/isolagent.gpg
+          cat > /etc/apt/sources.list.d/isolagent.sources <<EOF
+          Types: deb
+          URIs: https://apt.isolagent.dev
+          Suites: stable
+          Components: main
+          Signed-By: /etc/apt/keyrings/isolagent.gpg
+          EOF
+          # The CloudFront invalidation and the indexes' 60 s TTL can take a moment
+          for _ in $(seq 10); do
+            apt-get update -q
+            apt-cache show "isolagent=${TAG#v}" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q "isolagent=${TAG#v}"
+          test "$(isolagent --version)" = "isolagent $TAG"
