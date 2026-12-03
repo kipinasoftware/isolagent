@@ -69,6 +69,31 @@ cd ~/git/my-project && isolagent run           # /login the first time
 [Getting started](doc/getting-started.md) has the requirements, Linux and WSL2 setup, and the
 first login for each agent.
 
+## Agent skills
+
+Isolagent ships standard [Agent Skills](https://agentskills.io/specification) that work with coding
+assistants that support `SKILL.md`. From your project, install the host skills and choose the
+assistant you use on the host. Add `-g` to make them available across projects.
+
+```sh
+npx skills add kipinasoftware/isolagent --skill isolagent-run --skill isolagent-configure
+```
+
+For an assistant running inside a sandbox, run the following from the project root and choose the
+assistant you use in the VM. The project-local copy is available through the project mount.
+
+```sh
+npx skills add kipinasoftware/isolagent --skill isolagent-in-guest --copy
+```
+
+If the guest assistant is only installed in the VM, select it explicitly with `--agent`.
+
+The [installer](https://github.com/vercel-labs/skills#install-a-skill) lists the assistants it can
+configure and its Node.js requirements. From a source checkout or unpacked release, you can run
+`/path/to/isolagent/scripts/install-skills.sh` from your project to select from the bundled skills.
+For manual installation, copy the relevant folder from [`skills/`](skills/) into your assistant's
+skills directory.
+
 ## Documentation
 
 | | |

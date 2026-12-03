@@ -143,6 +143,10 @@ Next:
   3. isolagent build <flavor>   (a few minutes)
   4. cd into a project and: isolagent run
      (uses <flavor> if it is the only image built; otherwise --flavor <flavor>)
+
+Optional skills for your host assistant, from the project directory:
+  npx skills add kipinasoftware/isolagent --skill isolagent-run --skill isolagent-configure
+  For the in-VM skill, see https://github.com/kipinasoftware/isolagent#agent-skills.
 `, cfgPath, dir)
 	return nil
 }
