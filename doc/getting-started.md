@@ -176,6 +176,15 @@ sudo apt update && sudo apt install isolagent
 Later releases come with `sudo apt upgrade`. The key's fingerprint is in
 [SECURITY.md](../SECURITY.md#apt-repository-signing-key).
 
+**Arch Linux, from the AUR.** [`isolagent-bin`](https://aur.archlinux.org/packages/isolagent-bin)
+packages the release tarball below, and depends on `virtiofsd` and on `cloud-hypervisor-bin` from
+the AUR, so an AUR helper installs everything; there's no `install-deps.sh` to run. The `/dev/kvm`
+note below applies here too.
+
+```sh
+paru -S isolagent-bin      # or yay -S isolagent-bin
+```
+
 **Linux, from a release.** Each release has an x86_64 tarball with the binary, the guest kernel
 and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from step 1 are
 still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's static
