@@ -17,7 +17,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 |---|---|---|---|
 | `claude` | Claude Code (`-c` → `--continue`, `-s` → `--resume`) | `claude` | `~/.claude-data` |
 | `opencode` | opencode (`-c`, `-s`) | `opencode` | `~/.local/share/opencode` |
-| `cursor` | Cursor CLI (`-c` → `--continue`, `-s` → `--resume`) | `cursor` | `~/.cursor` |
+| `cursor` | Cursor CLI, now Grok Build (`-c` → `--continue`, `-s` → `--resume`) | `cursor` | `~/.cursor` |
 
 - Names use lowercase letters, digits and single dashes. `build` rejects any other name
   before it starts.

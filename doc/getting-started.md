@@ -245,7 +245,7 @@ isolagent init                       # or: isolagent init --flavors-dir ~/somewh
 
 It writes `~/.config/isolagent/config.toml` with every setting present and commented out except
 the required `flavors_dir`, and copies the example flavors into `~/isolagent-flavors/`: a minimal
-Claude Code image, a minimal opencode image and a minimal Cursor CLI image (Debian, git, zsh, the
+Claude Code image, a minimal opencode image and a minimal Cursor CLI (Grok Build) image (Debian, git, zsh, the
 agent). It never overwrites
 what exists, so it's safe to run again. `isolagent init --project` writes a commented
 `.isolagent.toml` into a project.

@@ -6,7 +6,7 @@ Common questions about using isolagent. The [README](README.md) and the [docs](d
 ## Basics
 
 **What is isolagent, in one sentence?**
-It runs a coding agent (Claude Code, opencode or the Cursor CLI) in its own Linux microVM on your Mac or Linux
+It runs a coding agent (Claude Code, opencode or the Cursor CLI, now Grok Build) in its own Linux microVM on your Mac or Linux
 machine, with no network card, so the only way out is an egress gate on the host that allows listed
 domains and logs everything, while your credentials stay on the host.
 
@@ -35,7 +35,7 @@ the VM. The differences, per Docker's documentation as of November 2026:
 - **Account and licence.** sbx needs a Docker sign-in and is proprietary (free to use, with paid
   organization-wide policy management). isolagent needs no account and is Apache 2.0.
 - **Coverage.** sbx supports more agents (Codex, Copilot and others) and runs on Windows 11 and
-  Ubuntu 24.04+. isolagent supports Claude Code, opencode and the Cursor CLI, on Apple Silicon
+  Ubuntu 24.04+. isolagent supports Claude Code, opencode and the Cursor CLI (Grok Build), on Apple Silicon
   Macs and x86_64 Linux with KVM (tested on Arch, Ubuntu and Fedora), including WSL2 on Windows.
 
 Sources: docs.docker.com/ai/sandboxes (security, architecture, credentials, customize, install).
@@ -53,7 +53,7 @@ whole IDE in the VM and shows it over VNC ([The Cursor IDE in the sandbox](doc/p
 
 **What do I have to create by hand?**
 Almost nothing: `isolagent init` writes `~/.config/isolagent/config.toml` with every key present
-and commented out except `flavors_dir`, and copies the example flavors (Claude Code, opencode and the Cursor CLI)
+and commented out except `flavors_dir`, and copies the example flavors (Claude Code, opencode and the Cursor CLI, now Grok Build)
 into the flavors directory; `isolagent init --project` writes a commented `.isolagent.toml`. You
 then uncomment what you use, extend the Dockerfiles, and keep your usual host logins (`gh auth
 login`, `gcloud auth application-default login`, `aws sso login`). Everything else, assets,

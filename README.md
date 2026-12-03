@@ -8,7 +8,7 @@
 
 **Run coding agents in their own microVM, with no network card and no access to your tokens.**
 
-isolagent runs Claude Code, opencode or the Cursor CLI on macOS (Apple Silicon) or Linux (x86_64,
+isolagent runs Claude Code, opencode or the Cursor CLI (Grok Build) on macOS (Apple Silicon) or Linux (x86_64,
 also WSL2), each in a lightweight Linux VM with its own kernel. The agent sees your project folder
 and nothing else of your machine. Its only way out is an egress gate on the host that allows the
 domains you list and logs every request.
