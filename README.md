@@ -86,6 +86,8 @@ first login for each agent.
 | [Limitations](doc/limitations.md) | Known gaps and what's been checked where |
 | [Development](doc/development.md) | Source layout, tests, benchmarks |
 | [FAQ](FAQ.md) | The "why does it do that" questions |
+| [Contributing](CONTRIBUTING.md) | Building, testing and sending a change |
+| [Code of conduct](CODE_OF_CONDUCT.md) | How we treat each other |
 | [Security policy](SECURITY.md) | Reporting a vulnerability |
 
 ## Maintainer and license
