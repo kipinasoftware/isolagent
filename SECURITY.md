@@ -28,7 +28,7 @@ Only the latest release gets security fixes. Upgrade before reporting if you can
 
 ## Scope
 
-In scope: anything that breaks the [security model](README.md#security-model) from inside the
+In scope: anything that breaks the [security model](doc/how-it-works.md#security-model) from inside the
 sandbox. For example:
 
 - Reading or writing host files outside the shared folders, or writing to a `read_only` share.
@@ -44,7 +44,7 @@ Out of scope:
 
 - Anything the agent may legitimately do with the project folder and the allowed domains, such as
   pushing to an allowed GitHub repository with your token.
-- The items under [Limitations and known gaps](README.md#limitations-and-known-gaps), such as Cloud
+- The items under [Limitations and known gaps](doc/limitations.md), such as Cloud
   Hypervisor not being jailed beyond its own seccomp filters, or the model traffic of editors over SSH.
 - Bugs in Apple's Virtualization.framework, KVM, Cloud Hypervisor or `virtiofsd` themselves: report
   those upstream. Tell us too if isolagent should defend against them.

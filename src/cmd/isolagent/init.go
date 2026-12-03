@@ -16,7 +16,7 @@ import (
 // required one commented out, so the file documents itself. %s is flavors_dir.
 const configTemplate = `# isolagent configuration: this machine and your accounts. Written by isolagent init.
 # Every key but flavors_dir is optional; an unknown key is an error. Uncomment to change.
-# What goes here and what goes in a flavor's isolagent.toml: README, "Configuration: which file holds what".
+# What goes here and what goes in a flavor's isolagent.toml: doc/configuration.md.
 
 flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, isolagent.toml); required
 
@@ -36,13 +36,13 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 # project_id = "my-gcp-project"       # required
 # region     = "global"
 
-# [aws]                               # temporary credentials per account, assumed on this host; see README, Credentials
+# [aws]                               # temporary credentials per account, assumed on this host; see doc/credentials.md
 # profile   = "my-sso-profile"        # host profile used to run assume-role
 # region    = "us-east-1"
 # role_name = "sandbox-readonly-role" # the same role name in every account
 # accounts  = ["111111111111:prod", "222222222222:dev"]   # "id:alias" or "id"; the first is the sandbox's default profile
 
-# [bedrock]                           # Claude on Amazon Bedrock; see README, Amazon Bedrock
+# [bedrock]                           # Claude on Amazon Bedrock; see doc/models.md
 # region  = "us-east-1"               # required
 # account = "prod"                    # role mode: an [aws] account. Omit for API-key mode ($AWS_BEARER_TOKEN_BEDROCK, else the keychain / Secret Service item bedrock-api-key)
 
@@ -53,11 +53,11 @@ flavors_dir = %q      # one directory per flavor (Dockerfile, entrypoint.sh, iso
 # haiku    = "us.anthropic.claude-haiku-5-5"   # background work (unset: Claude Code uses sonnet); also opencode's small model
 # opencode = "us.openai.gpt-6.1-sol"  # opencode's main model when it differs from start (it runs any Bedrock model)
 
-# [secrets]                           # a host secret from a secret manager instead of its env var or keychain item; see README, Credentials
+# [secrets]                           # a host secret from a secret manager instead of its env var or keychain item; see doc/credentials.md
 # GH_TOKEN       = { command = ["vault", "kv", "get", "-field=token", "secret/github"] }   # any command that prints the value
 # LINEAR_API_KEY = { ref = "op://Work/Linear/api-key" }                                   # 1Password, read with op read
 
-# [inject]                            # a token of your own that the gate adds on the way out, for a plugin or MCP server in the image; see README, Credentials
+# [inject]                            # a token of your own that the gate adds on the way out, for a plugin or MCP server in the image; see doc/credentials.md
 # MY_API_KEY = { hosts = ["api.example.com"] }   # from $MY_API_KEY, else the keychain item my-api-key, else [secrets]; the sandbox gets a placeholder
 `
 

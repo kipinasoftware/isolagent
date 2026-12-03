@@ -197,7 +197,7 @@ func Load(path, home string) (*Config, error) {
 // that's set), and checks values.
 func (c *Config) fill(home, base string) error {
 	if c.FlavorsDir == "" {
-		return errors.New("flavors_dir isn't set: point it at your flavor directories (README: Getting started)")
+		return errors.New("flavors_dir isn't set: point it at your flavor directories (doc/getting-started.md)")
 	}
 	defaults := []struct {
 		field *string

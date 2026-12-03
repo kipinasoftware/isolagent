@@ -1007,7 +1007,7 @@ func repoRoot() string {
 }
 
 // dataRoot is the folder isolagent keeps its files in, under isolagent/
-// (<data> in the README): your config dir, or for a config named by
+// (<data> in doc/configuration.md): your config dir, or for a config named by
 // $ISOLAGENT_CONFIG a folder of its own, so two configs never share images,
 // agent state, sandboxes, approvals or the credential CA.
 func dataRoot() (string, error) {
