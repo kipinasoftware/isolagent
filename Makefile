@@ -117,7 +117,7 @@ bench: all
 
 # Release tarball, laid out like this repo (isolagent finds its files next to
 # itself): bin/isolagent and bin/agentd, the kernel and its config, the initrd,
-# the example flavors. On the Mac, signed with SIGN_IDENTITY (hardened runtime)
+# the example flavors and agent skills. On the Mac, signed with SIGN_IDENTITY (hardened runtime)
 # and notarized with NOTARY_ARGS; an empty NOTARY_ARGS skips notarizing.
 SIGN_IDENTITY ?= Developer ID Application: Kipina Software Oy (2TJU5V4276)
 NOTARY_ARGS ?= --keychain-profile kipina
@@ -129,7 +129,7 @@ release: isolagent initrd
 	cp bin/isolagent bin/agentd $(DIST)/bin/
 	cp -L assets/vmlinux assets/config-$(KERNEL_VERSION) $(DIST)/assets/
 	cp .out/initrd.cpio $(DIST)/.out/
-	cp -R examples scripts doc LICENSE README.md $(DIST)/
+	cp -R examples scripts skills doc LICENSE README.md $(DIST)/
 ifneq ($(UNAME_S),Linux)
 	codesign --force --timestamp --options runtime --entitlements vz.entitlements --sign "$(SIGN_IDENTITY)" $(DIST)/bin/isolagent
 	@if [ -n "$(NOTARY_ARGS)" ]; then \

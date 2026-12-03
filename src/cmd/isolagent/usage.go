@@ -60,6 +60,8 @@ var synopses = map[string]string{
 	"shell":      "isolagent shell [--image file [dir]]",
 	"prune":      "isolagent prune",
 	"clean":      "isolagent clean [-y] [--flavor name]",
+
+	"install-skills": "isolagent install-skills [--list] [--yes] [--skill name]...",
 }
 
 // descriptions is one line per command, for the top-level list and the
@@ -82,6 +84,8 @@ var descriptions = map[string]string{
 	"shell":      "an interactive shell in a throwaway VM",
 	"prune":      "remove what crashed supervisors left behind",
 	"clean":      "delete a flavor's image and agent state, including the agent login; in a project with its own flavor, its image",
+
+	"install-skills": "install bundled skills for Claude Code and other coding agents",
 }
 
 // commandGroups is how the top-level usage lists the commands.
@@ -89,7 +93,7 @@ var commandGroups = []struct {
 	title string
 	cmds  []string
 }{
-	{"Set up", []string{"init", "build", "flavors", "approve"}},
+	{"Set up", []string{"init", "build", "flavors", "approve", "install-skills"}},
 	{"Sandboxes", []string{"run", "up", "exec", "ps", "top", "down", "logs"}},
 	{"Network", []string{"allow", "ports", "egress-log"}},
 	{"Maintenance", []string{"shell", "prune", "clean"}},
