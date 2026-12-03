@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kipinasoftware/isolagent/internal/proto"
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 // fakeGuest records every session it's asked to run and answers with exit
@@ -219,7 +220,9 @@ func TestBuildCopyRejects(t *testing.T) {
 			dir := t.TempDir()
 			os.WriteFile(filepath.Join(dir, "f"), []byte("f"), 0o644)
 			os.Mkdir(filepath.Join(dir, "sub"), 0o755)
-			os.Symlink(outside, filepath.Join(dir, "link"))
+			if strings.Contains(tt.line, "link") {
+				testfs.Symlink(t, outside, filepath.Join(dir, "link"))
+			}
 			root, _ := os.OpenRoot(dir)
 			defer root.Close()
 			g := &fakeGuest{}

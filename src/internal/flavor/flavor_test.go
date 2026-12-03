@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 func cfg(vertex *config.Vertex) *config.Config {
@@ -103,9 +104,7 @@ func TestNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "claude-file"), nil, 0o644); err != nil { // a file, not a flavor
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(dir, "claude-sandbox"), filepath.Join(dir, "claude-link")); err != nil {
-		t.Fatal(err)
-	}
+	testfs.Symlink(t, filepath.Join(dir, "claude-sandbox"), filepath.Join(dir, "claude-link"))
 	c := cfg(nil)
 	c.FlavorsDir = dir
 	got, err := Names(c)

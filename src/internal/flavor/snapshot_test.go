@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 func TestSnapshot(t *testing.T) {
@@ -47,7 +49,7 @@ func TestSnapshot(t *testing.T) {
 		t.Error("a mode or content change kept the digest")
 	}
 
-	os.Symlink(filepath.Join(t.TempDir(), "id_ed25519"), filepath.Join(src, "key"))
+	testfs.Symlink(t, filepath.Join(t.TempDir(), "id_ed25519"), filepath.Join(src, "key"))
 	if _, _, err := Snapshot(src, dst); err == nil || !strings.Contains(err.Error(), "key: only regular files") {
 		t.Errorf("symlink: %v", err)
 	}

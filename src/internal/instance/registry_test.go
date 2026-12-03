@@ -161,12 +161,11 @@ func TestListAndPrune(t *testing.T) {
 
 func TestOrphanClones(t *testing.T) {
 	dir := t.TempDir()
-	dead := exec.Command("true")
-	dead.Run() // its pid is free now
+	dead := exitedPID(t)
 	names := []string{
-		".claude-sandbox.ext4.run-" + strconv.Itoa(os.Getpid()),      // this process: alive
-		".claude-sandbox.ext4.run-" + strconv.Itoa(dead.Process.Pid), // gone
-		"claude-sandbox.ext4", // the image itself
+		".claude-sandbox.ext4.run-" + strconv.Itoa(os.Getpid()), // this process: alive
+		".claude-sandbox.ext4.run-" + strconv.Itoa(dead),        // gone
+		"claude-sandbox.ext4",                                   // the image itself
 	}
 	for _, n := range names {
 		os.WriteFile(filepath.Join(dir, n), nil, 0o644)
@@ -179,9 +178,7 @@ func TestOrphanClones(t *testing.T) {
 
 func TestOrphanVMDirs(t *testing.T) {
 	tmp := t.TempDir()
-	dead := exec.Command("true")
-	dead.Run() // its pid is free now
-	deadPID, myPID := strconv.Itoa(dead.Process.Pid), strconv.Itoa(os.Getpid())
+	deadPID, myPID := strconv.Itoa(exitedPID(t)), strconv.Itoa(os.Getpid())
 
 	mkdir := func(name string) string {
 		p := filepath.Join(tmp, name)
@@ -199,7 +196,9 @@ func TestOrphanVMDirs(t *testing.T) {
 	os.WriteFile(filepath.Join(tmp, "isolagent-vm-"+deadPID+"-file"), nil, 0o600)
 	elsewhere := t.TempDir()
 	os.WriteFile(filepath.Join(elsewhere, "precious"), []byte("keep"), 0o600)
-	os.Symlink(elsewhere, filepath.Join(tmp, "isolagent-vm-"+deadPID+"-link"))
+	if err := os.Symlink(elsewhere, filepath.Join(tmp, "isolagent-vm-"+deadPID+"-link")); err != nil {
+		t.Logf("without the symlink case: %v", err) // Windows, unelevated and without Developer Mode
+	}
 
 	got, err := OrphanVMDirs(tmp)
 	if err != nil || !slices.Equal(got, []string{orphan}) {
@@ -228,4 +227,16 @@ func TestSocketPathPerConfig(t *testing.T) {
 	if err != nil || sep == own || filepath.Dir(sep) != filepath.Dir(own) {
 		t.Errorf("own %s, separate config %s, %v", own, sep, err)
 	}
+}
+
+// exitedPID runs a process that exits at once and returns its pid, which is
+// free afterwards. The process is this test binary running no tests: Windows
+// has no true(1).
+func exitedPID(t *testing.T) int {
+	t.Helper()
+	dead := exec.Command(os.Args[0], "-test.run=^$")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return dead.Process.Pid
 }

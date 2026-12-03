@@ -9,6 +9,7 @@ import (
 	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/flavor"
 	"github.com/kipinasoftware/isolagent/internal/instance"
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 func TestCheckWritable(t *testing.T) {
@@ -32,9 +33,7 @@ func TestCheckWritable(t *testing.T) {
 	mustWrite(filepath.Join(project, "kits/node/isolagent.toml"))
 	// A second flavors_dir outside the project whose kits/ links into it.
 	mustWrite(filepath.Join(home, "linked/claude-sandbox/isolagent.toml"))
-	if err := os.Symlink(filepath.Join(project, "kits"), filepath.Join(home, "linked/kits")); err != nil {
-		t.Fatal(err)
-	}
+	testfs.Symlink(t, filepath.Join(project, "kits"), filepath.Join(home, "linked/kits"))
 
 	plan := func(flavorsDir string) *instance.Plan {
 		t.Helper()

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 func TestInsertAllow(t *testing.T) {
@@ -50,9 +52,7 @@ func TestSaveAllowsRefuses(t *testing.T) {
 	os.WriteFile(target, nil, 0o644)
 	link := filepath.Join(dir, "link", ".isolagent.toml")
 	os.Mkdir(filepath.Dir(link), 0o755)
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	testfs.Symlink(t, target, link)
 	if _, err := saveAllows(link, []string{"a.com"}); err == nil {
 		t.Error("followed a symlink")
 	}

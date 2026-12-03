@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 func TestInitHost(t *testing.T) {
@@ -142,9 +143,7 @@ func TestInitProjectPlantedSymlink(t *testing.T) {
 	defer devnull.Close()
 	dir, outside := t.TempDir(), t.TempDir()
 	target := filepath.Join(outside, "planted")
-	if err := os.Symlink(target, filepath.Join(dir, config.ProjectFile)); err != nil {
-		t.Fatal(err)
-	}
+	testfs.Symlink(t, target, filepath.Join(dir, config.ProjectFile))
 	if err := initProject(dir, devnull); err != nil {
 		t.Fatal(err)
 	}

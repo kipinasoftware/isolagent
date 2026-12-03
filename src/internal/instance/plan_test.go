@@ -12,6 +12,7 @@ import (
 
 	"github.com/kipinasoftware/isolagent/internal/config"
 	"github.com/kipinasoftware/isolagent/internal/flavor"
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 // fixture is a fake Mac: a home dir with some host files, and a state root.
@@ -375,9 +376,7 @@ func TestPlanForgedWorktree(t *testing.T) {
 func TestPlanHomeAlias(t *testing.T) {
 	f := newFixture(t)
 	alias := filepath.Join(t.TempDir(), "home-alias")
-	if err := os.Symlink(f.home, alias); err != nil {
-		t.Fatal(err)
-	}
+	testfs.Symlink(t, f.home, alias)
 	spellings := []string{alias}
 	if upper := strings.ToUpper(f.home); upper != f.home {
 		if fi, err := os.Stat(upper); err == nil && fi.IsDir() { // only on a case-insensitive disk
@@ -576,12 +575,8 @@ func TestWritableShare(t *testing.T) {
 	write(t, filepath.Join(readOnly, "isolagent.toml"), "")
 	write(t, filepath.Join(outside, "config.toml"), "")
 	// A link outside every share to a file inside one, and a project reached through a link.
-	if err := os.Symlink(filepath.Join(project, "isolagent.toml"), filepath.Join(outside, "linked.toml")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(project, filepath.Join(f.home, "project-link")); err != nil {
-		t.Fatal(err)
-	}
+	testfs.Symlink(t, filepath.Join(project, "isolagent.toml"), filepath.Join(outside, "linked.toml"))
+	testfs.Symlink(t, project, filepath.Join(f.home, "project-link"))
 
 	p := f.plan(t, filepath.Join(f.home, "project-link"))
 	if err := p.AddShares([]string{shared}, []string{readOnly}, nil, f.home); err != nil {
@@ -610,28 +605,9 @@ func TestInstanceDBStaysInStateFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The flavor-wide database is a link to a host file, the sandbox's own a dangling link.
+	// The normal migration works. First, as the symlink cases skip where
+	// symlinks can't be made.
 	state := t.TempDir()
-	os.MkdirAll(filepath.Join(state, "instances", "x"), 0o700)
-	os.Symlink(secret, filepath.Join(state, "opencode.db"))
-	os.Symlink("/nonexistent", filepath.Join(state, "instances", "x", "opencode.db"))
-	_ = instanceDB(state, "opencode.db", "instances/x/opencode.db")
-	if data, _ := os.ReadFile(filepath.Join(state, "instances", "x", "opencode.db")); strings.Contains(string(data), "dummy-secret") {
-		t.Error("a host file outside the state folder was copied into it")
-	}
-
-	// The sandbox's folder is a link to a host folder.
-	state = t.TempDir()
-	os.MkdirAll(filepath.Join(state, "instances"), 0o700)
-	os.WriteFile(filepath.Join(state, "opencode.db"), []byte("old sessions"), 0o600)
-	os.Symlink(outside, filepath.Join(state, "instances", "x"))
-	_ = instanceDB(state, "opencode.db", "instances/x/opencode.db")
-	if _, err := os.Stat(filepath.Join(outside, "opencode.db")); err == nil {
-		t.Error("the migration wrote into a host folder outside the state folder")
-	}
-
-	// The normal migration still works.
-	state = t.TempDir()
 	os.WriteFile(filepath.Join(state, "opencode.db"), []byte("old sessions"), 0o600)
 	os.WriteFile(filepath.Join(state, "opencode.db-wal"), []byte("old log"), 0o600)
 	if err := instanceDB(state, "opencode.db", "instances/x/opencode.db"); err != nil {
@@ -641,6 +617,26 @@ func TestInstanceDBStaysInStateFolder(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(state, "instances", "x", f)); err != nil || string(data) != want {
 			t.Errorf("%s: %q, %v", f, data, err)
 		}
+	}
+
+	// The flavor-wide database is a link to a host file, the sandbox's own a dangling link.
+	state = t.TempDir()
+	os.MkdirAll(filepath.Join(state, "instances", "x"), 0o700)
+	testfs.Symlink(t, secret, filepath.Join(state, "opencode.db"))
+	testfs.Symlink(t, "/nonexistent", filepath.Join(state, "instances", "x", "opencode.db"))
+	_ = instanceDB(state, "opencode.db", "instances/x/opencode.db")
+	if data, _ := os.ReadFile(filepath.Join(state, "instances", "x", "opencode.db")); strings.Contains(string(data), "dummy-secret") {
+		t.Error("a host file outside the state folder was copied into it")
+	}
+
+	// The sandbox's folder is a link to a host folder.
+	state = t.TempDir()
+	os.MkdirAll(filepath.Join(state, "instances"), 0o700)
+	os.WriteFile(filepath.Join(state, "opencode.db"), []byte("old sessions"), 0o600)
+	testfs.Symlink(t, outside, filepath.Join(state, "instances", "x"))
+	_ = instanceDB(state, "opencode.db", "instances/x/opencode.db")
+	if _, err := os.Stat(filepath.Join(outside, "opencode.db")); err == nil {
+		t.Error("the migration wrote into a host folder outside the state folder")
 	}
 }
 
@@ -652,8 +648,8 @@ func TestReadOnlyRefusesSymlinkOutOfProject(t *testing.T) {
 	secret := filepath.Join(f.home, ".ssh")
 	write(t, filepath.Join(secret, "id_ed25519"), "dummy key")
 	os.MkdirAll(filepath.Join(project, "docs"), 0o755)
-	os.Symlink(secret, filepath.Join(project, "ro"))
-	os.Symlink(filepath.Join(project, "docs"), filepath.Join(project, "inside")) // stays in the project: fine
+	testfs.Symlink(t, secret, filepath.Join(project, "ro"))
+	testfs.Symlink(t, filepath.Join(project, "docs"), filepath.Join(project, "inside")) // stays in the project: fine
 	p := f.plan(t, project)
 	p.AddReadOnly([]string{"ro", "inside"}, f.home)
 	for _, sh := range p.Shares {

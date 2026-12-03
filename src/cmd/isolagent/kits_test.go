@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kipinasoftware/isolagent/internal/config"
+	"github.com/kipinasoftware/isolagent/internal/testfs"
 )
 
 // writeKit makes kits/<name>/ in kitsDir with the given files.
@@ -85,9 +86,7 @@ func TestSnapshotKitsRejects(t *testing.T) {
 	writeKit(t, kitsDir, "badrule", map[string]string{"isolagent.toml": "allow = [\"https://x\"]\n"})
 	writeKit(t, kitsDir, "flavorkey", map[string]string{"isolagent.toml": "model_access = \"bedrock\"\n"})
 	writeKit(t, kitsDir, "link", nil)
-	if err := os.Symlink("/etc/passwd", filepath.Join(kitsDir, "link", "passwd")); err != nil {
-		t.Fatal(err)
-	}
+	testfs.Symlink(t, "/etc/passwd", filepath.Join(kitsDir, "link", "passwd"))
 	for _, name := range []string{"missing", "badrule", "flavorkey", "link"} {
 		if _, _, err := snapshotKits(kitsDir, []string{name}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "kit "+name) {
 			t.Errorf("%s: err = %v", name, err)

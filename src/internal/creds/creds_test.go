@@ -2,6 +2,9 @@ package creds
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -330,22 +333,55 @@ func TestSecretSources(t *testing.T) {
 }
 
 // RunSecret runs real commands: sh is on every host the tests run on.
+// secretCLIEnv makes this test binary act as the CLI that TestRunSecret runs
+// (see TestSecretCLI), so the test needs no sh or sleep: Windows has neither.
+const secretCLIEnv = "ISOLAGENT_TEST_SECRET_CLI"
+
+// TestSecretCLI is the CLI: it does what secretCLIEnv says, then exits. Run
+// as a test, without the variable, it does nothing.
+func TestSecretCLI(t *testing.T) {
+	switch os.Getenv(secretCLIEnv) {
+	case "":
+		return
+	case "print":
+		fmt.Println("  tok_123  ")
+	case "fail":
+		fmt.Fprintln(os.Stderr, "tok_leaked")
+		os.Exit(3)
+	case "read":
+		if b, _ := io.ReadAll(os.Stdin); len(b) == 0 {
+			fmt.Println("no-input")
+		}
+	case "sleep":
+		time.Sleep(5 * time.Second)
+	}
+	os.Exit(0)
+}
+
 func TestRunSecret(t *testing.T) {
-	if v, err := RunSecret("sh", "-c", "echo '  tok_123  '"); err != nil || v != "tok_123" {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := func(mode string) (string, error) {
+		t.Setenv(secretCLIEnv, mode)
+		return RunSecret(self, "-test.run=^TestSecretCLI$")
+	}
+	if v, err := cli("print"); err != nil || v != "tok_123" {
 		t.Errorf("got %q %v", v, err)
 	}
 	// stderr is dropped, so the error can't carry what a failing CLI printed.
-	if _, err := RunSecret("sh", "-c", "echo tok_leaked >&2; exit 3"); err == nil || strings.Contains(err.Error(), "tok_leaked") {
+	if _, err := cli("fail"); err == nil || strings.Contains(err.Error(), "tok_leaked") {
 		t.Errorf("err %v: want a failure without the command's stderr", err)
 	}
 	// No stdin: a CLI that would wait for input sees end of file at once.
-	if v, err := RunSecret("sh", "-c", "read x || echo no-input"); err != nil || v != "no-input" {
+	if v, err := cli("read"); err != nil || v != "no-input" {
 		t.Errorf("got %q %v", v, err)
 	}
 	defer func(d time.Duration) { secretTimeout = d }(secretTimeout)
 	secretTimeout = 200 * time.Millisecond
 	start := time.Now()
-	if _, err := RunSecret("sleep", "5"); err == nil || !strings.Contains(err.Error(), "timed out after 200ms") || time.Since(start) > 3*time.Second {
+	if _, err := cli("sleep"); err == nil || !strings.Contains(err.Error(), "timed out after 200ms") || time.Since(start) > 3*time.Second {
 		t.Errorf("err %v after %s: want a timeout", err, time.Since(start))
 	}
 }
