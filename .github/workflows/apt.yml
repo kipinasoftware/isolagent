@@ -1,7 +1,8 @@
 name: apt
 
-# Publishes a release's Linux .deb to the apt repository at apt.isolagent.dev:
-# an S3 bucket behind CloudFront (kipina-infra, account_baseline/isolagent_prod).
+# Publishes a release's Linux .deb to the apt repository at apt.isolagent.dev, and its .rpm to
+# the dnf repository at apt.isolagent.dev/rpm: one S3 bucket behind CloudFront (kipina-infra,
+# account_baseline/isolagent_prod), both signed with the same key.
 # Runs when a release is published, or by hand on a v* tag, optionally for an
 # older release given as input. The release environment holds the AWS role and
 # the signing subkey, and only v* tags can deploy to it.
@@ -58,6 +59,11 @@ jobs:
           tar -xzf "isolagent-$TAG-linux-amd64.tar.gz"
           sh packaging/deb/build.sh "isolagent-$TAG-linux-amd64" "${TAG#v}"
 
+      - name: Build the .rpm
+        run: |
+          sudo apt-get install -y -q rpm createrepo-c
+          sh packaging/rpm/build.sh "isolagent-$TAG-linux-amd64" "${TAG#v}"
+
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
@@ -98,6 +104,34 @@ jobs:
             --paths '/dists/*' /isolagent-archive-keyring.gpg --query Invalidation.Id --output text
           aws s3 sync --no-progress --delete repo/pool "s3://$BUCKET/pool"
 
+      # After apt is published, so a dnf failure can't hold apt back
+      - name: Fetch the published .rpms
+        env:
+          BUCKET: ${{ secrets.APT_BUCKET }}
+        run: aws s3 sync --no-progress "s3://$BUCKET/rpm/packages" rpm/packages
+
+      - name: Add the .rpm and sign it and the repodata
+        run: sh packaging/rpm/rpm-repo.sh rpm "isolagent-$TAG-linux-amd64.rpm" packaging/rpm/RPM-GPG-KEY-isolagent
+
+      - name: Upload the dnf repository
+        env:
+          BUCKET: ${{ secrets.APT_BUCKET }}
+          DISTRIBUTION: ${{ vars.APT_DISTRIBUTION_ID }}
+        run: |
+          # Packages and the hashed metadata before the repomd.xml that lists them; old ones after
+          aws s3 sync --no-progress rpm/packages "s3://$BUCKET/rpm/packages"
+          aws s3 sync --no-progress rpm/repodata "s3://$BUCKET/rpm/repodata" --exclude 'repomd.xml*'
+          for f in repomd.xml repomd.xml.asc; do
+            aws s3 cp --no-progress --cache-control 'public, max-age=60' "rpm/repodata/$f" "s3://$BUCKET/rpm/repodata/$f"
+          done
+          aws s3 cp --no-progress packaging/rpm/RPM-GPG-KEY-isolagent "s3://$BUCKET/rpm/"
+          aws s3 cp --no-progress packaging/rpm/isolagent.repo "s3://$BUCKET/rpm/"
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" \
+            --paths '/rpm/repodata/repomd.xml*' /rpm/RPM-GPG-KEY-isolagent /rpm/isolagent.repo \
+            --query Invalidation.Id --output text
+          aws s3 sync --no-progress --delete rpm/repodata "s3://$BUCKET/rpm/repodata"
+          aws s3 sync --no-progress --delete rpm/packages "s3://$BUCKET/rpm/packages"
+
       - name: Remove the signing subkey
         if: always()
         # GNUPGHOME is unset when an earlier step failed before the import
@@ -133,4 +167,25 @@ jobs:
             sleep 30
           done
           DEBIAN_FRONTEND=noninteractive apt-get install -y -q "isolagent=${TAG#v}"
+          test "$(isolagent --version)" = "isolagent $TAG"
+
+  # Installs the published .rpm the way the docs say, on each supported Fedora
+  install-rpm:
+    needs: publish
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:43", "fedora:44"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install from apt.isolagent.dev/rpm
+        run: |
+          curl -fsSL https://apt.isolagent.dev/rpm/isolagent.repo -o /etc/yum.repos.d/isolagent.repo
+          # The CloudFront invalidation and repomd.xml's 60 s cache can take a moment
+          for _ in $(seq 10); do
+            dnf -q -y --refresh list --available "isolagent-${TAG#v}" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          dnf -y install "isolagent-${TAG#v}"
           test "$(isolagent --version)" = "isolagent $TAG"

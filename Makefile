@@ -1,5 +1,5 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
-.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release cask deb test sast test-guest clean
+.PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release cask deb rpm test sast test-guest clean
 
 # The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
 # UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
@@ -150,6 +150,9 @@ cask:
 
 deb:
 	sh packaging/deb/build.sh $(DIST) $(RELEASE:v%=%)
+
+rpm:
+	sh packaging/rpm/build.sh $(DIST) $(RELEASE:v%=%)
 
 test:
 	go -C src test ./...

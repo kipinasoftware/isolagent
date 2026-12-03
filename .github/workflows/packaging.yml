@@ -1,7 +1,7 @@
 name: packaging
 
-# Builds the .deb from an unsigned Linux release tree and installs it with apt,
-# so a packaging change is checked before a release needs it.
+# Builds the .deb and .rpm from an unsigned Linux release tree and installs them
+# with apt and dnf, so a packaging change is checked before a release needs it.
 on:
   pull_request:
     paths: [packaging/**, Makefile, .github/workflows/packaging.yml]
@@ -39,4 +39,27 @@ jobs:
               apt-get update -q
               apt-get install -y /dist/isolagent-v0.0.0-ci-linux-amd64.deb
               test "$(isolagent --version)" = "isolagent v0.0.0-ci"'
+          done
+
+  rpm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - run: sudo apt-get install -y -q rpm
+      - run: make release rpm RELEASE=v0.0.0-ci
+      - name: Install with dnf and run it
+        run: |
+          for image in fedora:43 fedora:44; do
+            docker run --rm -v "$PWD/.out/dist:/dist:ro" "$image" sh -ec '
+              dnf install -y /dist/isolagent-v0.0.0-ci-linux-amd64.rpm
+              test "$(isolagent --version)" = "isolagent v0.0.0-ci"
+              test -f /usr/lib/isolagent/assets/vmlinux
+              test -f /usr/lib/isolagent/.out/initrd.cpio
+              rpm -q virtiofsd
+              dnf remove -y isolagent
+              test ! -e /usr/bin/isolagent'
           done
