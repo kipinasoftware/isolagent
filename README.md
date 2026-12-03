@@ -143,23 +143,40 @@ each fix, were checked on Ubuntu 24.04.5.
 
 isolagent.exe runs on Windows itself and starts its microVMs through Hyper-V's Host Compute
 Service (HCS), with no WSL in between at run time. It's new: there is no release build yet, so
-it's built from source, and WSL builds its Linux parts. Checked on
-2026-12-02 on Windows Server 2025 (a 4-vCPU, 16 GiB EC2 instance with nested virtualization):
-`isolagent build claude-sandbox` in 32 s, `run` with Claude Code's UI in a console, `up`, `exec`
-and `down`, `/work`, read-only folders, git worktrees, the egress gate and credentials. Windows 11
-with Hyper-V should work the same way, but wasn't tried.
+it's built from source, and WSL builds its Linux parts. Checked on:
 
-- **x86_64 and Hyper-V.** On Windows Server: `Install-WindowsFeature Hyper-V -IncludeManagementTools -Restart`;
-  on Windows 11 Pro or Enterprise: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`.
-  In a VM (a cloud instance, say), the VM needs nested virtualization.
-- **An elevated terminal**, or membership of the Hyper-V Administrators group: Hyper-V lets
-  only those start VMs, and isolagent says so when it's refused. With
-  `Add-LocalGroupMember -Group "Hyper-V Administrators" -Member $env:USERNAME` (in an elevated
-  terminal, once), then signing out and in again, isolagent runs in an ordinary one.
+- **Windows Server 2025**, 2026-12-02: a 4-vCPU, 16 GiB EC2 instance with nested virtualization.
+  `isolagent build claude-sandbox` in 32 s, `run` with Claude Code's UI in a console, `up`, `exec`
+  and `down`, `/work`, read-only folders, git worktrees, the egress gate and credentials.
+- **Windows 11 Home**, 2026-12-03: on hardware (Intel i9-13950HX), without the Hyper-V feature,
+  unelevated, as a member of Hyper-V Administrators. `build` in 71 s and `up` in about 2 s; `run`
+  in Windows Terminal (resizing, Ctrl-C), `exec` and `down`; `/work` and a read-only folder; the
+  egress gate; GitHub and Credential Manager keys as placeholders. All of it with WSL shut down.
+
+Requirements:
+
+- **x86_64 and the Virtual Machine Platform.** isolagent needs only Hyper-V's Host Compute
+  Service, which Windows 10 and 11, Home included, have once the Virtual Machine Platform is on,
+  as it is wherever WSL2 is installed (only Windows 11 was tried). Check with
+  `Get-Service vmcompute`. Without WSL:
+  `Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform` (elevated), then
+  restart. The Hyper-V *feature* (Pro and up) isn't needed. It adds only management tools
+  (Hyper-V Manager, virtual switches) that isolagent doesn't use, and Pro with it on wasn't
+  tried. Microsoft doesn't document HCS on Home as such, though WSL2 depends on it. On Windows
+  Server: `Install-WindowsFeature Hyper-V -IncludeManagementTools -Restart`. In a VM (a cloud
+  instance, say), the VM needs nested virtualization.
+- **Membership of the Hyper-V Administrators group, or an elevated terminal.** Hyper-V lets only
+  those start VMs; anyone else gets "Insufficient privileges. Only administrators or users that
+  are members of the Hyper-V Administrators user group are permitted …". The group exists on
+  Home too. Add yourself once, in an elevated terminal:
+  `Add-LocalGroupMember -Group "Hyper-V Administrators" -Member $env:USERNAME`. Then
+  **sign out of Windows and in again**: a new membership reaches your processes only at sign-in,
+  so restarting the terminal isn't enough (`whoami /groups` lists it once it has). After that,
+  isolagent runs in an ordinary terminal.
 - **Go 1.26** ([go.dev](https://go.dev/dl/)) and **Git for Windows**.
 - **WSL2 with a distribution** (`wsl --install Ubuntu-24.04`), only to build: the guest kernel,
   with Hyper-V's drivers, is built from the kernel's source, and the image builder's Alpine files
-  are fetched with the Makefile. In it, `sudo apt install build-essential flex bison bc libelf-dev libssl-dev ccache`.
+  are fetched with the Makefile. In it, `sudo apt install build-essential flex bison bc libelf-dev libssl-dev ccache curl zstd`.
 
 Then, from a clone (here in `%UserProfile%\isolagent`):
 
@@ -174,7 +191,9 @@ KERNEL_BUILD_DIR=~/linux make windows-assets
 powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 ```
 
-Put `%UserProfile%\isolagent\bin` on your `PATH`: the binary finds the kernel and initrd next to
+Put `%UserProfile%\isolagent\bin` on your `PATH` (in System settings, or
+`[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';' + "$env:USERPROFILE\isolagent\bin", 'User')`,
+then open a new terminal): the binary finds the kernel and initrd next to
 itself, in the repository, as on the other platforms. From there, steps 3 to 6 are the same, with
 Windows paths. `KERNEL_BUILD_DIR` keeps the kernel source in one place, so ccache makes a rebuild
 after a kernel config change quick; `make windows-assets` rebuilds the kernel only when
@@ -186,8 +205,12 @@ What differs from Linux and macOS:
   its own path (`--same-path`, `--share`, `--read-only`, `read_only`, a worktree's repository)
   appears as Git Bash names it: `C:\Users\me\git\data` is `/c/Users/me/git/data` in the sandbox.
   Network paths (`\\server\share`) can't be shared. Hyper-V serves the folders over Plan 9; a
-  read-only folder is refused writes by Hyper-V itself. In the 4-vCPU instance above, with nested
-  virtualization, a small file took about 2.5 ms and bulk transfers ran at about 80 MiB/s.
+  read-only folder is refused writes by Hyper-V itself. On the Windows 11 machine above, a small
+  file takes about 1–1.4 ms to create or read, and bulk transfers run at about 140 MB/s writing
+  and 350 MB/s reading. That's workable, but far slower than the VM's own disk, so
+  small-file-heavy work in `/work` (`npm install`, say) pays about a millisecond a file; it hasn't
+  been measured against Linux or WSL2 yet. In the EC2 instance, with nested virtualization, it was
+  about 2.5 ms and 80 MiB/s.
 - **Git takes your repositories as Git for Windows does.** Files made on Windows have no Linux
   owner (they show as root's), and Git for Windows checks text files out with CRLF, so the sandbox's
   git gets `safe.directory=*` and your `core.autocrlf`. A worktree's `.git` file, which Git for
@@ -204,16 +227,19 @@ What differs from Linux and macOS:
 - **Images are VHDX files** (`%AppData%\isolagent\images\<flavor>.vhdx`), each run on a
   differencing disk of its own, deleted when it stops.
 - **Keys come from the Credential Manager** instead of a keychain: see
-  [Credentials](#credentials). `gh auth token` and `git config --global` work as elsewhere.
+  [Credentials](#credentials). `gh auth token` and `git config --global` work as elsewhere. isolagent
+  runs `gh` from the `PATH` it was started with, so after installing gh, open a new terminal.
 - **The console.** In a pseudo console, which is what Windows Terminal gives programs, `run` and
   `exec` draw the agent's UI, resizing the window resizes it, and Ctrl-C and Ctrl-Z reach the
-  program inside. The classic console window wasn't tried.
+  program inside. Checked by hand in Windows Terminal on Windows 11; the classic console window
+  wasn't tried.
 - **Config and data.** The config is `%UserProfile%\.config\isolagent\config.toml`, the rest is in
   `%AppData%\isolagent`, and sandboxes' sockets are in `%TEMP%\isolagent`.
 
 #### Windows (WSL2)
 
-Without Hyper-V (Windows 11 Home), or to keep to the released Linux build: WSL2 is a Linux VM,
+To keep to the released Linux build, without building the native one from source (Windows 11
+Home runs [the native build](#windows-native-hyper-v) too): WSL2 is a Linux VM,
 and on Windows 11 it has nested virtualization: `/dev/kvm` exists inside it, so the Linux build runs there unchanged, its microVMs
 nested in WSL's VM. Checked on 2026-12-02 on Windows 11 with WSL 2.7.12 and an Intel i9-13950HX,
 in fresh Ubuntu 24.04, Ubuntu 22.04, Debian 13 and Arch distributions: `make deps`,
@@ -1470,8 +1496,11 @@ Linux hasn't been measured yet: `vmbench` is built for macOS only.
 - **macOS on Apple Silicon, and Linux on x86_64**, which includes [WSL2](#windows-wsl2) on
   Windows 11. No arm64 Linux.
 - **Native Windows** ([Hyper-V](#windows-native-hyper-v)) is new: built from source only, with the
-  guest kernel built in WSL; checked on Windows Server 2025 only, elevated, and not yet with an
-  agent logged in and at work, Vertex, AWS or Bedrock, or published ports.
+  guest kernel built in WSL. Checked on Windows Server 2025 (nested, on EC2) and Windows 11 Home
+  (on hardware, unelevated). Not yet tried: Windows 11 Pro with the Hyper-V feature on, a machine
+  where WSL was never installed, the classic console window, an agent logged in and at work,
+  Vertex, AWS or Bedrock, or published ports. Shared folders cost about a millisecond per small
+  file (see [Windows](#windows-native-hyper-v)).
 - **Checked end to end on** a Mac (Apple Silicon), Arch Linux (btrfs, KVM), Ubuntu 24.04 and
   Fedora 44 (both in a VM with nested KVM; Fedora with SELinux enforcing and nothing changed for
   it): the image build of the example flavor, `run` with the shared folders,
