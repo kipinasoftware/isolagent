@@ -7,6 +7,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | Command | What it does |
 |---|---|
 | `isolagent init [--flavors-dir dir]` | Write `config.toml` with every key commented, and the example flavors. `--project [dir]` writes a project's `.isolagent.toml`. Never overwrites. |
+| `isolagent install-skills [options]` | Copy the bundled host skills into `.agents/skills/` and `.claude/skills/` in the current project. Use `--list` to see the available skills or `--skill` to copy a named skill. Existing copies are left alone. |
 | `isolagent run [flags] [dir]` | Start the flavor's agent in a sandbox for `dir` (default: here). If one is already running for `dir`, join it instead. |
 | `isolagent up [flags] [dir]` | Start the same sandbox without a terminal or a first session, and return once sessions can be opened. It runs until `down`. Never asks ([Headless use](headless.md#headless-use-driving-isolagent-from-a-program)). |
 | `isolagent exec [dir\|name] [-- cmd [args...]]` | A second terminal in a running sandbox: zsh, or `cmd`. With `--no-tty`, `cmd` runs on the caller's stdin, stdout and stderr, and its exit code is `exec`'s. `--name n` picks the sandbox, `--cwd path` and `--env K=V` set where and with what it runs. |

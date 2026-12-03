@@ -72,27 +72,22 @@ first login for each agent.
 ## Agent skills
 
 Isolagent ships standard [Agent Skills](https://agentskills.io/specification) that work with coding
-assistants that support `SKILL.md`. From your project, install the host skills and choose the
-assistant you use on the host. Add `-g` to make them available across projects.
+assistants that support `SKILL.md`. From your project, run `isolagent install-skills` to copy the
+two host skills into both `.agents/skills/` and `.claude/skills/`.
 
 ```sh
-npx skills add kipinasoftware/isolagent --skill isolagent-run --skill isolagent-configure
+isolagent install-skills
 ```
 
-For an assistant running inside a sandbox, run the following from the project root and choose the
-assistant you use in the VM. The project-local copy is available through the project mount.
+For an assistant running inside a sandbox, install `isolagent-in-guest` from the project root
+on the host. The copies are available through the project mount.
 
 ```sh
-npx skills add kipinasoftware/isolagent --skill isolagent-in-guest --copy
+isolagent install-skills --skill isolagent-in-guest
 ```
 
-If the guest assistant is only installed in the VM, select it explicitly with `--agent`.
-
-The [installer](https://github.com/vercel-labs/skills#install-a-skill) lists the assistants it can
-configure and its Node.js requirements. From a source checkout or unpacked release, you can run
-`/path/to/isolagent/scripts/install-skills.sh` from your project to select from the bundled skills.
-For manual installation, copy the relevant folder from [`skills/`](skills/) into your assistant's
-skills directory.
+`--list` shows the bundled skills. Isolagent leaves existing copies alone. For other skills
+directories, copy a folder from [`skills/`](skills/) by hand.
 
 ## Documentation
 
