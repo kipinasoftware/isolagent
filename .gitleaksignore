@@ -2,3 +2,5 @@
 # gitleaks:allow marker; the lines are marked now, these are the old commit's findings.
 c4613a0243bcef3b1767a8c8a648d90fbd65bc86:src/internal/creds/creds_test.go:password-assignment:26
 c4613a0243bcef3b1767a8c8a648d90fbd65bc86:src/internal/creds/creds_test.go:password-assignment:115
+# GitHub's documented example token (not a real one) in a test case, from before it carried a marker.
+3ea81c19c4755eaf812f71f88a6b980efadedcac:src/internal/creds/creds_test.go:github-oauth:159
