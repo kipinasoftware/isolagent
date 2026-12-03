@@ -60,7 +60,7 @@ Dockerfile without Docker, in a builder VM. Details: [How it works](doc/how-it-w
 ## Quick start
 
 ```sh
-brew install kipinasoftware/tap/isolagent      # macOS; Debian/Ubuntu: apt, see Getting started
+brew install kipinasoftware/tap/isolagent      # macOS; Debian/Ubuntu: apt, Fedora: dnf, see Getting started
 isolagent init                                 # config + example flavors in ~/isolagent-flavors
 isolagent build claude-sandbox                 # 1–2 minutes
 cd ~/git/my-project && isolagent run           # /login the first time

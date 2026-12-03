@@ -176,6 +176,19 @@ sudo apt update && sudo apt install isolagent
 Later releases come with `sudo apt upgrade`. The key's fingerprint is in
 [SECURITY.md](../SECURITY.md#apt-repository-signing-key).
 
+**Fedora, with dnf.** The signed dnf repository at `apt.isolagent.dev/rpm` (x86_64; Fedora 43 and
+44 are tested on every release), signed with the same key as apt. dnf also installs virtiofsd,
+which Fedora packages new enough; `install-deps.sh` then adds Cloud Hypervisor. The `/dev/kvm` note
+below applies here too.
+
+```sh
+sudo curl -fsSL https://apt.isolagent.dev/rpm/isolagent.repo -o /etc/yum.repos.d/isolagent.repo
+sudo dnf install isolagent      # confirm the key's fingerprint when asked
+/usr/lib/isolagent/scripts/install-deps.sh
+```
+
+Later releases come with `sudo dnf upgrade`.
+
 **Linux, from a release.** Each release has an x86_64 tarball with the binary, the guest kernel
 and the builder initrd, so there's nothing to build. Cloud Hypervisor and virtiofsd from step 1 are
 still needed: `scripts/install-deps.sh` in the tarball installs both (Cloud Hypervisor's static

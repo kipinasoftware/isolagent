@@ -28,8 +28,9 @@ Only the latest release gets security fixes. Upgrade before reporting if you can
 
 ## apt repository signing key
 
-`apt.isolagent.dev` is signed with this key, also in the repository as
-[`packaging/deb/isolagent-archive-keyring.gpg`](packaging/deb/isolagent-archive-keyring.gpg):
+`apt.isolagent.dev` and its dnf repository at `apt.isolagent.dev/rpm` are signed with this key,
+also in the repository as [`packaging/deb/isolagent-archive-keyring.gpg`](packaging/deb/isolagent-archive-keyring.gpg)
+and, armored for rpm, [`packaging/rpm/RPM-GPG-KEY-isolagent`](packaging/rpm/RPM-GPG-KEY-isolagent):
 
 ```
 isolagent apt repository <security@kipina.fi>
