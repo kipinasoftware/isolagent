@@ -83,7 +83,7 @@ install_static() {
 	done
 	if userns_restricted; then
 		if ! command -v apparmor_parser >/dev/null 2>&1; then
-			echo "virtiofsd: AppArmor restricts user namespaces, but apparmor_parser is missing: see \"Ubuntu and AppArmor\" in the README" >&2
+			echo "virtiofsd: AppArmor restricts user namespaces, but apparmor_parser is missing: see \"Ubuntu and AppArmor\" in doc/getting-started.md" >&2
 			exit 1
 		fi
 		dest=$system_bindir

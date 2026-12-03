@@ -1,6 +1,6 @@
 # isolagent FAQ
 
-Common questions about using isolagent. The [README](README.md) is the reference; this is the
+Common questions about using isolagent. The [README](README.md) and the [docs](doc/) are the reference; this is the
 "why does it do that" companion.
 
 ## Basics
@@ -45,9 +45,9 @@ Claude Code, opencode and the Cursor CLI (`cursor-agent`), chosen by the flavor 
 (`claude-…`, `opencode-…`, `cursor-…`). Each flavor is your own Dockerfile. The Cursor IDE, VS Code
 and Copilot are not separate flavors: they Remote-SSH into `cursor-sandbox`. The terminal, file
 edits and tool commands run in the VM; model requests go from the editor on the host straight to
-its vendor (see the README's "Editors over SSH"). Copilot running tools in the sandbox is not yet
+its vendor (see [Editors over SSH](doc/ports-and-editors.md#editors-over-ssh-cursor-vs-code-copilot)). Copilot running tools in the sandbox is not yet
 checked end to end. To gate the Cursor IDE's model traffic too, the `cursor-desktop` example runs the
-whole IDE in the VM and shows it over VNC (README, "The Cursor IDE in the sandbox").
+whole IDE in the VM and shows it over VNC ([The Cursor IDE in the sandbox](doc/ports-and-editors.md#the-cursor-ide-in-the-sandbox)).
 
 ## Setup
 
@@ -63,7 +63,7 @@ binaries, images, state, logs, the CA, is created by isolagent.
 Three files, three questions. `config.toml`: who am I and what is this machine (accounts, model
 access, paths, VM size, host ports). The flavor's `isolagent.toml`: what does this image need
 (egress rules, extra ports, setup commands). The project's `.isolagent.toml`: what does this one
-repository add. The README's "Configuration: which file holds what" lists every key.
+repository add. [Configuration](doc/configuration.md) lists every key.
 
 **Can I keep a second, separate setup, for a tool or a team?**
 Yes: `ISOLAGENT_CONFIG=<path to a config.toml>` runs isolagent with that config instead of yours.
@@ -99,7 +99,7 @@ boots your image with `init=/sbin/agentd`; Debian's systemd isn't used.
 A pinned `RUN` in the Dockerfile (a release download or an apt repository) into a root-owned path,
 the hosts the tool talks to in the flavor's `allow`, and `isolagent build`. If the tool can change
 things outside the sandbox (a cloud CLI, Terraform), consider denying its dangerous subcommands in
-the agent's managed settings. The README's "Writing a flavor" has the image contract.
+the agent's managed settings. [Writing a flavor](doc/flavors.md#writing-a-flavor) has the image contract.
 
 ## Credentials
 
@@ -115,15 +115,15 @@ Five named items: `linear-api-key`, `cursor-api-key`, `claude-code-oauth-token`,
 API-key mode), plus one per `[inject]` variable, named after it in lower case with dashes. On macOS they come from the keychain via Apple's `security` tool; on Linux from the
 Secret Service (GNOME Keyring, KWallet, KeePassXC) via `secret-tool lookup service <name>`. The
 environment variable always wins; the store is consulted only when it's unset or blank. The names
-are fixed in `internal/creds/creds.go`. The README's Credentials section has the `secret-tool store`
+are fixed in `internal/creds/creds.go`. [Credentials](doc/credentials.md) has the `secret-tool store`
 commands.
 
 **Can the secrets come from 1Password, Vault or another manager instead?**
 Yes: `[secrets]` in `config.toml` names the command that prints each one (`op read …`,
 `vault kv get …`), or a 1Password `op://` ref. It runs on the host at every start, wins over the
 env var and the keychain, and the value is injected like any other. If it fails, the sandbox starts
-without that secret, with a note, and doesn't fall back to a keychain copy. The README's "Secret
-managers" section has the details.
+without that secret, with a note, and doesn't fall back to a keychain copy. [Secret managers](doc/credentials.md#secret-managers)
+has the details.
 
 **And on a Linux machine without a keyring?**
 Use the environment variables. A missing `secret-tool`, a locked keyring or a missing item is not an
@@ -283,7 +283,7 @@ applies to any live-mounted sandbox, isolagent and sbx alike.
 Linux x86_64 with KVM is supported through Cloud Hypervisor and `virtiofsd`, tested on Arch,
 Ubuntu 24.04 and Fedora 44. On Fedora, `virtiofsd` is packaged, user namespaces are on and SELinux
 (enforcing) got in the way of nothing; Cloud Hypervisor comes as a static binary from GitHub, as
-on Ubuntu (see the requirements in the README). Images must be rebuilt on the Linux host, since
+on Ubuntu (see the [requirements](doc/getting-started.md#1-check-the-requirements)). Images must be rebuilt on the Linux host, since
 they're x86_64 there.
 
 **Can it run Xcode or build iOS apps?**
@@ -308,5 +308,5 @@ inside every image. `make assets` only when the pinned kernel or Alpine versions
 
 **How do I script something inside a sandbox?**
 `isolagent exec --no-tty -- <cmd>` runs a command on your stdin and stdout and returns its exit
-code, and `isolagent up` starts a sandbox without a terminal. The README's "Headless use" has the
+code, and `isolagent up` starts a sandbox without a terminal. [Headless use](doc/headless.md) has the
 details.

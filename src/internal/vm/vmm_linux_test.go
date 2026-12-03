@@ -691,7 +691,7 @@ func TestVirtiofsdHint(t *testing.T) {
 		})
 	}
 	if h := virtiofsdHint(stderrAppArmor); !strings.Contains(h, "Ubuntu and AppArmor") {
-		t.Errorf("hint %q doesn't point at the README section", h)
+		t.Errorf("hint %q doesn't point at the docs section", h)
 	}
 }
 

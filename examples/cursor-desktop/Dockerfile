@@ -3,7 +3,7 @@
 # Copy this directory into your flavors_dir. Build: isolagent build cursor-desktop
 # Start: isolagent run --flavor cursor-desktop --shell -p 5901
 # then connect a VNC viewer to 127.0.0.1:5901 (macOS: open vnc://127.0.0.1:5901) (the password is printed at start).
-# The steps: README, "The Cursor IDE in the sandbox".
+# The steps: doc/ports-and-editors.md, "The Cursor IDE in the sandbox".
 
 FROM debian:bookworm-slim
 

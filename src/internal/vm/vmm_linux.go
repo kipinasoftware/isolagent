@@ -162,7 +162,7 @@ func virtiofsdHint(stderr string) string {
 	case strings.Contains(stderr, "newuidmap"):
 		return "virtiofsd needs newuidmap to set up its sandbox: install the uidmap package (Debian, Ubuntu) or your distribution's equivalent"
 	case strings.Contains(stderr, "Error entering sandbox"), strings.Contains(stderr, "couldn't setup id mappings"):
-		return "virtiofsd couldn't enter its namespace sandbox: unprivileged user namespaces may be restricted for it (on Ubuntu 24.04 and later, by AppArmor); see \"Ubuntu and AppArmor\" in the README"
+		return "virtiofsd couldn't enter its namespace sandbox: unprivileged user namespaces may be restricted for it (on Ubuntu 24.04 and later, by AppArmor); see \"Ubuntu and AppArmor\" in doc/getting-started.md"
 	}
 	return ""
 }
