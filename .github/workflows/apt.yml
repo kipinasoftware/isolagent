@@ -100,7 +100,8 @@ jobs:
 
       - name: Remove the signing subkey
         if: always()
-        run: rm -rf "${GNUPGHOME:?}"
+        # GNUPGHOME is unset when an earlier step failed before the import
+        run: if [ -n "${GNUPGHOME:-}" ]; then rm -rf "$GNUPGHOME"; fi
 
   # Installs the published version the way the docs say, on each supported distribution
   install:
