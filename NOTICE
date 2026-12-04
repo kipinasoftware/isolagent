@@ -1,8 +1,9 @@
 isolagent
 Copyright 2026 Kipinä Software Oy
 
-This product includes software developed at Kipinä Software Oy
-(https://www.kipina.fi/en), licensed under the Apache License 2.0 (see LICENSE).
+This product includes isolagent (https://github.com/kipinasoftware/isolagent),
+developed by Kipinä Software Oy (https://www.kipina.fi/en) and licensed under
+the Apache License 2.0 (see LICENSE).
 
 Third-party software in the release, each under its own license:
 
