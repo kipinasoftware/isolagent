@@ -34,7 +34,7 @@ Cursor desktop on VNC, password $pw
   Linux:  vncviewer 127.0.0.1:5901   (TigerVNC, or any VNC viewer)
   "Connection refused": the port isn't published. From another terminal:
           isolagent ports <name> -p 5901   (isolagent ps gives the name)
-  Login links open in your browser; if not, they're shown in a window on the VNC screen.
+  Login links open in your browser; if not, they're printed here and put on the clipboard.
 EOF
 # The Cursor CLI clears the screen when it starts, banner and password with it: wait for Enter
 # first, in a terminal. A shell (--shell) leaves the screen alone, and up has no terminal.

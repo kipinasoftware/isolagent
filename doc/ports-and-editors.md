@@ -135,8 +135,8 @@ Cursor 3.32 and macOS Screen Sharing, and on Linux x86_64 (Omarchy, TigerVNC) th
    `isolagent exec <name> -- cat /home/cursor/.vnc/passwd > ~/.vnc-isolagent`, again after each start.
 4. **Log in:** clicking Log In opens the login page in your host's browser (the flavor lists
    `.cursor.com` in `open_urls`, see [Links](#links-opening-them-in-the-hosts-browser)); log in
-   there, and Cursor picks the login up. With an isolagent or image older than that, the link is
-   shown in a window on the VNC screen instead, put on the clipboard and printed on that terminal,
+   there, and Cursor picks the login up. If the link can't be opened (an isolagent older than
+   that, or two clicks within 2 s), it's put on the clipboard and printed on that terminal instead,
    to open by hand. Clicking Log In again makes a new link
    and only the newest works; `isolagent exec <name> -- tail -1 /home/cursor/.vnc/opened-urls`
    prints it. It's kept in the flavor's state folder, so later starts and other projects
@@ -191,6 +191,6 @@ A link opens only when all of these hold:
 `.isolagent.toml`, or a flavor in the project, can't set it, since the agent writes those. Every
 request, opened or refused, is in the sandbox's egress log as `open-url OPEN`, `SKIP`, `DENY` or
 `FAIL` (a password in a link is left out). A refusal is printed by `isolagent-open`, which exits 1,
-so a program can fall back (the `cursor-desktop` flavor shows the link in a window). With no
-desktop session on the host the request fails with the opener's error. Add only the hosts a flavor
-needs, such as its login page.
+so a program can fall back (the `cursor-desktop` flavor prints the link and puts it on the
+clipboard). With no desktop session on the host the request fails with the opener's error. Add only
+the hosts a flavor needs, such as its login page.

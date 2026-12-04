@@ -12,7 +12,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git zsh \
-        tigervnc-standalone-server tigervnc-tools openbox xclip x11-utils fonts-dejavu-core \
+        tigervnc-standalone-server tigervnc-tools openbox xclip fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # The Cursor IDE's Linux .deb, for this image's architecture; apt pulls in Electron's libraries.
@@ -22,7 +22,7 @@ RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') \
     && rm -rf /tmp/cursor.deb /var/lib/apt/lists/* \
     && command -v cursor
 
-# There's no browser in here: links (the login page) are shown in a window, copied and printed, to open on the host.
+# There's no browser in here: links (the login page) open in the host's, or are copied and printed to open there.
 COPY --chmod=755 xdg-open /usr/local/bin/xdg-open
 
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 DISPLAY=:1
