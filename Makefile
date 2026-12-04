@@ -129,7 +129,7 @@ release: isolagent initrd
 	cp bin/isolagent bin/agentd $(DIST)/bin/
 	cp -L assets/vmlinux assets/config-$(KERNEL_VERSION) $(DIST)/assets/
 	cp .out/initrd.cpio $(DIST)/.out/
-	cp -R examples scripts doc LICENSE README.md $(DIST)/
+	cp -R examples scripts doc LICENSE NOTICE README.md $(DIST)/
 ifneq ($(UNAME_S),Linux)
 	codesign --force --timestamp --options runtime --entitlements vz.entitlements --sign "$(SIGN_IDENTITY)" $(DIST)/bin/isolagent
 	@if [ -n "$(NOTARY_ARGS)" ]; then \
