@@ -1,0 +1,19 @@
+isolagent
+Copyright 2026 Kipinä Software Oy
+
+This product includes isolagent (https://github.com/kipinasoftware/isolagent),
+developed by Kipinä Software Oy (https://www.kipina.fi/en) and licensed under
+the Apache License 2.0 (see LICENSE).
+
+Third-party software in the release, each under its own license:
+
+- The guest kernel (assets/vmlinux, with its config next to it): Linux, GPL-2.0,
+  as built by the Kata Containers project; its source and build are at
+  https://github.com/kata-containers/kata-containers (the release named by
+  KATA_VERSION in the repository's Makefile).
+- The builder initrd (.out/initrd.cpio): Alpine Linux minirootfs and packages
+  (busybox, musl, e2fsprogs, GNU tar and their libraries), under GPL-2.0, MIT
+  and other licenses; their sources are at https://gitlab.alpinelinux.org/alpine/aports
+  (the versions in ALPINE_ROOTFS and ALPINE_PKGS in the repository's Makefile).
+- Go modules compiled into the isolagent and agentd binaries, listed in the
+  repository's src/go.mod, under the MIT, BSD-3-Clause and Apache-2.0 licenses.
