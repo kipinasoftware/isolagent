@@ -42,10 +42,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tarball="isolagent-$TAG-linux-amd64.tar.gz"
-          # release-build may still be attaching it
+          # release-build may still be attaching it and then SHA256SUMS
           for _ in $(seq 30); do
             gh release download "$TAG" -p "$tarball" -p SHA256SUMS --clobber || true
-            [ -f "$tarball" ] && break
+            [ -f "$tarball" ] && grep -q " $tarball\$" SHA256SUMS 2>/dev/null && break
             sleep 60
           done
           if grep -q " $tarball\$" SHA256SUMS 2>/dev/null; then

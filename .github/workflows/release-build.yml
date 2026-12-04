@@ -2,7 +2,7 @@ name: release-build
 
 # Builds the release tarballs (make release) for a published release and
 # attaches them to it: darwin-arm64 signed with the Developer ID and notarized,
-# linux-amd64 unsigned.
+# linux-amd64 unsigned; then SHA256SUMS of everything attached.
 #
 # Off until the repo variable RELEASE_BUILD is "true". Turn it on only after
 # the "release" environment exists with tag-only deployments and a required
@@ -92,3 +92,19 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
           rm -f "$RUNNER_TEMP/notary.p8"
+
+  # SHA256SUMS of every file attached to the release, once both builds have
+  # attached theirs. The apt workflow checks the Linux tarball against it.
+  checksums:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh release download "$TAG" -p "isolagent-$TAG-*"
+          sha256sum isolagent-"$TAG"-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber
