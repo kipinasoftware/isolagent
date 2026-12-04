@@ -18,6 +18,16 @@ func noVMSize(file string, s *config.Settings) error {
 	return nil
 }
 
+// noOpenURLs refuses open_urls in a file from the project (see noVMSize): a link
+// opens in the browser the user is logged in to, so which hosts may is the
+// user's choice, in one of their flavors.
+func noOpenURLs(file string, s *config.Settings) error {
+	if s != nil && len(s.OpenURLs) > 0 {
+		return fmt.Errorf("%s: open_urls belongs in one of your flavors' %s, not in the project, which the agent can write", file, config.FlavorFile)
+	}
+	return nil
+}
+
 // vmSize settles the VM's vCPUs and memory in o: --cpus and --mem when given,
 // else the flavor's settings, else config.toml's (the flags' defaults), and
 // checks the result.

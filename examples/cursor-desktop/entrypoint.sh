@@ -1,5 +1,5 @@
 #!/bin/sh
-mkdir -p "$HOME/.cursor/desktop-config" "$HOME/.vnc"
+mkdir -p "$HOME/.cursor/desktop-config" "$HOME/.cursor/config" "$HOME/.vnc"
 
 # A fresh VNC password each start: the port is on the Mac's 127.0.0.1, but any local
 # process could reach it. VNC passwords are 8 characters at most.
@@ -28,6 +28,17 @@ rm -f "$HOME"/.config/Cursor/*-main.sock "$HOME/.config/Cursor/code.lock"
 # No keyring in here; one would add nothing anyway, as the agent runs as the same user and could read it.
 cursor --glass --password-store=basic --force-device-scale-factor=2 /work > "$HOME/.vnc/cursor.log" 2>&1 &
 
-echo "Cursor desktop: connect a VNC viewer to 127.0.0.1:5901 (macOS: open vnc://127.0.0.1:5901), password $pw"
-echo "Links Cursor opens (the login page) are shown in a window, put on the clipboard and printed here, to open in your host's browser. Later: isolagent exec <name> -- tail -1 /home/cursor/.vnc/opened-urls"
+cat <<EOF
+Cursor desktop on VNC, password $pw
+  macOS:  open vnc://127.0.0.1:5901
+  Linux:  vncviewer 127.0.0.1:5901   (TigerVNC, or any VNC viewer)
+  "Connection refused": the port isn't published. From another terminal:
+          isolagent ports <name> -p 5901   (isolagent ps gives the name)
+  Login links open in your browser; if not, they're printed here and put on the clipboard.
+EOF
+# The Cursor CLI clears the screen when it starts, banner and password with it: wait for Enter
+# first, in a terminal. A shell (--shell) leaves the screen alone, and up has no terminal.
+if [ -t 0 ] && [ "$1" != "zsh" ] && [ -n "$1" ]; then
+    printf 'Press Enter to start %s... ' "$1"; read -r _
+fi
 exec "$@"

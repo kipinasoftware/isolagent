@@ -80,6 +80,7 @@ their own `config.toml` and changes nothing in the flavors.
 | `flavor` | Project file only: the project's own flavor, a folder in the project ([A flavor in the project](flavors.md#a-flavor-in-the-project)) |
 | `model_access` | `subscription`, `bedrock` or `vertex`, one configured in `config.toml` ([Per-project model access](models.md#per-project-model-access)) |
 | `cpus`, `memory_mib` | Flavor file only, one of your flavors: the size of its VMs, in place of the config's. `--cpus` and `--mem` win over both, with the same limits. In a project's file, or its own flavor's, they stop the start: the agent can write those files |
+| `open_urls` | Flavor file only, one of your flavors: hosts (`"host"` or `".domain"`) whose `https` links a program in the sandbox may open in your browser ([Links](ports-and-editors.md#links-opening-them-in-the-hosts-browser)). Without it nothing opens. In a project's file, or its own flavor's, it stops the start |
 | `kits` | Flavor file only, one of your flavors: kits from `kits/` next to it, built into its image in order ([Kits](flavors.md#kits)) |
 | `env` | Kit file only: `NAME=value` pairs the agent's sessions get ([Kits](flavors.md#kits)) |
 | `[bedrock.models]` | With Bedrock, the models (`start`, `opus`, `sonnet`, `haiku`, `opencode`), each set one over `config.toml`'s; the project's over the flavor's. Region and key can't be set here ([Per-project model access](models.md#per-project-model-access)) |

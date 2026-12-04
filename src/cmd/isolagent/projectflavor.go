@@ -74,7 +74,7 @@ func useProjectFlavor(plan *instance.Plan, project *config.Settings, instDir, im
 	}
 	// Refused before it's offered for approval; a file that doesn't load is said after it.
 	if s, err := config.LoadSettings(filepath.Join(next, config.FlavorFile)); err == nil {
-		if err := errors.Join(noVMSize(filepath.Join(src, config.FlavorFile), s), checkKitKeys(filepath.Join(src, config.FlavorFile), s, false)); err != nil {
+		if err := errors.Join(noVMSize(filepath.Join(src, config.FlavorFile), s), noOpenURLs(filepath.Join(src, config.FlavorFile), s), checkKitKeys(filepath.Join(src, config.FlavorFile), s, false)); err != nil {
 			os.RemoveAll(next)
 			return nil, err
 		}

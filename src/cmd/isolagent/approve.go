@@ -206,7 +206,7 @@ func flavorEntries(dirArgs []string, env hostEnv, imagesDir string) ([]flavorEnt
 		if _, choice, _, err := modelAccess(env.cfg, s, project); err == nil {
 			e.ModelAccess = choice
 		}
-		if e.Project && noVMSize(settings, s) != nil {
+		if e.Project && (noVMSize(settings, s) != nil || noOpenURLs(settings, s) != nil) {
 			return
 		}
 		e.CPUs, e.MemoryMiB = env.cfg.CPUs, env.cfg.MemoryMiB

@@ -121,15 +121,23 @@ price is a remote screen: software rendering and some lag. Checked on macOS on 2
 Cursor 3.32 and macOS Screen Sharing, and on Linux x86_64 (Omarchy, TigerVNC) the same day.
 
 1. **Build:** `isolagent build cursor-desktop` (a few minutes).
-2. **Start** in the project: `isolagent run --flavor cursor-desktop --shell -p 5901`. It prints a
-   VNC password, new at every start; if you can't find it, `isolagent ps` gives the sandbox's name
-   and `isolagent exec <name> -- cat /home/cursor/.vnc/password` prints it. The sandbox lives as
-   long as that terminal session does.
+2. **Start** in the project: `isolagent run --flavor cursor-desktop -p 5901`. The terminal gets the
+   Cursor CLI (`cursor-agent`), as in `cursor-sandbox`; add `--shell` for a plain shell instead.
+   `-p 5901` publishes the screen; if you left it out, `isolagent ports <name> -p 5901` adds it to the
+   running sandbox. It prints a VNC password, new at every start; if you can't find it,
+   `isolagent ps` gives the sandbox's name and `isolagent exec <name> -- cat /home/cursor/.vnc/password`
+   prints it; the CLI waits for Enter, so the password stays on screen until then. The sandbox
+   lives as long as that terminal session does.
 3. **Connect:** on macOS `open vnc://127.0.0.1:5901` (Screen Sharing is built into macOS; nothing
    to install); on Linux a VNC viewer, e.g. TigerVNC's `vncviewer 127.0.0.1:5901`. Type the password.
-4. **Log in:** the sandbox has no browser, so the login link Cursor opens is shown in a window on
-   the VNC screen, put on the clipboard and printed on that terminal: open it in your host's
-   browser and log in there, and Cursor picks the login up. Clicking Log In again makes a new link
+   "Connection refused" means the port isn't published (see step 2), not a wrong password. TigerVNC's
+   `-passwd <file>` wants the encoded file, not the password itself:
+   `isolagent exec <name> -- cat /home/cursor/.vnc/passwd > ~/.vnc-isolagent`, again after each start.
+4. **Log in:** clicking Log In opens the login page in your host's browser (the flavor lists
+   `.cursor.com` in `open_urls`, see [Links](#links-opening-them-in-the-hosts-browser)); log in
+   there, and Cursor picks the login up. If the link can't be opened (an isolagent older than
+   that, or two clicks within 2 s), it's put on the clipboard and printed on that terminal instead,
+   to open by hand. Clicking Log In again makes a new link
    and only the newest works; `isolagent exec <name> -- tail -1 /home/cursor/.vnc/opened-urls`
    prints it. It's kept in the flavor's state folder, so later starts and other projects
    are already logged in.
@@ -152,3 +160,37 @@ How it fits together:
 
 Limits: the state folder is per flavor, so two `cursor-desktop` sandboxes running at once share one
 Cursor profile; run one at a time. Cursor is updated by rebuilding the image, which installs the newest `.deb`.
+
+### Links: opening them in the host's browser
+
+The sandbox has no browser, so a program that opens a link (a login page) can't. A sandbox whose
+image has a current agentd (build it again after upgrading isolagent) gets
+`/usr/local/bin/isolagent-open`, `BROWSER` set to it, and `xdg-open` pointing at it unless the image
+has its own. It sends the link to the host, which opens it in your default browser (`open` on macOS,
+`xdg-open` on Linux).
+
+A link opens **in the browser you are logged in to**, so it acts with your session, not the
+sandbox's: a link like `https://github.com/login/oauth/authorize?...` can approve something
+without asking. The egress allow list isn't a limit for that (`github.com` is in nearly every
+flavor's, and `isolagent allow` adds to it), so this is **off until a flavor turns it on**, with its
+own list:
+
+```toml
+# the flavor's isolagent.toml
+open_urls = [".cursor.com"]    # hosts whose links may open in the host's browser
+```
+
+A link opens only when all of these hold:
+
+- its host is in the flavor's `open_urls`, and also allowed by the egress rules;
+- it is `https://`, with no user name or password and the default port;
+- it isn't a repeat or too soon after the last one: the same link within 10 s is opened once, and
+  other links are at least 2 s apart.
+
+`open_urls` is read when the sandbox starts, and only from one of your flavors: a project's
+`.isolagent.toml`, or a flavor in the project, can't set it, since the agent writes those. Every
+request, opened or refused, is in the sandbox's egress log as `open-url OPEN`, `SKIP`, `DENY` or
+`FAIL` (a password in a link is left out). A refusal is printed by `isolagent-open`, which exits 1,
+so a program can fall back (the `cursor-desktop` flavor prints the link and puts it on the
+clipboard). With no desktop session on the host the request fails with the opener's error. Add only
+the hosts a flavor needs, such as its login page.

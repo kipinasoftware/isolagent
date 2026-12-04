@@ -86,3 +86,14 @@ func TestNoVMSizeInProjectFlavor(t *testing.T) {
 		t.Errorf("the refused snapshot was left behind: %v", err)
 	}
 }
+
+func TestNoOpenURLsInProjectFile(t *testing.T) {
+	if err := noOpenURLs(".isolagent.toml", &config.Settings{OpenURLs: []string{"github.com"}}); err == nil || !strings.Contains(err.Error(), "belong") {
+		t.Errorf("open_urls in a project file: %v", err)
+	}
+	for _, s := range []*config.Settings{nil, {Setup: []string{"npm ci"}}} {
+		if err := noOpenURLs(".isolagent.toml", s); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
+	}
+}
