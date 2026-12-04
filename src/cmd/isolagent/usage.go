@@ -68,7 +68,7 @@ var descriptions = map[string]string{
 	"init":       "write config.toml and the example flavors (or a project's .isolagent.toml); never overwrites",
 	"run":        "start the flavor's agent in a sandbox for dir (default: here), or join the running one",
 	"up":         "start a sandbox without a terminal and return once it's ready; it runs until down. Never asks: exit 3 needs approve, 4 needs build",
-	"exec":       "a second terminal (zsh, or cmd) in a running sandbox; with --no-tty, cmd on this process's stdin, stdout and stderr",
+	"exec":       "a second terminal (zsh, bash or sh; or cmd) in a running sandbox; with --no-tty, cmd on this process's stdin, stdout and stderr",
 	"ps":         "list running sandboxes",
 	"top":        "live CPU, memory, disk and egress of running sandboxes",
 	"approve":    "approve a project's .isolagent.toml (and its flavor) by content hash, without a prompt; with no --hash, show it",

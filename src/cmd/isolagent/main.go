@@ -641,13 +641,18 @@ func buildCommand(o sandboxOpts, plan *instance.Plan) string {
 	return "isolagent build <flavor>"
 }
 
+// joinShell is the shell a session joining a running instance opens: zsh
+// when the image has it, else bash, else sh. Not the image's own command,
+// whose entrypoint is start-time setup.
+var joinShell = []string{"/bin/sh", "-c", "for s in zsh bash; do command -v $s >/dev/null && exec $s; done; exec sh"}
+
 // joinArgv is what a session joining a running instance runs: the agent
 // command for run (cmd), else a shell.
 func joinArgv(cmd []string) []string {
 	if len(cmd) > 0 {
 		return cmd
 	}
-	return []string{"zsh"}
+	return joinShell
 }
 
 // report prints a session's error and turns it into an exit code.
