@@ -61,9 +61,14 @@ func RunSecret(name string, args ...string) (string, error) {
 // Runner for them (RunSecret; tests replace it). A configured command is the
 // only place its secret comes from: it wins over the env var, and when it
 // fails there's no fallback to the keychain, whose copy may be stale.
+//
+// Workdir is the project folder on the host. The git author is what git
+// would use there (the repo's own config, an includeIf, then global), so a
+// per-repo identity carries into the sandbox. "" asks the global config only.
 type Sources struct {
 	Commands map[string][]string
 	Run      Runner
+	Workdir  string
 }
 
 // fromSource reads envKey from its [secrets] command. ok says whether one is
@@ -141,6 +146,18 @@ func lookup(run Runner, getenv func(string) string, envKey string, cmd ...string
 	return v
 }
 
+// gitConfig is the command that reads a git config key as git would in
+// workdir: the repo's .git/config and includeIf rules before the global
+// config. "" reads the global config only. The repo's config is writable by
+// the agent, but git config --get runs no hooks or fsmonitor, so all it can
+// change is the author, which the agent can set inside anyway.
+func gitConfig(workdir, key string) []string {
+	if workdir == "" {
+		return []string{"git", "config", "--global", key}
+	}
+	return []string{"git", "-C", workdir, "config", "--get", key}
+}
+
 // token68 is what a token in an Authorization header may be (RFC 6750). The
 // gate puts the injected credentials there, so one with quotes, spaces or a
 // line break in it (a paste gone wrong) would fail every request, far from
@@ -192,12 +209,22 @@ func collect(run Runner, getenv func(string) string, goos string, src Sources) R
 		}
 	}
 
-	name := value("GIT_USER_NAME", "git", "config", "--global", "user.name")
-	email := value("GIT_USER_EMAIL", "git", "config", "--global", "user.email")
+	name := value("GIT_USER_NAME", gitConfig(src.Workdir, "user.name")...)
+	email := value("GIT_USER_EMAIL", gitConfig(src.Workdir, "user.email")...)
+	if src.Workdir != "" {
+		// git refusing the folder (safe.directory) mustn't lose the global
+		// identity a start got before.
+		if name == "" {
+			name = lookup(run, getenv, "GIT_USER_NAME", gitConfig("", "user.name")...)
+		}
+		if email == "" {
+			email = lookup(run, getenv, "GIT_USER_EMAIL", gitConfig("", "user.email")...)
+		}
+	}
 	if name != "" && email != "" {
 		r.Env = append(r.Env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email)
 	} else {
-		r.Notes = append(r.Notes, "no git author (git config --global user.name and user.email): commits inside will fail")
+		r.Notes = append(r.Notes, "no git author (git config user.name and user.email): commits inside will fail")
 	}
 
 	if v := value("GH_TOKEN", "gh", "auth", "token"); v != "" {

@@ -79,6 +79,42 @@ func TestCollectEnvWins(t *testing.T) {
 	}
 }
 
+// A repo's own identity (its .git/config or an includeIf) beats the global one.
+func TestCollectRepoGitAuthor(t *testing.T) {
+	answers := map[string]string{
+		"git -C /p config --get user.name":  "Repo Name",
+		"git -C /p config --get user.email": "repo@example.com",
+	}
+	for k, v := range everything {
+		answers[k] = v
+	}
+	r := collect(fakeRun(answers), noEnv, "darwin", Sources{Workdir: "/p"})
+	if !slices.Contains(r.Env, "GIT_AUTHOR_EMAIL=repo@example.com") || !slices.Contains(r.Env, "GIT_COMMITTER_NAME=Repo Name") {
+		t.Errorf("env %q, want the repo's author", r.Env)
+	}
+}
+
+// git failing in the folder (safe.directory, say) falls back to the global identity.
+func TestCollectRepoGitAuthorFallback(t *testing.T) {
+	r := collect(fakeRun(everything), noEnv, "darwin", Sources{Workdir: "/p"})
+	if !slices.Contains(r.Env, "GIT_AUTHOR_EMAIL=erkka@example.com") || !slices.Contains(r.Env, "GIT_AUTHOR_NAME=Erkka") {
+		t.Errorf("env %q, want the global author", r.Env)
+	}
+}
+
+// $GIT_USER_* still wins over a repo's config.
+func TestCollectEnvWinsOverRepo(t *testing.T) {
+	env := map[string]string{"GIT_USER_NAME": "Env Name", "GIT_USER_EMAIL": "env@example.com"}
+	answers := map[string]string{"git -C /p config --get user.email": "repo@example.com"}
+	for k, v := range everything {
+		answers[k] = v
+	}
+	r := collect(fakeRun(answers), func(k string) string { return env[k] }, "darwin", Sources{Workdir: "/p"})
+	if !slices.Contains(r.Env, "GIT_AUTHOR_EMAIL=env@example.com") {
+		t.Errorf("env %q, want the env's author", r.Env)
+	}
+}
+
 func TestCollectHalfAGitAuthor(t *testing.T) {
 	r := collect(fakeRun(map[string]string{"git config --global user.name": "Erkka"}), noEnv, "darwin", Sources{})
 	for _, e := range r.Env {

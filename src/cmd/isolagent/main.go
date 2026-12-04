@@ -744,7 +744,7 @@ func prepare(m *vm.Machine, plan *instance.Plan, env hostEnv, flavorSettings, pr
 		}
 	}
 	pr.Step("collecting credentials")
-	src := creds.Sources{Commands: env.cfg.SecretCommands(), Run: creds.RunSecret}
+	src := creds.Sources{Commands: env.cfg.SecretCommands(), Run: creds.RunSecret, Workdir: plan.Workdir}
 	c := creds.Collect(creds.Run, os.Getenv, src)
 	key, extra := bedrockKey(env.cfg.Bedrock, creds.Run, os.Getenv, src)
 	c.Env, c.Notes = append(c.Env, key.Env...), append(c.Notes, key.Notes...)
