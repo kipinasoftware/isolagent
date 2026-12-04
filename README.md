@@ -79,7 +79,7 @@ first login for each agent.
 | [Egress](doc/egress.md) | Allow rules, the log, changing rules while running |
 | [Credentials](doc/credentials.md) | GitHub, Linear, Anthropic, Vertex, AWS; keyrings and secret managers |
 | [Model access](doc/models.md) | Per-project model choice, Amazon Bedrock |
-| [Host ports and editors](doc/ports-and-editors.md) | Tunnels, publishing ports, Cursor / VS Code over SSH, the Cursor IDE over VNC |
+| [Host ports and editors](doc/ports-and-editors.md) | Tunnels, publishing ports, Cursor / VS Code over SSH, the Cursor IDE over VNC, links in the host's browser |
 | [Flavors, kits and images](doc/flavors.md) | Writing a flavor, a flavor in the project, kits, Docker inside |
 | [Configuration](doc/configuration.md) | Which file holds what, every key, files on the host, `ISOLAGENT_CONFIG` |
 | [Headless use](doc/headless.md) | Driving isolagent from a program: `up`, `exec --no-tty`, JSON output |

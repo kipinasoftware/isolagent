@@ -308,7 +308,7 @@ later sandbox of that flavor.
 | `opencode-sandbox` | opencode's own login / `/connect` | Vertex and Bedrock apply the same way |
 | `cursor-sandbox` (CLI) | `cursor-agent login`, or `$CURSOR_API_KEY` on the host | Models go through Cursor's backend; Vertex and Bedrock do not apply. After `api2.cursor.sh` the session token lives in the guest |
 | `cursor-sandbox` (Cursor IDE, VS Code, Copilot) | the editor's login on the **host** | Same image. Extra steps: [Editors over SSH](ports-and-editors.md#editors-over-ssh-cursor-vs-code-copilot) (`authorized_keys`, uncomment download hosts, `isolagent run -p 2222`). Terminal, file edits and tools run in the VM; model traffic stays on the host. Copilot in VS Code is not yet checked end to end |
-| `cursor-desktop` (Cursor IDE in the VM) | the IDE's login, opened in the host's browser | `--shell -p 5901`, then `open vnc://127.0.0.1:5901`: [The Cursor IDE in the sandbox](ports-and-editors.md#the-cursor-ide-in-the-sandbox). All its traffic, model requests included, passes the gate |
+| `cursor-desktop` (Cursor IDE in the VM) | the IDE's login, opened in the host's browser | `-p 5901`, then `open vnc://127.0.0.1:5901`: [The Cursor IDE in the sandbox](ports-and-editors.md#the-cursor-ide-in-the-sandbox). All its traffic, model requests included, passes the gate |
 
 In a second terminal, in the same project folder:
 
