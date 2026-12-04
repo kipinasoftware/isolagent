@@ -295,7 +295,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 const exitOwnFailure = 125
 
 // execShell opens another session in a running sandbox: a second terminal
-// (zsh, or the command after --), or with --no-tty a command on the caller's
+// (zsh, bash or sh, or the command after --), or with --no-tty a command on the caller's
 // own stdin, stdout and stderr, for a program to drive:
 // isolagent exec [--name n | dir|name] [--no-tty] [--cwd path] [--env K=V]... [-- cmd [args...]]
 func execShell(args []string) int {
@@ -352,7 +352,7 @@ func execShell(args []string) int {
 	if err := openDiag(e.Dir, false); err != nil {
 		log.Printf("supervisor log: %v", err)
 	}
-	h := proto.SessionHeader{Argv: []string{"zsh"}, Cwd: *cwd, ExtraEnv: envs}
+	h := proto.SessionHeader{Argv: joinShell, Cwd: *cwd, ExtraEnv: envs}
 	if hasCmd {
 		h.Argv = argv
 	}

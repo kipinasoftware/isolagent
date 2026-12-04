@@ -133,7 +133,7 @@ func TestJoinArgv(t *testing.T) {
 	if got := joinArgv([]string{"claude", "--continue"}); !slices.Equal(got, []string{"claude", "--continue"}) {
 		t.Errorf("run joins with %q", got)
 	}
-	if got := joinArgv(nil); !slices.Equal(got, []string{"zsh"}) {
+	if got := joinArgv(nil); !slices.Equal(got, joinShell) {
 		t.Errorf("a shell joins with %q", got)
 	}
 }
