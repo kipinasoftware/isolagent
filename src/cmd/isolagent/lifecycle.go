@@ -368,7 +368,7 @@ func execShell(args []string) int {
 		log.Print("isolagent needs a terminal on stdin (exec --no-tty -- cmd runs a command without one)")
 		return 1
 	}
-	code, err := runShell(joinDial(sock), fd, h, nil)
+	code, err := runShell(joinDial(sock), fd, e.Name, h, nil)
 	return joinReport(e.Dir, code, err)
 }
 

@@ -359,7 +359,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 						log.Printf("ports: %v", err)
 					}
 				}
-				code, err := runShell(joinDial(sock), fd, proto.SessionHeader{Argv: joinArgv(o.cmd)}, nil)
+				code, err := runShell(joinDial(sock), fd, name, proto.SessionHeader{Argv: joinArgv(o.cmd)}, nil)
 				return joinReport(dir, code, err)
 			}
 			// up: running means sessions can be opened. A supervisor that is
@@ -592,7 +592,7 @@ func sandbox(o sandboxOpts, env hostEnv) int {
 		if ctl != nil {
 			closed = ctl.sessionOpened()
 		}
-		code, err = runShell(m.DialSession, fd, proto.SessionHeader{Argv: argv, Cmd: o.cmd, ExtraEnv: extraEnv, Cwd: cwd}, down)
+		code, err = runShell(m.DialSession, fd, plan.Name, proto.SessionHeader{Argv: argv, Cmd: o.cmd, ExtraEnv: extraEnv, Cwd: cwd}, down)
 		closed()
 		diag.Printf("first session over (code %d, %v): shutting the VM down", code, err)
 	}
@@ -888,8 +888,8 @@ func agentEnv(cfg *config.Config, f flavor.Flavor, c creds.Result, trustCA bool)
 // dial opens the session's connection (to the VM, or through a running
 // instance's supervisor) and h says what to run. Closing stop ends the
 // session early, as isolagent down does. The terminal is in raw mode only
-// for the duration of the call.
-func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop <-chan struct{}) (int, error) {
+// for the duration of the call, and the window title names the sandbox.
+func runShell(dial func() (net.Conn, error), fd int, name string, h proto.SessionHeader, stop <-chan struct{}) (int, error) {
 	conn, err := dial()
 	if err != nil {
 		return 0, fmt.Errorf("open session: %w", err)
@@ -935,12 +935,15 @@ func runShell(dial func() (net.Conn, error), fd int, h proto.SessionHeader, stop
 
 	h.TTY, h.Rows, h.Cols = true, rows, cols
 	out := &modeTracker{w: os.Stdout}
+	label := sessionTitle(name)
+	io.WriteString(os.Stdout, titlePush+"\x1b]0;"+label+"\x07")
 	diag.Printf("session %q: started", h.Argv)
-	code, msg, err := relay(conn, h, os.Stdin, out, resize)
+	code, msg, err := relay(conn, h, os.Stdin, &titleTagger{w: out, label: label}, resize)
 	diag.Printf("session %q: ended, code %d, guest error %q, relay error %v", h.Argv, code, msg, err)
 	// Whatever the sandbox's program left switched on in the terminal (it
 	// couldn't clean up if the session was cut short): switch it off.
 	_ = out.restore()
+	io.WriteString(os.Stdout, titlePop)
 	select {
 	case s := <-stopped:
 		io.WriteString(os.Stdout, cutShort)
