@@ -117,26 +117,30 @@ or musl), so it builds on both the Mac (arm64) and Linux (amd64). The desktop ap
 - **State.** Everything agy keeps is under `~/.gemini`, the state folder: the login,
   `antigravity-cli/settings.json` (including trusted workspaces, so `/work` is trusted once), the
   conversations, and the MCP and hook config in `config/`. `-c` runs `agy --continue` (the newest
-  conversation in `/work`), `-s <id>` runs `agy --conversation <id>`.
-- **Login.** agy keeps its Google login in the desktop keyring, which the sandbox doesn't have.
-  Google documents a manual flow for machines without a browser: agy prints a link, you open it in
-  the host's browser, and paste the code back. Whether the token then lands in a file in
-  `~/.gemini` (reported for agy on Linux, not documented by Google) or agy refuses to keep it is
-  not yet checked; if every start asks again, use `[vertex]` instead.
+  conversation in `/work`), `-s <id>` runs `agy --conversation <id>` (also `-r`, `--resume`).
+- **Login.** With no desktop keyring in the VM, agy keeps its login in files (its log says
+  "file-based token storage because no D-Bus session bus detected"), and plugin secrets in
+  `~/.config/antigravity/`, which the example links to `~/.gemini/antigravity-config` so they are
+  kept too. agy prints a login link (opening it in the host's browser is refused unless the
+  flavor's `open_urls` lists `accounts.google.com`): open it on the host, log in, and paste the
+  code Google's page shows back into agy. There is no local callback port to publish.
+- **One sandbox at a time.** agy keeps `antigravity-cli/conversation_summaries.db`, a SQLite file,
+  in the state folder, and two VMs can't safely write one SQLite file. agy has no setting to move
+  it, so run one `agy-…` sandbox per flavor at a time.
 - **`[vertex]`** sets `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_QUOTA_PROJECT` to your project, so agy
   uses Application Default Credentials. The guest has no credentials file: the token comes from
   the host's metadata emulation (`GCE_METADATA_HOST`), like Claude Code's on Vertex, so the refresh
-  token stays on the host. Google notes that with ADC, models
-  older than Gemini 3 Flash are unavailable.
+  token stays on the host. Google notes that with ADC, models older than Gemini 3 Flash are
+  unavailable.
 - **A Gemini API key** (`"modelProvider": "gemini"` in `settings.json`, `GEMINI_API_KEY`) would sit
   in the VM in plain text: the gate injects only into `Authorization`, and the Gemini API takes its
   key in `x-goog-api-key` or `key=`.
 - **Egress.** The example allows `.googleapis.com`: Google doesn't document every host a personal
-  login uses, and with one too the models are on `aiplatform.googleapis.com` (in Google's own
-  project). That includes `storage.googleapis.com`, a way out for data; to narrow it, list
-  `oauth2`, `cloudcode-pa`, `businessaicode` and `aiplatform` (`.googleapis.com`) instead.
-  Proxy and CA support isn't documented either: agy gets `HTTPS_PROXY` like every agent, and
-  isolagent's CA is in the system store, which native Linux programs read.
+  login uses. With one, the models are on `aiplatform.googleapis.com` (in Google's own project) and
+  telemetry on `play.googleapis.com`. That includes `storage.googleapis.com`, a way out for data;
+  to narrow it, list `oauth2`, `cloudcode-pa`, `businessaicode`, `aiplatform` and `play`
+  (`.googleapis.com`) instead. agy honors `HTTPS_PROXY`: a host the gate refuses shows up in agy as
+  a bare `Forbidden`.
 - **Updates.** `AGY_CLI_DISABLE_AUTO_UPDATE=true`: the disk is fresh every start, so rebuild the
   image to update.
 

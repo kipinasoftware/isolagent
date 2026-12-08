@@ -5,7 +5,7 @@
 allow = [
     # Antigravity CLI: token refresh (oauth2), the agent's backend (cloudcode-pa, businessaicode) and
     # the models (aiplatform, with a Google login as well as with [vertex]; generativelanguage with
-    # a Gemini API key). Not every host agy reaches is documented, so all of googleapis.com.
+    # a Gemini API key) and telemetry (play). Not every host agy reaches is documented, so all of googleapis.com.
     # That includes storage.googleapis.com, a way out for data: to narrow it, list the hosts above
     # instead. The login page opens on the host (copy the link agy prints), so accounts.google.com
     # isn't needed in here.

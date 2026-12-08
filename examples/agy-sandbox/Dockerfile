@@ -24,8 +24,8 @@ RUN echo '# isolagent: keeps zsh-newuser-install from running' > /home/agy/.zshr
 
 # Antigravity CLI (official installer, into ~/.local/bin; amd64 or arm64). Build
 # time has network access; the sandbox later reaches only what isolagent.toml allows.
-RUN curl -fsSL https://antigravity.google/cli/install.sh | bash && "$HOME/.local/bin/agy" --version
 ENV PATH="/home/agy/.local/bin:${PATH}"
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash && agy --version
 # The disk is fresh every start and the updater's host isn't allowed: rebuild to update.
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
@@ -39,10 +39,17 @@ RUN git config --global 'credential.https://github.com.helper' \
 
 # agy's state (login, settings.json, conversations, MCP config) is ~/.gemini:
 # isolagent shares the host's state folder in there, so it survives restarts.
-RUN mkdir -p /home/agy/.gemini
+# Without a desktop keyring agy keeps secrets in files, some under
+# ~/.config/antigravity (plugin-secrets.json), so that points into the state
+# folder too, at a subfolder the entrypoint creates.
+RUN mkdir -p /home/agy/.gemini /home/agy/.config \
+    && ln -s /home/agy/.gemini/antigravity-config /home/agy/.config/antigravity
+
+COPY --chmod=755 entrypoint.sh /usr/local/bin/entrypoint.sh
 
 WORKDIR /work
 
 # isolagent run passes the agent command as arguments; run --shell passes none,
-# so CMD applies. Nothing to prepare at start, so no entrypoint script.
+# so CMD applies.
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["zsh"]
