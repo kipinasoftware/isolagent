@@ -127,6 +127,7 @@ func TestParseOpencodeDockerfile(t *testing.T) {
 func TestParseExampleDockerfiles(t *testing.T) {
 	parseFile(t, "../../../examples/claude-sandbox/Dockerfile")
 	parseFile(t, "../../../examples/opencode-sandbox/Dockerfile")
+	parseFile(t, "../../../examples/agy-sandbox/Dockerfile")
 }
 
 // The fixtures in testdata are fixed examples. If you have a config, parse

@@ -63,7 +63,7 @@ func TestGetByName(t *testing.T) {
 		{"claude-python", "claude", ""},
 		{"claude", "claude", ""},
 		{"opencode-go-1", "opencode", ""},
-		{"foo-bar", "", "must start with an agent (claude, cursor, opencode)"},
+		{"foo-bar", "", "must start with an agent (agy, claude, cursor, opencode)"},
 		{"claudette", "", "must start with an agent"},
 		{"Claude-x", "", "lowercase"},
 		{"claude_x", "", "lowercase"},
@@ -162,6 +162,24 @@ func TestCursor(t *testing.T) {
 	// Cursor's models go through Cursor's backend: [vertex] and [bedrock] add nothing.
 	if !slices.Equal(f.HostFiles, []HostFile{{"/Users/me/.p10k.zsh", "/home/cursor/.p10k.zsh"}}) || len(f.Env) != 0 {
 		t.Errorf("host files %v env %q", f.HostFiles, f.Env)
+	}
+}
+
+func TestAgy(t *testing.T) {
+	f, err := Get("agy-sandbox", cfg(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.User != "agy" || f.StateDir != "/home/agy/.gemini" || !slices.Equal(f.Agent, []string{"agy"}) ||
+		!slices.Equal(f.Continue, []string{"--continue"}) || f.Resume != "--conversation" || f.DB != nil || len(f.Env) != 0 {
+		t.Errorf("got %+v", f)
+	}
+	// [vertex] switches agy to ADC on that project; [bedrock] doesn't apply.
+	c := cfg(&config.Vertex{ProjectID: "p", Region: "europe-west1"})
+	c.Bedrock = &config.Bedrock{Region: "eu-north-1"}
+	f, _ = Get("agy-sandbox", c)
+	if want := []string{"AGY_ADC_AUTH=true", "GOOGLE_CLOUD_QUOTA_PROJECT=p"}; !slices.Equal(f.Env, want) {
+		t.Errorf("env %q, want %q", f.Env, want)
 	}
 }
 

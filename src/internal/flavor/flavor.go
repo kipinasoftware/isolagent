@@ -50,6 +50,7 @@ var agents = map[string]func(name, dir string, c *config.Config) Flavor{
 	"claude":   claude,
 	"opencode": opencode,
 	"cursor":   cursor,
+	"agy":      agy,
 }
 
 // validName keeps names safe in file names, instance names and socket paths.
@@ -263,4 +264,26 @@ func cursor(name, dir string, c *config.Config) Flavor {
 		Resume:    "--resume",
 		HostFiles: []HostFile{{c.P10kFile, "/home/cursor/.p10k.zsh"}},
 	}
+}
+
+// agy runs Google's Antigravity CLI. Its login, settings and conversations
+// all live under ~/.gemini. With [vertex] it uses Application Default
+// Credentials, which the credential endpoint serves as a GCE metadata server.
+func agy(name, dir string, c *config.Config) Flavor {
+	f := Flavor{
+		Name:      name,
+		Dir:       dir,
+		Settings:  filepath.Join(dir, config.FlavorFile),
+		User:      "agy",
+		StateDir:  "/home/agy/.gemini",
+		AWSConfig: "/home/agy/.aws/config",
+		Agent:     []string{"agy"},
+		Continue:  []string{"--continue"},
+		Resume:    "--conversation",
+		HostFiles: []HostFile{{c.P10kFile, "/home/agy/.p10k.zsh"}},
+	}
+	if v := c.Vertex; v != nil {
+		f.Env = []string{"AGY_ADC_AUTH=true", "GOOGLE_CLOUD_QUOTA_PROJECT=" + v.ProjectID}
+	}
+	return f
 }
