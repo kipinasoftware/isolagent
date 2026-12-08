@@ -138,7 +138,7 @@ func initHost(home, flavorsDir, examples string, out *os.File) error {
 	}
 	fmt.Fprintf(out, `
 Next:
-  1. edit %s: uncomment what you use. [vertex] and [bedrock] are for Claude Code and opencode; skip them for the Cursor CLI. [aws] if you use it
+  1. edit %s: uncomment what you use. [vertex] is for Claude Code, opencode and agy, [bedrock] for Claude Code and opencode; skip both for the Cursor CLI. [aws] if you use it
   2. edit the flavors in %s: the Dockerfile for the tools, isolagent.toml for the domains they reach
   3. isolagent build <flavor>   (a few minutes)
   4. cd into a project and: isolagent run

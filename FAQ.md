@@ -35,14 +35,14 @@ the VM. The differences, per Docker's documentation as of November 2026:
 - **Account and licence.** sbx needs a Docker sign-in and is proprietary (free to use, with paid
   organization-wide policy management). isolagent needs no account and is Apache 2.0.
 - **Coverage.** sbx supports more agents (Codex, Copilot and others) and runs on Windows 11 and
-  Ubuntu 24.04+. isolagent supports Claude Code, opencode and the Cursor CLI (Grok Build), on Apple Silicon
+  Ubuntu 24.04+. isolagent supports Claude Code, opencode, the Cursor CLI (Grok Build) and the Antigravity CLI (`agy`), on Apple Silicon
   Macs and x86_64 Linux with KVM (tested on Arch, Ubuntu and Fedora), including WSL2 on Windows.
 
 Sources: docs.docker.com/ai/sandboxes (security, architecture, credentials, customize, install).
 
 **Which agents are supported?**
-Claude Code, opencode and the Cursor CLI (`cursor-agent`), chosen by the flavor name's prefix
-(`claude-…`, `opencode-…`, `cursor-…`). Each flavor is your own Dockerfile. The Cursor IDE, VS Code
+Claude Code, opencode, the Cursor CLI (`cursor-agent`) and Google's Antigravity CLI (`agy`), chosen by
+the flavor name's prefix (`claude-…`, `opencode-…`, `cursor-…`, `agy-…`). The Antigravity desktop app is not supported. Each flavor is your own Dockerfile. The Cursor IDE, VS Code
 and Copilot are not separate flavors: they Remote-SSH into `cursor-sandbox`. The terminal, file
 edits and tool commands run in the VM; model requests go from the editor on the host straight to
 its vendor (see [Editors over SSH](doc/ports-and-editors.md#editors-over-ssh-cursor-vs-code-copilot)). Copilot running tools in the sandbox is not yet
@@ -53,7 +53,7 @@ whole IDE in the VM and shows it over VNC ([The Cursor IDE in the sandbox](doc/p
 
 **What do I have to create by hand?**
 Almost nothing: `isolagent init` writes `~/.config/isolagent/config.toml` with every key present
-and commented out except `flavors_dir`, and copies the example flavors (Claude Code, opencode and the Cursor CLI, now Grok Build)
+and commented out except `flavors_dir`, and copies the example flavors (Claude Code, opencode, the Cursor CLI, now Grok Build, and the Antigravity CLI)
 into the flavors directory; `isolagent init --project` writes a commented `.isolagent.toml`. You
 then uncomment what you use, extend the Dockerfiles, and keep your usual host logins (`gh auth
 login`, `gcloud auth application-default login`, `aws sso login`). Everything else, assets,
@@ -142,6 +142,13 @@ token. That session token is real and stays in the VM (and in the state folder),
 **Can the Cursor CLI use Vertex or Bedrock?**
 No. Its models always go through Cursor's backend, so `[vertex]` and `[bedrock]` don't apply, and
 its prompts and file context go to Cursor.
+
+**Can the Antigravity CLI (agy) use Vertex, or a Gemini API key on the host?**
+With `[vertex]`, `agy-…` flavors get `AGY_ADC_AUTH=true` and your project as
+`GOOGLE_CLOUD_QUOTA_PROJECT`, so agy uses Application Default Credentials, served by the same
+host-side metadata emulation as Claude Code's (allow `aiplatform.googleapis.com`). A Gemini API key
+can't stay on the host: the Gemini API takes it in an `x-goog-api-key` header or a `key=` query,
+and the gate swaps placeholders only in `Authorization`. `[bedrock]` doesn't apply.
 
 **What about AWS?**
 AWS can't be masked: SigV4 signs each request with the secret inside the client. isolagent bounds

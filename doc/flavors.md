@@ -11,6 +11,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
   claude-python/      # Claude Code, with Python tools in its Dockerfile
   opencode-sandbox/   # opencode
   cursor-sandbox/     # the Cursor CLI (cursor-agent)
+  agy-sandbox/        # the Antigravity CLI (agy)
 ```
 
 | Name starts with | Agent | User | Agent state in the VM |
@@ -18,6 +19,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 | `claude` | Claude Code (`-c` → `--continue`, `-s` → `--resume`) | `claude` | `~/.claude-data` |
 | `opencode` | opencode (`-c`, `-s`) | `opencode` | `~/.local/share/opencode` |
 | `cursor` | Cursor CLI, now Grok Build (`-c` → `--continue`, `-s` → `--resume`) | `cursor` | `~/.cursor` |
+| `agy` | Antigravity CLI (`-c` → `--continue`, `-s` → `--conversation`) | `agy` | `~/.gemini` |
 
 - Names use lowercase letters, digits and single dashes. `build` rejects any other name
   before it starts.
@@ -59,7 +61,7 @@ my-project/
 
 - **`isolagent run`** in the project uses it instead of `claude-sandbox`. `--flavor` or `--image`
   still picks one of yours.
-- **The folder's name picks the agent**, as in `flavors_dir` (`claude-…`, `opencode-…`, `cursor-…`).
+- **The folder's name picks the agent**, as in `flavors_dir` (`claude-…`, `opencode-…`, `cursor-…`, `agy-…`).
 - **Approved with the project file.** The first approval lists the flavor's files; review them,
   since the Dockerfile decides what's installed and its `isolagent.toml` what the sandbox reaches.
   Any change to a file in the folder asks again, showing a diff against what you last approved
@@ -80,12 +82,12 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
 
 **What the image must provide.** isolagent relies on these; anything else is up to you.
 
-| | `claude…` flavors | `opencode…` flavors | `cursor…` flavors |
-|---|---|---|---|
-| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` | `cursor`, home `/home/cursor` |
-| Agent on `PATH` | `claude` | `opencode` | `cursor-agent` |
-| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that |
-| `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes |
+| | `claude…` flavors | `opencode…` flavors | `cursor…` flavors | `agy…` flavors |
+|---|---|---|---|---|
+| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` | `cursor`, home `/home/cursor` | `agy`, home `/home/agy` |
+| Agent on `PATH` | `claude` | `opencode` | `cursor-agent` | `agy` |
+| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that | `/home/agy/.gemini`: login, `antigravity-cli/settings.json`, conversations, MCP config |
+| `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes | yes |
 
 - **Any Linux base works; the examples use Debian.** The build gives the image's user your host
   uid with `usermod` and `groupmod`, and the CA for credentials is trusted with
@@ -96,7 +98,7 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
   sandbox skips the entrypoint.
 - **Host files are dropped in, not installed.** At start isolagent copies `~/.claude/CLAUDE.md`,
   `settings.json` and `settings.local.json` to `~/.host-claude/` in the guest (opencode gets
-  `CLAUDE.md` only, Cursor nothing: the Cursor CLI reads a project's `AGENTS.md` and `CLAUDE.md`
+  `CLAUDE.md` only, Cursor and agy nothing: the Cursor CLI reads a project's `AGENTS.md` and `CLAUDE.md`
   itself), and `~/.p10k.zsh` to the user's home, all root-owned and read-only. If you
   want them used, the entrypoint must copy or merge them, e.g. into the agent's state dir or an
   `AGENTS.md`.
@@ -106,6 +108,35 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
   nothing starts.
 - **Optional, a managed policy:** files in `/etc/claude-code/` (e.g. `managed-settings.json`,
   `CLAUDE.md`) are root-owned, so the agent can't change them.
+
+### The Antigravity CLI (agy)
+
+`agy-sandbox` installs Google's standalone CLI with its official installer (amd64 and arm64, glibc
+or musl), so it builds on both the Mac (arm64) and Linux (amd64). The desktop app isn't covered.
+
+- **State.** Everything agy keeps is under `~/.gemini`, the state folder: the login,
+  `antigravity-cli/settings.json` (including trusted workspaces, so `/work` is trusted once), the
+  conversations, and the MCP and hook config in `config/`. `-c` runs `agy --continue` (the newest
+  conversation in `/work`), `-s <id>` runs `agy --conversation <id>`.
+- **Login.** agy keeps its Google login in the desktop keyring, which the sandbox doesn't have.
+  Google documents a manual flow for machines without a browser: agy prints a link, you open it in
+  the host's browser, and paste the code back. Whether the token then lands in a file in
+  `~/.gemini` (reported for agy on Linux, not documented by Google) or agy refuses to keep it is
+  not yet checked; if every start asks again, use `[vertex]` instead.
+- **`[vertex]`** sets `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_QUOTA_PROJECT` to your project, so agy
+  uses Application Default Credentials. The guest has no credentials file: the token comes from
+  the host's metadata emulation (`GCE_METADATA_HOST`), like Claude Code's on Vertex, so the refresh
+  token stays on the host. Allow `aiplatform.googleapis.com`. Google notes that with ADC, models
+  older than Gemini 3 Flash are unavailable.
+- **A Gemini API key** (`"modelProvider": "gemini"` in `settings.json`, `GEMINI_API_KEY`) would sit
+  in the VM in plain text: the gate injects only into `Authorization`, and the Gemini API takes its
+  key in `x-goog-api-key` or `key=`.
+- **Egress.** The example allows the hosts Google lists for the CLI plus token refresh. Google
+  doesn't document every host a personal login uses, so watch `isolagent egress-log` on first use.
+  Proxy and CA support isn't documented either: agy gets `HTTPS_PROXY` like every agent, and
+  isolagent's CA is in the system store, which native Linux programs read.
+- **Updates.** `AGY_CLI_DISABLE_AUTO_UPDATE=true`: the disk is fresh every start, so rebuild the
+  image to update.
 
 ### Kits
 

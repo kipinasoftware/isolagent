@@ -1,0 +1,30 @@
+# Flavor settings: what every sandbox of this flavor gets, on any host. Every key is optional;
+# an unknown key is an error. The allow list is the egress policy: everything else is denied
+# and logged. Edits apply to the next request, no restart.
+
+allow = [
+    # Antigravity CLI with a Google account login: token refresh, then the agent's backend.
+    # The login page itself opens on the host (copy the link agy prints), so accounts.google.com
+    # isn't needed in here. Not every host agy reaches is documented: if something fails, see
+    # `isolagent egress-log` for what was denied, and `isolagent allow` to add it.
+    "oauth2.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "businessaicode.googleapis.com",
+    # "aiplatform.googleapis.com",                # [vertex] in config.toml (agy's ADC mode)
+    # "generativelanguage.googleapis.com",        # a Gemini API key ("modelProvider": "gemini")
+    # "antigravity-cli-auto-updater-974169037036.us-central1.run.app",   # agy update; rebuilding the image updates too
+
+    # GitHub: git, gh, raw files
+    ".github.com",
+    ".githubusercontent.com",
+
+    # Add what the Dockerfile's tools reach, e.g.:
+    # "pypi.org", "files.pythonhosted.org",       # pip, uv
+    # "registry.npmjs.org",                       # npm
+    # "!gist.github.com",                         # a deny: wins over any allow
+]
+
+# tunnel_ports = [5432]      # host localhost ports, on top of config.toml's, reachable as proxy:<port>
+# setup = ["npm ci"]         # run in /work as the agent user before the agent starts, in order
+# cpus = 8                  # this flavor's VM size, in place of config.toml's; --cpus and --mem win
+# memory_mib = 16384
