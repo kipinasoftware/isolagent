@@ -3,15 +3,13 @@
 # and logged. Edits apply to the next request, no restart.
 
 allow = [
-    # Antigravity CLI with a Google account login: token refresh, then the agent's backend.
-    # The login page itself opens on the host (copy the link agy prints), so accounts.google.com
-    # isn't needed in here. Not every host agy reaches is documented: if something fails, see
-    # `isolagent egress-log` for what was denied, and `isolagent allow` to add it.
-    "oauth2.googleapis.com",
-    "cloudcode-pa.googleapis.com",
-    "businessaicode.googleapis.com",
-    "aiplatform.googleapis.com",                  # the models, with a Google login as well as with [vertex]
-    # "generativelanguage.googleapis.com",        # a Gemini API key ("modelProvider": "gemini")
+    # Antigravity CLI: token refresh (oauth2), the agent's backend (cloudcode-pa, businessaicode) and
+    # the models (aiplatform, with a Google login as well as with [vertex]; generativelanguage with
+    # a Gemini API key). Not every host agy reaches is documented, so all of googleapis.com.
+    # That includes storage.googleapis.com, a way out for data: to narrow it, list the hosts above
+    # instead. The login page opens on the host (copy the link agy prints), so accounts.google.com
+    # isn't needed in here.
+    ".googleapis.com",
     # "antigravity-cli-auto-updater-974169037036.us-central1.run.app",   # agy update; rebuilding the image updates too
 
     # GitHub: git, gh, raw files

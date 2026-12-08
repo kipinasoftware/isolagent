@@ -131,9 +131,10 @@ or musl), so it builds on both the Mac (arm64) and Linux (amd64). The desktop ap
 - **A Gemini API key** (`"modelProvider": "gemini"` in `settings.json`, `GEMINI_API_KEY`) would sit
   in the VM in plain text: the gate injects only into `Authorization`, and the Gemini API takes its
   key in `x-goog-api-key` or `key=`.
-- **Egress.** The example allows the hosts Google lists for the CLI plus token refresh. With a
-  Google login too, the models are on `aiplatform.googleapis.com` (in Google's own project). Google
-  doesn't document every host a personal login uses, so watch `isolagent egress-log` on first use.
+- **Egress.** The example allows `.googleapis.com`: Google doesn't document every host a personal
+  login uses, and with one too the models are on `aiplatform.googleapis.com` (in Google's own
+  project). That includes `storage.googleapis.com`, a way out for data; to narrow it, list
+  `oauth2`, `cloudcode-pa`, `businessaicode` and `aiplatform` (`.googleapis.com`) instead.
   Proxy and CA support isn't documented either: agy gets `HTTPS_PROXY` like every agent, and
   isolagent's CA is in the system store, which native Linux programs read.
 - **Updates.** `AGY_CLI_DISABLE_AUTO_UPDATE=true`: the disk is fresh every start, so rebuild the
