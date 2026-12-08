@@ -127,6 +127,11 @@ or musl), so it builds on both the Mac (arm64) and Linux (amd64). The desktop ap
 - **One sandbox at a time.** agy keeps `antigravity-cli/conversation_summaries.db`, a SQLite file,
   in the state folder, and two VMs can't safely write one SQLite file. agy has no setting to move
   it, so run one `agy-…` sandbox per flavor at a time.
+- **MCP servers with a token.** agy sends an MCP server's headers as written: it doesn't expand
+  `${LINEAR_API_KEY}`, so the gate never sees the placeholder and Linear answers Unauthorized. The
+  example's entrypoint registers Linear's server (`linear`) at each start with that start's
+  placeholder, when the host has a Linear key. Do the same for your own `[inject]` tokens:
+  `agy mcp add --header "Authorization: Bearer $MY_TOKEN" <name> <url>` in the entrypoint.
 - **`[vertex]`** sets `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_QUOTA_PROJECT` to your project, so agy
   uses Application Default Credentials. The guest has no credentials file: the token comes from
   the host's metadata emulation (`GCE_METADATA_HOST`), like Claude Code's on Vertex, so the refresh

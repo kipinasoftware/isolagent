@@ -12,6 +12,9 @@ allow = [
     ".googleapis.com",
     # "antigravity-cli-auto-updater-974169037036.us-central1.run.app",   # agy update; rebuilding the image updates too
 
+    # Linear's MCP server, registered by the entrypoint when the host has a Linear key
+    "mcp.linear.app",
+
     # GitHub: git, gh, raw files
     ".github.com",
     ".githubusercontent.com",
