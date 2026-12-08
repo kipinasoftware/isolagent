@@ -10,7 +10,7 @@ allow = [
     "oauth2.googleapis.com",
     "cloudcode-pa.googleapis.com",
     "businessaicode.googleapis.com",
-    # "aiplatform.googleapis.com",                # [vertex] in config.toml (agy's ADC mode)
+    "aiplatform.googleapis.com",                  # the models, with a Google login as well as with [vertex]
     # "generativelanguage.googleapis.com",        # a Gemini API key ("modelProvider": "gemini")
     # "antigravity-cli-auto-updater-974169037036.us-central1.run.app",   # agy update; rebuilding the image updates too
 

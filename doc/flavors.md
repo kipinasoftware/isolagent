@@ -126,12 +126,13 @@ or musl), so it builds on both the Mac (arm64) and Linux (amd64). The desktop ap
 - **`[vertex]`** sets `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_QUOTA_PROJECT` to your project, so agy
   uses Application Default Credentials. The guest has no credentials file: the token comes from
   the host's metadata emulation (`GCE_METADATA_HOST`), like Claude Code's on Vertex, so the refresh
-  token stays on the host. Allow `aiplatform.googleapis.com`. Google notes that with ADC, models
+  token stays on the host. Google notes that with ADC, models
   older than Gemini 3 Flash are unavailable.
 - **A Gemini API key** (`"modelProvider": "gemini"` in `settings.json`, `GEMINI_API_KEY`) would sit
   in the VM in plain text: the gate injects only into `Authorization`, and the Gemini API takes its
   key in `x-goog-api-key` or `key=`.
-- **Egress.** The example allows the hosts Google lists for the CLI plus token refresh. Google
+- **Egress.** The example allows the hosts Google lists for the CLI plus token refresh. With a
+  Google login too, the models are on `aiplatform.googleapis.com` (in Google's own project). Google
   doesn't document every host a personal login uses, so watch `isolagent egress-log` on first use.
   Proxy and CA support isn't documented either: agy gets `HTTPS_PROXY` like every agent, and
   isolagent's CA is in the system store, which native Linux programs read.

@@ -146,7 +146,7 @@ its prompts and file context go to Cursor.
 **Can the Antigravity CLI (agy) use Vertex, or a Gemini API key on the host?**
 With `[vertex]`, `agy-…` flavors get `AGY_ADC_AUTH=true` and your project as
 `GOOGLE_CLOUD_QUOTA_PROJECT`, so agy uses Application Default Credentials, served by the same
-host-side metadata emulation as Claude Code's (allow `aiplatform.googleapis.com`). A Gemini API key
+host-side metadata emulation as Claude Code's. A Gemini API key
 can't stay on the host: the Gemini API takes it in an `x-goog-api-key` header or a `key=` query,
 and the gate swaps placeholders only in `Authorization`. `[bedrock]` doesn't apply.
 
