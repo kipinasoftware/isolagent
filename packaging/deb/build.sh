@@ -26,8 +26,8 @@ Homepage: https://github.com/kipinasoftware/isolagent
 Depends: uidmap
 Recommends: virtiofsd, libsecret-tools
 Description: coding agents in microVMs behind an egress allowlist
- isolagent runs Claude Code, opencode or the Cursor CLI in a KVM microVM with
- no network card. The only way out is an egress gate on the host that allows
+ isolagent runs Claude Code, opencode, the Cursor CLI or the Antigravity CLI in a
+ KVM microVM with no network card. The only way out is an egress gate on the host that allows
  listed domains and logs every request; credentials stay on the host.
  .
  Needs Cloud Hypervisor, which isn't packaged: run
