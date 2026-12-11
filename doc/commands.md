@@ -36,7 +36,7 @@ lookup to one flavor; without it, every flavor in `flavors_dir` is searched.
 | `--shell` | Start zsh instead of the agent. |
 | `-p host:guest` | Publish a guest port on the host's `127.0.0.1` (repeatable; `-p 3000` means `3000:3000`, `-p 41000-41009` ten ports). |
 | `--cpus N`, `--mem MiB` | VM size. Default: the flavor's `cpus` and `memory_mib`, else the config's, else 4 vCPUs and 4096 MiB. |
-| `--image file` | Boot the specified image. With `--image` alone, the filename selects the agent (for example, `pi-sandbox.ext4` starts Pi). |
+| `--image file` | Boot another image than `<data>/images/<flavor>.ext4`. |
 | `--name n` | The sandbox's name, instead of `<flavor>-<folder name>`: lowercase letters, digits and single dashes. Two folders with the same name need it to run at once. |
 | `--same-path` | Mount the project at its host path in the sandbox instead of `/work`; sessions start there. |
 | `--share dir` | Share a host folder read-write, at the same path (repeatable). A flag only: a settings file can't, since a project's is the agent's to write. |
