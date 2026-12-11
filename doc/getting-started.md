@@ -245,9 +245,8 @@ isolagent init                       # or: isolagent init --flavors-dir ~/somewh
 ```
 
 It writes `~/.config/isolagent/config.toml` with every setting present and commented out except
-the required `flavors_dir`, and copies the example flavors into `~/isolagent-flavors/`: a minimal
-Claude Code image, a minimal opencode image, a minimal Cursor CLI (Grok Build) image and a minimal Antigravity CLI
-(`agy`) image (Debian, git, zsh, the agent). It never overwrites
+the required `flavors_dir`, and copies the example flavors into `~/isolagent-flavors/`: starter images for
+Claude Code, opencode, Cursor CLI (Grok Build), Antigravity CLI (`agy`) and Pi. It never overwrites
 what exists, so it's safe to run again. `isolagent init --project` writes a commented
 `.isolagent.toml` into a project.
 
@@ -260,23 +259,24 @@ what exists, so it's safe to run again. `isolagent init --project` writes a comm
   agy-sandbox/
   cursor-sandbox/
   opencode-sandbox/
+  pi-sandbox/
 ```
 
-Each flavor directory holds a `Dockerfile`, an `entrypoint.sh` and an `isolagent.toml` (what the
+Each flavor directory holds a `Dockerfile`, an optional `entrypoint.sh` and an `isolagent.toml` (what the
 sandbox may reach). Keep it outside this repository, since it's yours to change. Add the tools
 your projects need to the `Dockerfile`, and the domains they reach to the `allow` list in
 `isolagent.toml`. For a second flavor of the same agent (another repository with different tools),
 copy it under another name, e.g. `claude-second-sandbox` ([how names work](flavors.md#flavors-and-images)).
-[Writing a flavor](flavors.md#writing-a-flavor) has what isolagent expects from either agent.
+[Writing a flavor](flavors.md#writing-a-flavor) has what isolagent expects from each agent.
 
 In the commands below, `<flavor>` is the one you use: `claude-sandbox`, `opencode-sandbox`,
-`cursor-sandbox` or `agy-sandbox`, or a name you copied. So `isolagent build <flavor>` is e.g. `isolagent build cursor-sandbox`.
+`cursor-sandbox`, `agy-sandbox` or `pi-sandbox`, or a name you copied. So `isolagent build <flavor>` is e.g. `isolagent build cursor-sandbox`.
 
 ### 4. Adjust the config
 
 Open `~/.config/isolagent/config.toml` and uncomment what your flavor needs. VM size and `[aws]`
 are shared. `[vertex]` is for Claude Code, opencode and agy, `[bedrock]` for Claude Code and opencode
-only; skip both for the Cursor CLI. First login for each flavor is in the [table after you run it](#which-flavor-login-and-extras).
+only; skip both for the Cursor CLI or Pi. First login for each flavor is in the [table after you run it](#which-flavor-login-and-extras).
 Every key is explained in the file and in [Configuration](configuration.md#configuration-which-file-holds-what).
 
 ### 5. Build the image
@@ -309,6 +309,7 @@ later sandbox of that flavor.
 | `opencode-sandbox` | opencode's own login / `/connect` | Vertex and Bedrock apply the same way |
 | `cursor-sandbox` (CLI) | `cursor-agent login`, or `$CURSOR_API_KEY` on the host | Models go through Cursor's backend; Vertex and Bedrock do not apply. After `api2.cursor.sh` the session token lives in the guest |
 | `cursor-sandbox` (Cursor IDE, VS Code, Copilot) | the editor's login on the **host** | Same image. Extra steps: [Editors over SSH](ports-and-editors.md#editors-over-ssh-cursor-vs-code-copilot) (`authorized_keys`, uncomment download hosts, `isolagent run -p 2222`). Terminal, file edits and tools run in the VM; model traffic stays on the host. Copilot in VS Code is not yet checked end to end |
+| `pi-sandbox` | Use `/login` for the provider's API key, or configure a host OpenAI key with `[inject]` | Choose the model with `/model`. See [Pi coding agent](flavors.md#pi-coding-agent) for provider hosts, persistent state and headless use |
 | `agy-sandbox` | agy's Google account login: copy the link it prints into the host's browser, then paste the code back. Or `[vertex]` in `config.toml` for ADC | Login, settings and conversations live in `~/.gemini` (the state folder). Run one agy sandbox at a time: see [The Antigravity CLI](flavors.md#the-antigravity-cli-agy) |
 | `cursor-desktop` (Cursor IDE in the VM) | the IDE's login, opened in the host's browser | `-p 5901`, then `open vnc://127.0.0.1:5901`: [The Cursor IDE in the sandbox](ports-and-editors.md#the-cursor-ide-in-the-sandbox). All its traffic, model requests included, passes the gate |
 

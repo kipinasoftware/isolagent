@@ -63,7 +63,8 @@ func TestGetByName(t *testing.T) {
 		{"claude-python", "claude", ""},
 		{"claude", "claude", ""},
 		{"opencode-go-1", "opencode", ""},
-		{"foo-bar", "", "must start with an agent (agy, claude, cursor, opencode)"},
+		{"pi-node", "pi", ""},
+		{"foo-bar", "", "must start with an agent (agy, claude, cursor, opencode, pi)"},
 		{"claudette", "", "must start with an agent"},
 		{"Claude-x", "", "lowercase"},
 		{"claude_x", "", "lowercase"},
@@ -162,6 +163,18 @@ func TestCursor(t *testing.T) {
 	// Cursor's models go through Cursor's backend: [vertex] and [bedrock] add nothing.
 	if !slices.Equal(f.HostFiles, []HostFile{{"/Users/me/.p10k.zsh", "/home/cursor/.p10k.zsh"}}) || len(f.Env) != 0 {
 		t.Errorf("host files %v env %q", f.HostFiles, f.Env)
+	}
+}
+
+func TestPi(t *testing.T) {
+	f, err := FromDir("/project/.isolagent/pi-dev", cfg(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.User != "pi" || f.State != "pi-sandbox" || f.StateDir != "/home/pi/.pi/agent" ||
+		f.AWSConfig != "/home/pi/.aws/config" || !slices.Equal(f.Agent, []string{"pi"}) ||
+		!slices.Equal(f.Continue, []string{"--continue"}) || f.Resume != "--session" {
+		t.Errorf("got %+v", f)
 	}
 }
 

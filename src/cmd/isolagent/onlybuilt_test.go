@@ -1,9 +1,12 @@
 package main
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kipinasoftware/isolagent/internal/config"
 )
 
 func TestOnlyBuiltFlavor(t *testing.T) {
@@ -26,5 +29,19 @@ func TestOnlyBuiltFlavor(t *testing.T) {
 	touch("claude-sandbox.ext4")
 	if got := onlyBuiltFlavor(dir, "claude-sandbox"); got != "" {
 		t.Errorf("default built: got %q", got)
+	}
+}
+
+func TestPickFlavorWithImage(t *testing.T) {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	name := fs.String("flavor", "claude-sandbox", "")
+	image := fs.String("image", "", "")
+	if err := fs.Parse([]string{"--image", "/images/pi-sandbox.ext4"}); err != nil {
+		t.Fatal(err)
+	}
+	var o sandboxOpts
+	f, err := pickFlavor(fs, &o, hostEnv{cfg: &config.Config{}}, *name, *image, true)
+	if err != nil || f.Name != "pi-sandbox" || o.image != *image {
+		t.Fatalf("picked %q for image %q: %v", f.Name, o.image, err)
 	}
 }

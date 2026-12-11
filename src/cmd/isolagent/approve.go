@@ -172,7 +172,7 @@ func buildProject(dirArgs []string, name string, env hostEnv, kernel, initrd, ag
 // flavorEntry is one flavor in isolagent flavors.
 type flavorEntry struct {
 	Name    string `json:"name"`
-	Agent   string `json:"agent"`   // claude, opencode, cursor or agy
+	Agent   string `json:"agent"`   // claude, opencode, cursor, agy or pi
 	Dir     string `json:"dir"`     // the flavor's folder: Dockerfile, isolagent.toml
 	Project bool   `json:"project"` // the project's own, from its .isolagent.toml
 	Image   string `json:"image"`
