@@ -39,7 +39,7 @@ The builder supports this Dockerfile subset:
 - `FROM`, `RUN`, `COPY` (with `--chown`/`--chmod`), `ENV`, `ARG`, `USER`, `WORKDIR`, `ENTRYPOINT`, `CMD`;
 - variable expansion as Docker does it.
 
-Unsupported instructions are rejected before any VM boots. Images are built for `linux/arm64` on macOS and `linux/amd64` on Linux.
+Unsupported instructions are rejected before any VM boots. Images are built for the host CPU: `linux/arm64` on Apple Silicon, `linux/amd64` on Intel Macs and Linux.
 `build` needs network access from the builder VM, which runtime sandboxes never get. On the
 Mac that is NAT. On Linux there is no network card (that would need root): `RUN` steps reach the
 network through an HTTP proxy over vsock, with `HTTP_PROXY`/`HTTPS_PROXY` set, so only
@@ -112,7 +112,7 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
 ### The Antigravity CLI (agy)
 
 `agy-sandbox` installs Google's standalone CLI with its official installer (amd64 and arm64, glibc
-or musl), so it builds on both the Mac (arm64) and Linux (amd64). The desktop app isn't covered.
+or musl), so it builds on Apple Silicon (arm64) and on Intel Macs and Linux (amd64). The desktop app isn't covered.
 
 - **State.** Everything agy keeps is under `~/.gemini`, the state folder: the login,
   `antigravity-cli/settings.json` (including trusted workspaces, so `/work` is trusted once), the

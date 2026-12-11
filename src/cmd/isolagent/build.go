@@ -23,7 +23,7 @@ func imageBuild(args []string) int {
 	setUsage(fs)
 	root := repoRoot()
 	out := fs.String("o", "", "output image (default <data>/images/<flavor>.ext4)")
-	kernel := fs.String("kernel", filepath.Join(root, "assets/vmlinux"), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
+	kernel := fs.String("kernel", filepath.Join(root, "assets/vmlinux"), "kernel image (the host CPU's architecture; see the Makefile)")
 	initrd := fs.String("initrd", filepath.Join(root, ".out/initrd.cpio"), "builder initramfs (needs e2fsprogs and GNU tar)")
 	agentd := fs.String("agentd", filepath.Join(root, "bin/agentd"), "Linux agentd binary to install in the image")
 	cpus := fs.Uint("cpus", 4, "builder vCPUs")

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"net/http/httptest"
@@ -129,16 +130,21 @@ func setPlatform(t *testing.T, arch string) {
 }
 
 func TestGuestPlatform(t *testing.T) {
-	tests := []struct{ goos, arch string }{
-		{"darwin", "arm64"},
-		{"linux", "amd64"},
-		{"windows", "arm64"},
+	tests := []struct {
+		goos         string
+		appleSilicon bool
+		arch         string
+	}{
+		{"darwin", true, "arm64"},  // Apple Silicon, also when isolagent runs under Rosetta
+		{"darwin", false, "amd64"}, // Intel Mac
+		{"linux", false, "amd64"},
+		{"linux", true, "amd64"}, // never arm64 on Linux: its backend is x86_64 only
 	}
 	for _, tt := range tests {
-		t.Run(tt.goos, func(t *testing.T) {
-			got := guestPlatform(tt.goos)
+		t.Run(fmt.Sprintf("%s/appleSilicon=%v", tt.goos, tt.appleSilicon), func(t *testing.T) {
+			got := guestPlatform(tt.goos, tt.appleSilicon)
 			if got.OS != "linux" || got.Architecture != tt.arch {
-				t.Errorf("guestPlatform(%q) = %s, want linux/%s", tt.goos, got, tt.arch)
+				t.Errorf("guestPlatform(%q, %v) = %s, want linux/%s", tt.goos, tt.appleSilicon, got, tt.arch)
 			}
 		})
 	}
