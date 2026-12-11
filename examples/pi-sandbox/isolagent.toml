@@ -1,0 +1,10 @@
+# Allow the API hosts for the providers you use in Pi.
+allow = [
+    "api.anthropic.com",
+    "api.openai.com",
+    # "openrouter.ai",
+
+    # Git over HTTPS and raw files.
+    ".github.com",
+    ".githubusercontent.com",
+]

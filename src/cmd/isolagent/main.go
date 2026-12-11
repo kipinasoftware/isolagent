@@ -155,16 +155,23 @@ func (d *dirList) Set(s string) error {
 // flavor's image, or, when neither --flavor nor --image is given and
 // projectFile says to look, the project's own flavor and its image.
 func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image string, projectFile bool) (flavor.Flavor, error) {
-	f, err := flavor.Get(flavorName, env.cfg)
-	if err != nil {
-		return f, err
-	}
-	explicit := false
+	var namedFlavor bool
 	fs.Visit(func(fl *flag.Flag) {
-		explicit = explicit || fl.Name == "flavor" || fl.Name == "image"
+		namedFlavor = namedFlavor || fl.Name == "flavor"
 		o.cpusSet = o.cpusSet || fl.Name == "cpus"
 		o.memSet = o.memSet || fl.Name == "mem"
 	})
+	var f flavor.Flavor
+	var err error
+	if image != "" && !namedFlavor {
+		f, err = flavor.ForImage(image, env.cfg)
+	} else {
+		f, err = flavor.Get(flavorName, env.cfg)
+	}
+	if err != nil {
+		return f, err
+	}
+	explicit := namedFlavor || image != ""
 	if !explicit && projectFile {
 		pf, img, err := projectFlavor(fs.Args(), env.home, env.cfg)
 		if err != nil {
