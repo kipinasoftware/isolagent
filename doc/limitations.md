@@ -1,7 +1,8 @@
 # Limitations and known gaps
 
 - **macOS on Apple Silicon, and Linux on x86_64**, which includes [WSL2](getting-started.md#windows-wsl2) on
-  Windows 11. No arm64 Linux, and no native Windows backend.
+  Windows 11. Intel Macs from source only (no release), checked once on an Intel MacBook
+  Pro: the image build and `run` with shares and egress rules. No arm64 Linux, and no native Windows backend.
 - **Checked end to end on** a Mac (Apple Silicon), Arch Linux (btrfs, KVM), Ubuntu 24.04 and
   Fedora 44 (both in a VM with nested KVM; Fedora with SELinux enforcing and nothing changed for
   it): the image build of the example flavor, `run` with the shared folders,

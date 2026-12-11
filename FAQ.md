@@ -35,8 +35,8 @@ the VM. The differences, per Docker's documentation as of November 2026:
 - **Account and licence.** sbx needs a Docker sign-in and is proprietary (free to use, with paid
   organization-wide policy management). isolagent needs no account and is Apache 2.0.
 - **Coverage.** sbx supports more agents (Codex, Copilot and others) and runs on Windows 11 and
-  Ubuntu 24.04+. isolagent supports Claude Code, opencode, the Cursor CLI (Grok Build) and the Antigravity CLI (`agy`), on Apple Silicon
-  Macs and x86_64 Linux with KVM (tested on Arch, Ubuntu and Fedora), including WSL2 on Windows.
+  Ubuntu 24.04+. isolagent supports Claude Code, opencode, the Cursor CLI (Grok Build) and the Antigravity CLI (`agy`), on Macs (Apple
+  Silicon; Intel built from source) and x86_64 Linux with KVM (tested on Arch, Ubuntu and Fedora), including WSL2 on Windows.
 
 Sources: docs.docker.com/ai/sandboxes (security, architecture, credentials, customize, install).
 
@@ -298,9 +298,11 @@ No; the sandbox is Linux. Swift on Linux works for packages without Apple framew
 build on the Mac.
 
 **Will it run inside a VM or on an Intel Mac?**
-Not on Intel Macs: isolagent's macOS backend runs arm64 guests only (Virtualization.framework
-itself would run on Intel). On Linux VMs, only with nested
-virtualization enabled.
+On an Intel Mac, yes, built from source (`make all`): there's no Intel release or Homebrew cask.
+The guest is x86_64 there, booted from Kata's compressed kernel (Virtualization.framework's x86
+boot loader won't take the ELF one), and images are `linux/amd64`, as on Linux. Checked on
+2026-12-11 on an Intel MacBook Pro: building the Claude Code flavor and `run` with the project
+shared and the egress rules. On Linux VMs, only with nested virtualization enabled.
 
 ## Development
 

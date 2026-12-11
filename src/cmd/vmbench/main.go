@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	kernel  = flag.String("kernel", "assets/vmlinux", "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
+	kernel  = flag.String("kernel", "assets/vmlinux", "kernel image (the host CPU's architecture; see the Makefile)")
 	initrd  = flag.String("initrd", ".out/initrd.cpio", "initramfs")
 	cpus    = flag.Uint("cpus", 2, "vCPUs per VM")
 	memMiB  = flag.Uint64("mem", 512, "memory per VM in MiB")
