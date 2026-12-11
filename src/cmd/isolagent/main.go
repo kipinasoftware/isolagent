@@ -238,7 +238,7 @@ func commonFlags(fs *flag.FlagSet) (sandboxOpts, hostEnv, bool) {
 		cpus:   fs.Uint("cpus", env.cfg.CPUs, "vCPUs"),
 		memMiB: fs.Uint64("mem", env.cfg.MemoryMiB, "memory in MiB"),
 	}
-	fs.StringVar(&o.kernel, "kernel", filepath.Join(root, "assets/vmlinux"), "uncompressed kernel image (arm64 on macOS, x86_64 on Linux)")
+	fs.StringVar(&o.kernel, "kernel", filepath.Join(root, "assets/vmlinux"), "kernel image (the host CPU's architecture; see the Makefile)")
 	fs.StringVar(&o.initrd, "initrd", filepath.Join(root, ".out/initrd.cpio"), "initramfs (only without an image)")
 	return o, env, true
 }

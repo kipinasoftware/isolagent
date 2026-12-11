@@ -1,10 +1,19 @@
 # All Go code lives in src/ (its own module root); go -C src runs from there.
 .PHONY: all deps assets agentd initrd vmbench isolagent install uninstall vmexec bench release cask deb rpm test sast test-guest clean
 
-# The OS decides the guest architecture: macOS runs arm64 guests, Linux x86_64.
-# UNAME_S can be overridden (make -n UNAME_S=Linux) to see the other platform's commands.
+# The guest runs on the host's CPU architecture (VMs virtualize, they don't
+# emulate): x86_64 on Linux; on a Mac, arm64 on Apple Silicon and amd64 on an
+# Intel Mac. The Mac's is read from the hardware, not uname -m, which says
+# x86_64 in a shell running under Rosetta on Apple Silicon.
+# UNAME_S and UNAME_M can be overridden (make -n UNAME_S=Darwin UNAME_M=x86_64)
+# to see another platform's commands; UNAME_M only matters on a Mac.
 UNAME_S ?= $(shell uname -s)
+UNAME_M ?= $(shell [ "$$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo x86_64)
 ifeq ($(UNAME_S),Linux)
+GOARCH_GUEST = amd64
+KATA_ARCH = amd64
+ALPINE_ARCH = x86_64
+else ifeq ($(UNAME_M),x86_64)
 GOARCH_GUEST = amd64
 KATA_ARCH = amd64
 ALPINE_ARCH = x86_64
@@ -44,16 +53,24 @@ else
 	@echo "deps: nothing to install on $(UNAME_S)"
 endif
 
-# Guest kernel: the arm64 Image (macOS) or amd64 vmlinux (Linux) from the Kata
-# Containers static release (virtio-pci, vsock, virtio-fs, ext4, overlayfs all
-# built in, no modules). Streams the ~620 MiB tarball and keeps only the kernel.
+# Guest kernel from the Kata Containers static release (virtio-pci, vsock,
+# virtio-fs, ext4, overlayfs all built in, no modules): the arm64 Image, the
+# amd64 vmlinux ELF for Cloud Hypervisor, or on an Intel Mac the amd64 bzImage
+# (vmlinuz), since Virtualization.framework's x86 boot loader won't take the ELF.
+# Streams the ~620 MiB tarball and keeps only the kernel, linked as assets/vmlinux.
+ifeq ($(UNAME_S)/$(UNAME_M),Darwin/x86_64)
+KERNEL_FILE = vmlinuz-$(KERNEL_VERSION)
+else
+KERNEL_FILE = vmlinux-$(KERNEL_VERSION)
+endif
+
 assets/vmlinux:
 	mkdir -p assets
 	curl -fsSL https://github.com/kata-containers/kata-containers/releases/download/$(KATA_VERSION)/kata-static-$(KATA_VERSION)-$(KATA_ARCH).tar.zst \
 		| tar -x --zstd -f - -C assets --strip-components 5 \
-			./opt/kata/share/kata-containers/vmlinux-$(KERNEL_VERSION) \
+			./opt/kata/share/kata-containers/$(KERNEL_FILE) \
 			./opt/kata/share/kata-containers/config-$(KERNEL_VERSION)
-	ln -sf vmlinux-$(KERNEL_VERSION) assets/vmlinux
+	ln -sf $(KERNEL_FILE) assets/vmlinux
 
 assets/$(ALPINE_ROOTFS):
 	mkdir -p assets
@@ -144,6 +161,7 @@ endif
 # Packages from the release tree: the Homebrew cask (Mac) and the .deb (Linux).
 # Run after make release; RELEASE must be the same tag.
 cask:
+	@[ "$(GOARCH_GUEST)" = arm64 ] || { echo "cask: the cask is for Apple Silicon; this build is $(GOARCH_GUEST)"; exit 1; }
 	sed -e '/^cask /,$$!d' -e 's/@VERSION@/$(RELEASE:v%=%)/' -e "s/@SHA256@/$$(shasum -a 256 $(DIST).tar.gz | cut -d' ' -f1)/" \
 		packaging/homebrew/isolagent.rb > $(DIST).cask.rb
 	@echo $(DIST).cask.rb

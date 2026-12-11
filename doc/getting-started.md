@@ -11,6 +11,8 @@ project and `isolagent run`.
 
 - A Mac with **Apple Silicon** and a recent macOS. Nothing else: Virtualization.framework is part
   of macOS.
+- An **Intel Mac** works too, [built from source](#2-install-isolagent) only: there's no Intel release or
+  Homebrew cask. `make` picks the x86_64 guest kernel and Alpine files by itself.
 
 **Linux**
 
@@ -220,7 +222,7 @@ be deleted.
 ```sh
 git clone https://github.com/kipinasoftware/isolagent.git ~/git/isolagent
 cd ~/git/isolagent
-make assets      # one-time downloads: the guest kernel (arm64 on macOS, x86_64 on Linux), Alpine minirootfs + a few pinned apks
+make assets      # one-time downloads: the guest kernel (arm64 on Apple Silicon, x86_64 on Intel Macs and Linux), Alpine minirootfs + a few pinned apks
 make all         # on Linux, first `make deps` (Cloud Hypervisor into BINDIR, virtiofsd via your package manager); then bin/isolagent (codesigned on the Mac), bin/agentd, the builder initrd, bin/vmbench (Mac only)
 make install     # a symlink in ~/.local/bin (BINDIR=... to change); make uninstall removes it
 ```
