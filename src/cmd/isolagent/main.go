@@ -67,7 +67,7 @@ func main() {
 		os.Exit(egressLog(os.Args[2:]))
 	case len(os.Args) >= 2:
 		if cmd, ok := map[string]func([]string) int{"init": initCmd, "exec": execShell, "ps": ps, "down": down, "allow": allow, "ports": ports, "logs": logs, "top": top, "prune": prune, "clean": clean,
-			"up": up, superviseCmd: supervise, "approve": approve, "flavors": flavors}[os.Args[1]]; ok {
+			"up": up, superviseCmd: supervise, "approve": approve, "flavors": flavors, "install-skills": installSkills}[os.Args[1]]; ok {
 			os.Exit(cmd(os.Args[2:]))
 		}
 	}

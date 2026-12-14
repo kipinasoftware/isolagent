@@ -143,6 +143,9 @@ Next:
   3. isolagent build <flavor>   (a few minutes)
   4. cd into a project and: isolagent run
      (uses <flavor> if it is the only image built; otherwise --flavor <flavor>)
+
+Optional agent skills, from the project directory:
+  isolagent install-skills   (choose directories for the host and guest skills)
 `, cfgPath, dir)
 	return nil
 }

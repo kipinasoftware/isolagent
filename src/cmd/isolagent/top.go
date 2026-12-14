@@ -74,6 +74,10 @@ func askGuest(name, op string, v any) error {
 
 // parseKeys turns what the terminal sent in raw mode into key names.
 func parseKeys(s string) []string {
+	return parseTerminalKeys(s, map[byte]string{'q': "quit", 'Q': "quit", 3: "quit", 'k': "up", 'j': "down", 'e': "egress", '\r': "egress", 'p': "procs", 's': "sort", 0x1b: "close"})
+}
+
+func parseTerminalKeys(s string, bindings map[byte]string) []string {
 	var ks []string
 	for len(s) > 0 {
 		k, n := "", 1
@@ -85,7 +89,7 @@ func parseKeys(s string) []string {
 		case strings.HasPrefix(s, "\x1b["), strings.HasPrefix(s, "\x1bO"):
 			n = len(s) // some other sequence: ignore the rest of the read
 		default:
-			k = map[byte]string{'q': "quit", 'Q': "quit", 3: "quit", 'k': "up", 'j': "down", 'e': "egress", '\r': "egress", 'p': "procs", 's': "sort", 0x1b: "close"}[s[0]]
+			k = bindings[s[0]]
 		}
 		if k != "" {
 			ks = append(ks, k)
