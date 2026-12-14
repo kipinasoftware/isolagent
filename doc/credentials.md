@@ -43,6 +43,13 @@ Those are real, live in the guest, and are saved to `auth.json` in the state fol
 `cursor-agent login`. The gate keeps the long-lived API key out of the VM, but not the session. The
 Cursor CLI's models always go through Cursor's backend: `[vertex]` and `[bedrock]` don't apply to it.
 
+**The Antigravity CLI's Google login lives in the VM.** agy has no API key the gate could inject:
+its Google login (a refresh token) is kept in files in the state folder, as Cursor's session is.
+With `[vertex]` it uses your host's gcloud login through the metadata emulation instead, so no
+token is stored in the VM. A Gemini API key can't be injected either: the Gemini API takes it in
+`x-goog-api-key` or `key=`, and the gate swaps placeholders only in `Authorization`. See
+[The Antigravity CLI](flavors.md#the-antigravity-cli-agy).
+
 **Vertex and AWS are checked at start.** `run` fetches a Google token and assumes the role in the
 first account before the agent starts; a missing or expired login on the host is reported then,
 with the command to run (`gcloud auth application-default login`, `aws sso login --profile …`).

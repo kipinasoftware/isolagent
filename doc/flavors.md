@@ -9,8 +9,10 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 ~/isolagent-flavors/
   claude-sandbox/     # Claude Code (the default flavor for run and clean)
   claude-python/      # Claude Code, with Python tools in its Dockerfile
+  pi-sandbox/         # Pi coding agent
   opencode-sandbox/   # opencode
   cursor-sandbox/     # the Cursor CLI (cursor-agent)
+  agy-sandbox/        # the Antigravity CLI (agy)
 ```
 
 | Name starts with | Agent | User | Agent state in the VM |
@@ -18,6 +20,8 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 | `claude` | Claude Code (`-c` → `--continue`, `-s` → `--resume`) | `claude` | `~/.claude-data` |
 | `opencode` | opencode (`-c`, `-s`) | `opencode` | `~/.local/share/opencode` |
 | `cursor` | Cursor CLI, now Grok Build (`-c` → `--continue`, `-s` → `--resume`) | `cursor` | `~/.cursor` |
+| `pi` | Pi coding agent (`-c` → `--continue`, `-s` → `--session`) | `pi` | `~/.pi/agent` |
+| `agy` | Antigravity CLI (`-c` → `--continue`, `-s` → `--conversation`) | `agy` | `~/.gemini` |
 
 - Names use lowercase letters, digits and single dashes. `build` rejects any other name
   before it starts.
@@ -59,7 +63,7 @@ my-project/
 
 - **`isolagent run`** in the project uses it instead of `claude-sandbox`. `--flavor` or `--image`
   still picks one of yours.
-- **The folder's name picks the agent**, as in `flavors_dir` (`claude-…`, `opencode-…`, `cursor-…`).
+- **The folder's name picks the agent**, as in `flavors_dir` (`claude-…`, `opencode-…`, `cursor-…`, `agy-…`, `pi-…`).
 - **Approved with the project file.** The first approval lists the flavor's files; review them,
   since the Dockerfile decides what's installed and its `isolagent.toml` what the sandbox reaches.
   Any change to a file in the folder asks again, showing a diff against what you last approved
@@ -80,12 +84,12 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
 
 **What the image must provide.** isolagent relies on these; anything else is up to you.
 
-| | `claude…` flavors | `opencode…` flavors | `cursor…` flavors |
-|---|---|---|---|
-| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` | `cursor`, home `/home/cursor` |
-| Agent on `PATH` | `claude` | `opencode` | `cursor-agent` |
-| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that |
-| `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes |
+| | `claude…` flavors | `opencode…` flavors | `cursor…` flavors | `agy…` flavors | `pi…` flavors |
+|---|---|---|---|---|---|
+| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` | `cursor`, home `/home/cursor` | `agy`, home `/home/agy` | `pi`, home `/home/pi` |
+| Agent on `PATH` | `claude` | `opencode` | `cursor-agent` | `agy` | `pi` |
+| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that | `/home/agy/.gemini`: login, `antigravity-cli/settings.json`, conversations, MCP config | `/home/pi/.pi/agent` |
+| `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes | yes | yes |
 
 - **Any Linux base works; the examples use Debian.** The build gives the image's user your host
   uid with `usermod` and `groupmod`, and the CA for credentials is trusted with
@@ -96,7 +100,7 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
   sandbox skips the entrypoint.
 - **Host files are dropped in, not installed.** At start isolagent copies `~/.claude/CLAUDE.md`,
   `settings.json` and `settings.local.json` to `~/.host-claude/` in the guest (opencode gets
-  `CLAUDE.md` only, Cursor nothing: the Cursor CLI reads a project's `AGENTS.md` and `CLAUDE.md`
+  `CLAUDE.md` only, Cursor, agy and Pi nothing: the Cursor CLI reads a project's `AGENTS.md` and `CLAUDE.md`
   itself), and `~/.p10k.zsh` to the user's home, all root-owned and read-only. If you
   want them used, the entrypoint must copy or merge them, e.g. into the agent's state dir or an
   `AGENTS.md`.
@@ -106,6 +110,66 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
   nothing starts.
 - **Optional, a managed policy:** files in `/etc/claude-code/` (e.g. `managed-settings.json`,
   `CLAUDE.md`) are root-owned, so the agent can't change them.
+
+### Pi coding agent
+
+Build `pi-sandbox` and start it with `isolagent run --flavor pi-sandbox`. Choose a provider with
+`/login` and a model with `/model`. The example allows the OpenAI and Anthropic API hosts. For
+another provider or a subscription login, add its API and login hosts to the flavor's `allow` list.
+
+To use an OpenAI API key from the host, export `OPENAI_API_KEY` there and add this to the host's
+`config.toml`. Pi receives a placeholder and the gate substitutes the key on requests to OpenAI.
+
+```toml
+[inject]
+OPENAI_API_KEY = { hosts = ["api.openai.com"] }
+```
+
+The flavor's state directory is mounted at `~/.pi/agent` and keeps Pi's logins, settings, custom
+`models.json`, skills and sessions across restarts. Pi groups sessions by working directory.
+Use `--same-path` when you want `-c` to find the newest session for a particular project across
+sandboxes of the same flavor. For a headless client, start the sandbox with `isolagent up` and
+launch Pi with `isolagent exec --no-tty -- pi --mode rpc`.
+
+### The Antigravity CLI (agy)
+
+`agy-sandbox` installs Google's standalone CLI with its official installer (amd64 and arm64, glibc
+or musl), so it builds on both the Mac (arm64) and Linux (amd64). The desktop app isn't covered.
+
+- **State.** Everything agy keeps is under `~/.gemini`, the state folder: the login,
+  `antigravity-cli/settings.json` (including trusted workspaces, so `/work` is trusted once), the
+  conversations, and the MCP and hook config in `config/`. `-c` runs `agy --continue` (the newest
+  conversation in `/work`), `-s <id>` runs `agy --conversation <id>` (also `-r`, `--resume`).
+- **Login.** With no desktop keyring in the VM, agy keeps its login in files (its log says
+  "file-based token storage because no D-Bus session bus detected"), and plugin secrets in
+  `~/.config/antigravity/`, which the example links to `~/.gemini/antigravity-config` so they are
+  kept too. agy prints a login link (opening it in the host's browser is refused unless the
+  flavor's `open_urls` lists `accounts.google.com`): open it on the host, log in, and paste the
+  code Google's page shows back into agy. There is no local callback port to publish.
+- **One sandbox at a time.** agy keeps `antigravity-cli/conversation_summaries.db`, a SQLite file,
+  in the state folder, and two VMs can't safely write one SQLite file. agy has no setting to move
+  it, so run one `agy-…` sandbox per flavor at a time.
+- **MCP servers with a token.** agy sends an MCP server's headers as written: it doesn't expand
+  `${LINEAR_API_KEY}`, so the gate never sees the placeholder and Linear answers Unauthorized. The
+  example's entrypoint registers Linear's server (`linear`) at each start with that start's
+  placeholder, when the host has a Linear key. Do the same for your own `[inject]` tokens:
+  `agy mcp add --header "Authorization: Bearer $MY_TOKEN" <name> <url>` in the entrypoint.
+- **`[vertex]`** sets `AGY_ADC_AUTH=true` and `GOOGLE_CLOUD_QUOTA_PROJECT` to your project, so agy
+  uses Application Default Credentials. The guest has no credentials file: the token comes from
+  the host's metadata emulation (`GCE_METADATA_HOST`), like Claude Code's on Vertex, so the refresh
+  token stays on the host. Google notes that with ADC, models older than Gemini 3 Flash are
+  unavailable.
+- **A Gemini API key** (`"modelProvider": "gemini"` in `settings.json`, `GEMINI_API_KEY`) would sit
+  in the VM in plain text: the gate injects only into `Authorization`, and the Gemini API takes its
+  key in `x-goog-api-key` or `key=`.
+- **Egress.** The example allows `.googleapis.com`: Google doesn't document every host a personal
+  login uses. With one, the models are on `aiplatform.googleapis.com` (in Google's own project) and
+  telemetry on `play.googleapis.com`. That includes `storage.googleapis.com`, a way out for data;
+  to narrow it, list `oauth2`, `cloudcode-pa`, `businessaicode`, `aiplatform` and `play`
+  (`.googleapis.com`) instead. agy honors `HTTPS_PROXY`: a host the gate refuses shows up in agy as
+  a bare `Forbidden`.
+- **Updates.** `AGY_CLI_DISABLE_AUTO_UPDATE=true`: the disk is fresh every start, so rebuild the
+  image to update.
 
 ### Kits
 
