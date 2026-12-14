@@ -171,10 +171,10 @@ them. Writes fail with "Read-only file system"; the Mac side refuses them too.
 
 ## Files on the host
 
-`<data>` below is `~/Library/Application Support/isolagent/` on macOS, and
-`$XDG_CONFIG_HOME/isolagent/` (by default `~/.config/isolagent/`) on Linux. `config.toml` is read
-from `~/.config/isolagent/` on macOS, and from `<data>` on Linux, so there it follows
-`XDG_CONFIG_HOME` too.
+`<data>` below is `~/Library/Application Support/isolagent/` on macOS, or
+`$XDG_DATA_HOME/isolagent/` when that is set, and `$XDG_CONFIG_HOME/isolagent/` (by default
+`~/.config/isolagent/`) on Linux. `config.toml` is read from `$XDG_CONFIG_HOME/isolagent/` (by
+default `~/.config/isolagent/`) on both, so on Linux it sits in `<data>`.
 
 | Path | What |
 |---|---|

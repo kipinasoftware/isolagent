@@ -297,15 +297,12 @@ func TestWithModelAccess(t *testing.T) {
 	}
 }
 
-// #41: on Linux config.toml follows XDG_CONFIG_HOME, as images, state and
-// approvals (os.UserConfigDir) do; macOS keeps ~/.config.
-func TestPathFollowsXDGOnLinux(t *testing.T) {
+// #41: config.toml follows XDG_CONFIG_HOME; on Linux images, state and
+// approvals (os.UserConfigDir) do too.
+func TestPathFollowsXDG(t *testing.T) {
 	home, xdg := t.TempDir(), t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	want := filepath.Join(xdg, "isolagent", "config.toml")
-	if runtime.GOOS == "darwin" {
-		want = filepath.Join(home, ".config", "isolagent", "config.toml")
-	}
 	if got := Path(home); got != want {
 		t.Errorf("Path = %s, want %s", got, want)
 	}
@@ -318,6 +315,28 @@ func TestPathFollowsXDGOnLinux(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "relative/ignored")
 	if got := Path(home); got != filepath.Join(home, ".config", "isolagent", "config.toml") {
 		t.Errorf("a relative XDG_CONFIG_HOME: %s", got)
+	}
+}
+
+// On macOS an absolute XDG_DATA_HOME moves the data out of ~/Library; Linux
+// keeps it next to config.toml.
+func TestDataBaseFollowsXDGDataOnMac(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	got, err := DataBase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.UserConfigDir()
+	if runtime.GOOS == "darwin" {
+		want = xdg
+	}
+	if got != want {
+		t.Errorf("DataBase = %s, want %s", got, want)
+	}
+	t.Setenv("XDG_DATA_HOME", "relative/ignored")
+	if got, _ := DataBase(); got == "relative/ignored" {
+		t.Errorf("a relative XDG_DATA_HOME was used")
 	}
 }
 

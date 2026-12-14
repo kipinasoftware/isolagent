@@ -126,10 +126,9 @@ type Vertex struct {
 }
 
 // Path is where the config file lives: ~/.config/isolagent/config.toml, or
-// in $XDG_CONFIG_HOME on Linux, where isolagent's other files
-// (os.UserConfigDir) are too, so one install stays in one folder. macOS keeps
-// it in ~/.config whatever XDG_CONFIG_HOME says, and the rest in
-// ~/Library/Application Support.
+// in $XDG_CONFIG_HOME when it is set. On Linux isolagent's other files
+// (os.UserConfigDir) are there too, so one install stays in one folder; on
+// macOS they follow DataBase.
 //
 // $ISOLAGENT_CONFIG names another config.toml instead, for a setup kept apart
 // from your own: a program driving isolagent, a team's flavors in a repo, a
@@ -139,10 +138,20 @@ func Path(home string) string {
 		return p
 	}
 	dir := filepath.Join(home, ".config")
-	if x := os.Getenv("XDG_CONFIG_HOME"); runtime.GOOS != "darwin" && filepath.IsAbs(x) {
+	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
 		dir = x
 	}
 	return filepath.Join(dir, "isolagent", "config.toml")
+}
+
+// DataBase is the folder that holds isolagent/ with images, agent state,
+// sandboxes, approvals and the credential CA: os.UserConfigDir, except on
+// macOS with $XDG_DATA_HOME set, for those who keep ~/Library for apps.
+func DataBase() (string, error) {
+	if x := os.Getenv("XDG_DATA_HOME"); runtime.GOOS == "darwin" && filepath.IsAbs(x) {
+		return x, nil
+	}
+	return os.UserConfigDir()
 }
 
 // EnvConfig names a config.toml to use instead of your own.

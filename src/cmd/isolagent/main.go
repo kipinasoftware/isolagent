@@ -1030,7 +1030,7 @@ func repoRoot() string {
 // $ISOLAGENT_CONFIG a folder of its own, so two configs never share images,
 // agent state, sandboxes, approvals or the credential CA.
 func dataRoot() (string, error) {
-	d, err := os.UserConfigDir()
+	d, err := config.DataBase()
 	if err != nil {
 		return "", err
 	}
