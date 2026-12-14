@@ -51,6 +51,7 @@ var agents = map[string]func(name, dir string, c *config.Config) Flavor{
 	"opencode": opencode,
 	"cursor":   cursor,
 	"agy":      agy,
+	"pi":       pi,
 }
 
 // validName keeps names safe in file names, instance names and socket paths.
@@ -286,4 +287,20 @@ func agy(name, dir string, c *config.Config) Flavor {
 		f.Env = []string{"AGY_ADC_AUTH=true", "GOOGLE_CLOUD_QUOTA_PROJECT=" + v.ProjectID}
 	}
 	return f
+}
+
+// pi keeps its provider logins, settings and session files under ~/.pi/agent.
+func pi(name, dir string, c *config.Config) Flavor {
+	return Flavor{
+		Name:      name,
+		Dir:       dir,
+		Settings:  filepath.Join(dir, config.FlavorFile),
+		User:      "pi",
+		StateDir:  "/home/pi/.pi/agent",
+		AWSConfig: "/home/pi/.aws/config",
+		Agent:     []string{"pi"},
+		Continue:  []string{"--continue"},
+		Resume:    "--session",
+		HostFiles: []HostFile{{c.P10kFile, "/home/pi/.p10k.zsh"}},
+	}
 }

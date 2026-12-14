@@ -9,6 +9,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 ~/isolagent-flavors/
   claude-sandbox/     # Claude Code (the default flavor for run and clean)
   claude-python/      # Claude Code, with Python tools in its Dockerfile
+  pi-sandbox/         # Pi coding agent
   opencode-sandbox/   # opencode
   cursor-sandbox/     # the Cursor CLI (cursor-agent)
   agy-sandbox/        # the Antigravity CLI (agy)
@@ -19,6 +20,7 @@ agent;** the rest is yours. So you can have several flavors of one agent, say on
 | `claude` | Claude Code (`-c` → `--continue`, `-s` → `--resume`) | `claude` | `~/.claude-data` |
 | `opencode` | opencode (`-c`, `-s`) | `opencode` | `~/.local/share/opencode` |
 | `cursor` | Cursor CLI, now Grok Build (`-c` → `--continue`, `-s` → `--resume`) | `cursor` | `~/.cursor` |
+| `pi` | Pi coding agent (`-c` → `--continue`, `-s` → `--session`) | `pi` | `~/.pi/agent` |
 | `agy` | Antigravity CLI (`-c` → `--continue`, `-s` → `--conversation`) | `agy` | `~/.gemini` |
 
 - Names use lowercase letters, digits and single dashes. `build` rejects any other name
@@ -61,7 +63,7 @@ my-project/
 
 - **`isolagent run`** in the project uses it instead of `claude-sandbox`. `--flavor` or `--image`
   still picks one of yours.
-- **The folder's name picks the agent**, as in `flavors_dir` (`claude-…`, `opencode-…`, `cursor-…`, `agy-…`).
+- **The folder's name picks the agent**, as in `flavors_dir` (`claude-…`, `opencode-…`, `cursor-…`, `agy-…`, `pi-…`).
 - **Approved with the project file.** The first approval lists the flavor's files; review them,
   since the Dockerfile decides what's installed and its `isolagent.toml` what the sandbox reaches.
   Any change to a file in the folder asks again, showing a diff against what you last approved
@@ -82,12 +84,12 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
 
 **What the image must provide.** isolagent relies on these; anything else is up to you.
 
-| | `claude…` flavors | `opencode…` flavors | `cursor…` flavors | `agy…` flavors |
-|---|---|---|---|---|
-| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` | `cursor`, home `/home/cursor` | `agy`, home `/home/agy` |
-| Agent on `PATH` | `claude` | `opencode` | `cursor-agent` | `agy` |
-| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that | `/home/agy/.gemini`: login, `antigravity-cli/settings.json`, conversations, MCP config |
-| `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes | yes |
+| | `claude…` flavors | `opencode…` flavors | `cursor…` flavors | `agy…` flavors | `pi…` flavors |
+|---|---|---|---|---|---|
+| `USER` (non-root, no `sudo`) | `claude`, home `/home/claude` | `opencode`, home `/home/opencode` | `cursor`, home `/home/cursor` | `agy`, home `/home/agy` | `pi`, home `/home/pi` |
+| Agent on `PATH` | `claude` | `opencode` | `cursor-agent` | `agy` | `pi` |
+| Agent state kept in (shared from the host) | `/home/claude/.claude-data`, e.g. `ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-data` | `/home/opencode/.local/share/opencode`; isolagent sets `OPENCODE_DB` to a per-sandbox file under it, so don't override it | `/home/cursor/.cursor`. The login goes to `~/.config/cursor/auth.json`, so link that to a subfolder of the state dir which the entrypoint creates (the example's `~/.cursor/config`): the CLI `chmod`s the folder, and the share's root refuses that | `/home/agy/.gemini`: login, `antigravity-cli/settings.json`, conversations, MCP config | `/home/pi/.pi/agent` |
+| `zsh` installed | yes (`exec` and `--shell` run it) | yes | yes | yes | yes |
 
 - **Any Linux base works; the examples use Debian.** The build gives the image's user your host
   uid with `usermod` and `groupmod`, and the CA for credentials is trusted with
@@ -98,7 +100,7 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
   sandbox skips the entrypoint.
 - **Host files are dropped in, not installed.** At start isolagent copies `~/.claude/CLAUDE.md`,
   `settings.json` and `settings.local.json` to `~/.host-claude/` in the guest (opencode gets
-  `CLAUDE.md` only, Cursor and agy nothing: the Cursor CLI reads a project's `AGENTS.md` and `CLAUDE.md`
+  `CLAUDE.md` only, Cursor, agy and Pi nothing: the Cursor CLI reads a project's `AGENTS.md` and `CLAUDE.md`
   itself), and `~/.p10k.zsh` to the user's home, all root-owned and read-only. If you
   want them used, the entrypoint must copy or merge them, e.g. into the agent's state dir or an
   `AGENTS.md`.
@@ -108,6 +110,26 @@ What isolagent expects from a flavor's image; [Getting started](getting-started.
   nothing starts.
 - **Optional, a managed policy:** files in `/etc/claude-code/` (e.g. `managed-settings.json`,
   `CLAUDE.md`) are root-owned, so the agent can't change them.
+
+### Pi coding agent
+
+Build `pi-sandbox` and start it with `isolagent run --flavor pi-sandbox`. Choose a provider with
+`/login` and a model with `/model`. The example allows the OpenAI and Anthropic API hosts. For
+another provider or a subscription login, add its API and login hosts to the flavor's `allow` list.
+
+To use an OpenAI API key from the host, export `OPENAI_API_KEY` there and add this to the host's
+`config.toml`. Pi receives a placeholder and the gate substitutes the key on requests to OpenAI.
+
+```toml
+[inject]
+OPENAI_API_KEY = { hosts = ["api.openai.com"] }
+```
+
+The flavor's state directory is mounted at `~/.pi/agent` and keeps Pi's logins, settings, custom
+`models.json`, skills and sessions across restarts. Pi groups sessions by working directory.
+Use `--same-path` when you want `-c` to find the newest session for a particular project across
+sandboxes of the same flavor. For a headless client, start the sandbox with `isolagent up` and
+launch Pi with `isolagent exec --no-tty -- pi --mode rpc`.
 
 ### The Antigravity CLI (agy)
 
