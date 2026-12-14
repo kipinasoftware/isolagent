@@ -94,4 +94,5 @@ first login for each agent.
 
 isolagent is maintained by Kipinä Software. Core maintainer: Erkka Korpi (erkka.korpi@kipina.fi).
 
-Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Kipinä Software.
+Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Kipinä Software. [NOTICE](NOTICE) has the
+attribution to keep when redistributing, and the third-party software in a release.
