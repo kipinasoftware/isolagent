@@ -154,17 +154,26 @@ func (d *dirList) Set(s string) error {
 // pickFlavor fills in what a managed start (run, up) boots: the named
 // flavor's image, or, when neither --flavor nor --image is given and
 // projectFile says to look, the project's own flavor and its image.
+// With --image and no --flavor, a known agent prefix on the image file
+// name picks that flavor; otherwise the default flavor is kept.
 func pickFlavor(fs *flag.FlagSet, o *sandboxOpts, env hostEnv, flavorName, image string, projectFile bool) (flavor.Flavor, error) {
+	var namedFlavor, namedImage bool
+	fs.Visit(func(fl *flag.Flag) {
+		namedFlavor = namedFlavor || fl.Name == "flavor"
+		namedImage = namedImage || fl.Name == "image"
+		o.cpusSet = o.cpusSet || fl.Name == "cpus"
+		o.memSet = o.memSet || fl.Name == "mem"
+	})
 	f, err := flavor.Get(flavorName, env.cfg)
 	if err != nil {
 		return f, err
 	}
-	explicit := false
-	fs.Visit(func(fl *flag.Flag) {
-		explicit = explicit || fl.Name == "flavor" || fl.Name == "image"
-		o.cpusSet = o.cpusSet || fl.Name == "cpus"
-		o.memSet = o.memSet || fl.Name == "mem"
-	})
+	if image != "" && !namedFlavor {
+		if imgFlavor, err := flavor.ForImage(image, env.cfg); err == nil {
+			f = imgFlavor
+		}
+	}
+	explicit := namedFlavor || namedImage
 	if !explicit && projectFile {
 		pf, img, err := projectFlavor(fs.Args(), env.home, env.cfg)
 		if err != nil {
