@@ -14,7 +14,7 @@ var Logf = func(format string, args ...any) {}
 // Config describes one VM. On macOS the calling binary must be signed with the
 // com.apple.security.virtualization entitlement (see vz.entitlements).
 type Config struct {
-	Kernel     string // uncompressed kernel image: arm64 on macOS, x86_64 on Linux
+	Kernel     string // kernel image for the host CPU: arm64 Image, x86_64 vmlinux (Linux) or bzImage (Intel Mac)
 	Initrd     string // empty: boot from Disk instead, with agentd as /sbin/agentd on it
 	Cmdline    string // kernel command line; empty means the default for the boot kind
 	CPUs       uint
